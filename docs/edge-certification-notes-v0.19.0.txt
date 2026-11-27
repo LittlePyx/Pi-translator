@@ -1,0 +1,5 @@
+Pi Translator is a bring-your-own-API-key translation and research-reading extension. It has no Pi Translator account or publisher-operated translation server. Review API details must be entered only in Partner Center certification notes.
+
+Version 0.19.0 updates the interface and appearance choices, simplifies setup and terminology management, and fixes PDF source-preview continuity. Executable code and dependencies are packaged locally. There are no new permissions or background translation requests. Translation, image recognition and note summaries require an explicit user action and the configured provider API.
+
+Review steps: configure the provided review API using its issuing provider or Custom OpenAI-compatible API; enter the Key and text model; explicitly test and save. Select a sentence on a public webpage and translate it, then switch between the card and either sidebar. Open a text PDF with the Pi reader, explicitly start full-text translation or confirm a selected region. Inspect terminology, corrections and local library saving. Appearance changes do not call the provider.

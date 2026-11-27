@@ -568,6 +568,26 @@ let pdfDocument: PDFDocumentProxy | undefined;
 let currentPdfCitation: CitationMetadata = {};
 let currentPdfBackgroundData: Uint8Array | undefined;
 let currentSourceUrl = location.href;
+let nativePdfSource: string | undefined;
+
+async function openInNativePdfReader(source = nativePdfSource): Promise<void> {
+  if (!source) return;
+  const url = parsePdfSourceUrl(source);
+  if (!url) return;
+  if (pdfDocument && source === currentSourceUrl) {
+    const hash = new URLSearchParams(url.hash.slice(1));
+    hash.set('page', String(visiblePageAnchor().pageNumber));
+    url.hash = hash.toString();
+  }
+  const result = await browser.runtime.sendMessage({ type: 'PI_PDF_READER_NATIVE', url: url.href });
+  if (!result?.ok) showNotice(t(result?.error ?? '未能打开浏览器阅读器。'), { tone: 'error' });
+}
+const nativePdfButton = element<HTMLButtonElement>('pdf-open-native');
+readerMenu.addEventListener('toggle', () => { nativePdfButton.hidden = !nativePdfSource; });
+nativePdfButton.addEventListener('click', () => {
+  readerMenu.open = false;
+  void openInNativePdfReader().catch(() => showNotice(t('未能打开浏览器阅读器。'), { tone: 'error' }));
+});
 let currentSourceLabel: string | undefined;
 let renderGeneration = 0;
 let documentEpoch = 0;
@@ -7573,6 +7593,7 @@ async function openPdfData(
   readingIdentity?: string,
 ): Promise<void> {
   if (!isCurrentOpen(operation)) return;
+  nativePdfSource = sourceUrl;
   setLoading(t('正在加载阅读组件…'), 'runtime');
   let nextDocument: PDFDocumentProxy | undefined;
   const nextPdfBackgroundData = data.slice();
@@ -7697,6 +7718,11 @@ async function openPdfData(
     setDocumentControls(false);
     showNotice(pdfOpenErrorMessage(error), {
       tone: 'error',
+      ...(sourceUrl && parsePdfSourceUrl(sourceUrl) ? { action: {
+        label: t('用浏览器阅读器打开'), onClick: () => {
+          void openInNativePdfReader(sourceUrl).catch(() => showNotice(t('未能打开浏览器阅读器。'), { tone: 'error' }));
+        },
+      } } : {}),
     });
   } finally {
     if (openLoadingTask && isCurrentOpen(operation)) openLoadingTask = undefined;
@@ -8863,6 +8889,7 @@ document.addEventListener('keydown', (event) => {
 }, true);
 
 async function openPdfSource(source: URL, initialPage?: number): Promise<void> {
+  nativePdfSource = source.href;
   const operation = beginDocumentOpen(
     source.protocol === 'file:' ? t('正在读取本地 PDF…') : t('正在读取在线 PDF…'),
     source.protocol === 'file:' ? 'reading-local' : 'reading-online',
@@ -8956,7 +8983,9 @@ async function openPdfSource(source: URL, initialPage?: number): Promise<void> {
     emptyState.hidden = false;
     showNotice(
       msg`${error instanceof Error ? error.message : t('在线 PDF 读取失败')}。你仍可点击“打开 PDF”选择已下载的本地文件。`,
-      { tone: 'error' },
+      { tone: 'error', action: { label: t('用浏览器阅读器打开'), onClick: () => {
+        void openInNativePdfReader(source.href).catch(() => showNotice(t('未能打开浏览器阅读器。'), { tone: 'error' }));
+      } } },
     );
     completeDocumentOpen(operation);
   } finally {

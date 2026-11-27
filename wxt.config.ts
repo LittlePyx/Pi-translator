@@ -17,12 +17,17 @@ export default defineConfig({
       128: 'brand/pi_logo.png',
     },
     permissions: ['storage', 'contextMenus', 'activeTab', 'scripting', 'sidePanel', 'offscreen'],
+    optional_permissions: ['declarativeNetRequestWithHostAccess', 'webNavigation'],
     side_panel: {
       default_path: 'sidepanel.html',
     },
     host_permissions: ['https://www.overleaf.com/*'],
     optional_host_permissions: ['<all_urls>'],
     web_accessible_resources: [
+      {
+        resources: ['pdf-open.html'],
+        matches: ['http://*/*', 'https://*/*', 'file:///*'],
+      },
       {
         resources: ['brand/pi_logo.png', 'web-capture-permission.html'],
         matches: ['http://*/*', 'https://*/*'],

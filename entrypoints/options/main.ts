@@ -1,4 +1,5 @@
 import {bindTheme} from '../../ui/theme';
+import {bindDefaultPdfReader} from '../../ui/default-pdf-reader';
 import {searchWithConfirmedTerms} from '../../core/translation/search-assistance';
 import {PDF_AREA_NOTES_KEY} from '../../core/pdf/area-note-repository';
 import {appendSearchAssistance} from '../../ui/search-assistance';
@@ -102,6 +103,7 @@ async function startUi(): Promise<void> {
   await initializeUiLanguage();
   localizeUiDocument();
   bindTheme(document);
+  bindDefaultPdfReader();
   bindActionHints();
   bindCompactHelp();
   bindActionGuide(document,['.settings-nav'],[
@@ -1390,7 +1392,7 @@ function markFormDirty(event:Event):void{
   if(target===academicGlossary||target===element<HTMLSelectElement>('glossary-profile'))purposePreferences.refreshSchemes();
   if(target instanceof Element){for(const [key,control] of Object.entries(purposeControls))if(target===control)purposePreferences.manual(key as PurposeSettingKey);if(target.id==='glossary-profile')purposePreferences.manual('activeGlossaryProfileId')}
   if(target instanceof Element&&target.closest('.model-family-select, #ui-language, #import-settings-file, [data-theme-choice], [data-palette-choice]'))return;
-  if(target instanceof Element&&target.closest('#settings-storage'))return;
+  if(target instanceof Element&&target.closest('#settings-storage, #default-pdf-settings'))return;
   if(target instanceof Element&&!target.closest('#settings-connection'))nonConnectionDirty=true;
   setDirty();
 }

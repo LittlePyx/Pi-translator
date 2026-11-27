@@ -1,0 +1,3 @@
+The optional default PDF reader is off on installation. In Settings > Results and sidebar > PDF reading, enable the default reader and approve optional permissions. Open a direct PDF link and check that it opens in Pi. Use the reader menu to open the PDF in the browser reader. Turn off the preference and reopen the link to verify the browser default. Local PDFs also require Allow access to file URLs in Edge.
+
+Optional declarativeNetRequestWithHostAccess and site access identify top-level PDF responses and redirect them to the local extension reader. webNavigation detects top-level local PDF navigation when file access is enabled. No translation request is sent on opening a PDF. No account is required.

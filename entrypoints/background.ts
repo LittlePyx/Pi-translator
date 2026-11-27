@@ -61,6 +61,7 @@ import { createContextMenuSnapshot } from '../core/selection/generic-selection';
 import { visibleTabCaptureFailure } from '../core/selection/visible-tab-capture';
 import { MAX_SELECTION_LENGTH } from '../core/selection/types';
 import { createSerialTaskRunner } from '../core/runtime/serial-task';
+import { installDefaultPdfReader } from '../core/background/default-pdf-reader';
 import {
   getApiKey,
   getSettings,
@@ -4200,6 +4201,7 @@ async function sendContextMenuTranslationToWebPage(
 }
 
 export default defineBackground(() => {
+  installDefaultPdfReader();
   const configurationRevisionBarrier = new ConfigurationRevisionBarrier({
     apply: async (revision) => {
       if (!revision.invalidatesTranslationState) return;
