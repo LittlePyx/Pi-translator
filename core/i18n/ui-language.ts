@@ -1,10 +1,17 @@
-import { ENGLISH_UI } from './english-ui';
-
 export type UiLanguagePreference = 'auto' | 'zh-CN' | 'en';
 export type UiLanguage = 'zh-CN' | 'en';
 export const UI_LANGUAGE_STORAGE_KEY = 'uiLanguagePreference';
 let language: UiLanguage = 'zh-CN';
 let preference: UiLanguagePreference = 'auto';
+let englishDictionary: Readonly<Record<string, string>> = {};
+let hasRegisteredDictionary = false;
+
+export function registerEnglishUiDictionary(
+  dictionary: Readonly<Record<string, string>>,
+): void {
+  englishDictionary = dictionary;
+  hasRegisteredDictionary = true;
+}
 
 export function resolveUiLanguage(value: unknown, browserLanguage: string): UiLanguage {
   if (value === 'zh-CN' || value === 'en') return value;
@@ -13,8 +20,14 @@ export function resolveUiLanguage(value: unknown, browserLanguage: string): UiLa
 
 export function currentUiLanguage(): UiLanguage { return language; }
 export function currentUiLanguagePreference(): UiLanguagePreference { return preference; }
-/** Content scripts receive only this public value from the trusted background. */
-export function applyPublicUiLanguage(value: UiLanguage | undefined): void {
+/** Content scripts receive only this public value (and optional en dictionary) from the trusted background. */
+export function applyPublicUiLanguage(
+  value: UiLanguage | undefined,
+  dictionary?: Readonly<Record<string, string>>,
+): void {
+  if (dictionary && typeof dictionary === 'object') {
+    registerEnglishUiDictionary(dictionary);
+  }
   if (value === 'zh-CN' || value === 'en') language = value;
 }
 
@@ -24,6 +37,16 @@ export async function initializeUiLanguage(): Promise<void> {
   const value = stored[UI_LANGUAGE_STORAGE_KEY];
   preference = value === 'zh-CN' || value === 'en' ? value : 'auto';
   language = resolveUiLanguage(preference, browser.i18n.getUILanguage());
+  if (
+    language === 'en' &&
+    !hasRegisteredDictionary &&
+    import.meta.env.ENTRYPOINT !== 'general' &&
+    import.meta.env.ENTRYPOINT !== 'overleaf' &&
+    import.meta.env.ENTRYPOINT !== 'background'
+  ) {
+    const mod = await import('./english-ui');
+    registerEnglishUiDictionary(mod.ENGLISH_UI);
+  }
 }
 
 export async function saveUiLanguagePreference(value: UiLanguagePreference): Promise<void> {
@@ -32,7 +55,7 @@ export async function saveUiLanguagePreference(value: UiLanguagePreference): Pro
 
 /** Only call with product-owned copy, never source text, translations or user labels. */
 export function t(source: string): string {
-  return language === 'en' ? ENGLISH_UI[source] ?? source : source;
+  return language === 'en' ? englishDictionary[source] ?? source : source;
 }
 
 function interpolate(source: string, values: readonly unknown[]): string {
@@ -60,10 +83,10 @@ export function uiHtml(parts: TemplateStringsArray, ...values: unknown[]): strin
     if (token.startsWith('<')) {
       return token.replace(/((?:title|aria-label|placeholder|alt)\s*=\s*)(["'])(.*?)\2/g,
         (original, prefix: string, quote: string, value: string) =>
-          ENGLISH_UI[value] ? `${prefix}${quote}${escapeMarkup(t(value))}${quote}` : original);
+          englishDictionary[value] ? `${prefix}${quote}${escapeMarkup(t(value))}${quote}` : original);
     }
     const trimmed = token.trim();
-    return ENGLISH_UI[trimmed] ? token.replace(trimmed, escapeMarkup(t(trimmed))) : token;
+    return englishDictionary[trimmed] ? token.replace(trimmed, escapeMarkup(t(trimmed))) : token;
   });
   return interpolate(localized, values);
 }
@@ -93,7 +116,7 @@ export function localizeUiDocument(doc: Document = document): void {
 /** Display-only boundary; validation and persisted backend messages stay intact. */
 export function localizeErrorMessage(source: string): string {
   if (language !== 'en') return source;
-  if (ENGLISH_UI[source]) return t(source);
+  if (englishDictionary[source]) return t(source);
   // Provider details remain verbatim. Only our own explanatory prefix changes.
   const separator = '\n接口详情：';
   const index = source.indexOf(separator);

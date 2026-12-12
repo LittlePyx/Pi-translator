@@ -57,7 +57,32 @@ const LATIN_LANGUAGE_WORDS: Record<string, ReadonlySet<string>> = {
     'une',
     'un',
   ]),
+  es: new Set([
+    'al',
+    'como',
+    'con',
+    'de',
+    'del',
+    'el',
+    'en',
+    'es',
+    'esta',
+    'este',
+    'la',
+    'las',
+    'los',
+    'más',
+    'para',
+    'por',
+    'que',
+    'se',
+    'un',
+    'una',
+    'y',
+  ]),
 };
+
+type SupportedLatinLanguage = 'en' | 'de' | 'fr' | 'es';
 
 function countCharacters(text: string, pattern: RegExp): number {
   let count = 0;
@@ -72,7 +97,8 @@ function isLikelyChinese(text: string): boolean {
   if (letters < 3) return false;
   const han = countCharacters(text, /\p{Script=Han}/u);
   const kana = countCharacters(text, /[\p{Script=Hiragana}\p{Script=Katakana}]/u);
-  return kana === 0 && han / letters >= 0.8;
+  const hangul = countCharacters(text, /\p{Script=Hangul}/u);
+  return kana === 0 && hangul === 0 && han / letters >= 0.8;
 }
 
 function isLikelyJapanese(text: string): boolean {
@@ -83,7 +109,14 @@ function isLikelyJapanese(text: string): boolean {
   return kana >= 2 && (han + kana) / letters >= 0.8;
 }
 
-function scoreLatinLanguage(text: string, language: 'en' | 'de' | 'fr'): number {
+function isLikelyKorean(text: string): boolean {
+  const letters = countCharacters(text, /\p{L}/u);
+  if (letters < 3) return false;
+  const hangul = countCharacters(text, /\p{Script=Hangul}/u);
+  return hangul >= 2 && hangul / letters >= 0.7;
+}
+
+function scoreLatinLanguage(text: string, language: SupportedLatinLanguage): number {
   const words = text.toLocaleLowerCase().match(/\p{Script=Latin}+/gu) ?? [];
   const vocabulary = LATIN_LANGUAGE_WORDS[language];
   let score = words.reduce(
@@ -92,20 +125,22 @@ function scoreLatinLanguage(text: string, language: 'en' | 'de' | 'fr'): number 
   );
   if (language === 'de' && /[äöüß]/iu.test(text)) score += 2;
   if (language === 'fr' && /[àâçéèêëîïôœùûüÿ]/iu.test(text)) score += 2;
+  if (language === 'es' && /[áíóúñ¿¡]/iu.test(text)) score += 2;
   return score;
 }
 
 function isLikelyLatinLanguage(
   text: string,
-  targetLanguage: 'en' | 'de' | 'fr',
+  targetLanguage: SupportedLatinLanguage,
 ): boolean {
   const words = text.match(/\p{Script=Latin}+/gu) ?? [];
   if (words.length < 4) return false;
 
-  const scores = {
+  const scores: Record<SupportedLatinLanguage, number> = {
     en: scoreLatinLanguage(text, 'en'),
     de: scoreLatinLanguage(text, 'de'),
     fr: scoreLatinLanguage(text, 'fr'),
+    es: scoreLatinLanguage(text, 'es'),
   };
   const targetScore = scores[targetLanguage];
   const otherScore = Math.max(
@@ -120,14 +155,20 @@ export function isLikelyTargetLanguage(
   text: string,
   targetLanguage: string,
 ): boolean {
-  if (targetLanguage === 'zh-CN' || targetLanguage === 'zh') {
+  if (
+    targetLanguage === 'zh-CN' ||
+    targetLanguage === 'zh-TW' ||
+    targetLanguage === 'zh'
+  ) {
     return isLikelyChinese(text);
   }
   if (targetLanguage === 'ja') return isLikelyJapanese(text);
+  if (targetLanguage === 'ko') return isLikelyKorean(text);
   if (
     targetLanguage === 'en' ||
     targetLanguage === 'de' ||
-    targetLanguage === 'fr'
+    targetLanguage === 'fr' ||
+    targetLanguage === 'es'
   ) {
     return isLikelyLatinLanguage(text, targetLanguage);
   }

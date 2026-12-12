@@ -1,12 +1,12 @@
 # Pi Translator（PI划词翻译器）
 
-用自己的翻译 API，在 Microsoft Edge 里读双语网页、Overleaf 文稿和 PDF。
+用自己的翻译 API，在 Google Chrome 与 Microsoft Edge 里读双语网页、Overleaf 文稿和 PDF。
 
 <a id="快速上手"></a>
 
 ## 首次设置
 
-1. **安装扩展。** 从 [Edge 扩展商店安装 Pi Translator](https://microsoftedge.microsoft.com/addons/detail/edfkcddhenkhdkedhnmcebmmfacabcjf)。安装后会打开首次设置。
+1. **安装扩展。** 从 [Chrome 应用商店](https://chromewebstore.google.com/detail/pi-translator/kjmmpddgnleabbdnkbocmpknionejgfd) 或 [Edge 扩展商店](https://microsoftedge.microsoft.com/addons/detail/edfkcddhenkhdkedhnmcebmmfacabcjf) 安装 Pi Translator。安装后会打开首次设置。
 2. **配置文字翻译。** 选择你的服务商（如 DeepSeek 或 Qwen），按提示填写 API Key，选择或输入模型名称，点 **保存并开始**。
 3. **翻译第一句。** 在设置完成页点 **启用网页划词按钮**，按 Edge 提示授权。打开 Git 讲义，选中一句英文，点选区旁的 Pi 按钮查看译文。[试读 Git 讲义](https://missing.csail.mit.edu/2026/version-control/#modeling-history-relating-snapshots)
 
@@ -37,8 +37,6 @@
 ## 科研阅读图解
 
 ### PDF 全文翻译
-
-在 **设置 → 结果与侧栏 → PDF 阅读** 开启 **默认使用 Pi 阅读器打开 PDF**，以后点击普通 PDF 链接即可进入 Pi。打开本机文件还需在 Edge 的扩展详情中开启 **允许访问文件 URL**。
 
 从扩展面板点 **打开 PDF 阅读器**，选好文件，点 **译全文**。选择整篇、当前页或指定页码，点 **开始翻译**。阅读时，点右侧译段即可定位左侧原文。[下载示例论文 FastVPINNs](https://joss.theoj.org/papers/10.21105/joss.06764.pdf)
 

@@ -1,4 +1,5 @@
 import { t, initializeUiLanguage, localizeUiDocument } from '../../core/i18n/ui-language';
+import { browserBrandCopy } from '../../core/platform/browser-brand';
 import { browser } from 'wxt/browser';
 
 import type { RuntimeMessage, RuntimeResponse } from '../../core/messaging/messages';
@@ -44,7 +45,7 @@ async function grantAndResume(): Promise<void> {
   if (requestPending || !authorizationReady) return;
   requestPending = true;
   grant.disabled = true;
-  setState('pending', t('等待 Edge 确认…'), t('请在浏览器权限提示中选择允许'));
+  setState('pending', t(browserBrandCopy().waitingBrowserConfirmation), t('请在浏览器权限提示中选择允许'));
   try {
     const granted = await browser.permissions.request({
       origins: [VISIBLE_TAB_CAPTURE_PERMISSION],
@@ -107,8 +108,8 @@ async function initialize(): Promise<void> {
       'idle',
       intent === 'start' ? t('允许截图并开始框选') : t('允许截图并继续'),
       intent === 'start'
-        ? t('Edge 将询问一次，允许后自动进入框选')
-        : t('Edge 将询问一次，授权后自动恢复框选'),
+        ? t(browserBrandCopy().browserWillAskOnceStart)
+        : t(browserBrandCopy().browserWillAskOnceRestore),
     );
     if (document.hasFocus()) grant.focus({ preventScroll: true });
   } catch {

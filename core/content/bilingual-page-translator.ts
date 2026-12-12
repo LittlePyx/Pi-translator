@@ -45,12 +45,15 @@ import {
   bilingualPageViewportPriority,
   buildBilingualPageReferenceContext,
   EMPTY_BILINGUAL_PAGE_STATE,
+  BILINGUAL_PAGE_STYLE_STORAGE_KEY,
   isBilingualPageTextCandidate,
   isIsolatedBilingualBlockError,
+  normalizeBilingualPageStyle,
   normalizeBilingualPageText,
   type BilingualPageAction,
   type BilingualPageDisplayMode,
   type BilingualPageState,
+  type BilingualPageTranslationStyle,
 } from '../translation/bilingual-page';
 import {
   bilingualPageSessionBlockSignature,
@@ -684,6 +687,21 @@ function installTranslationStyle(): void {
     [${TRANSLATION_ATTRIBUTE}][${TRANSLATION_GLOBAL_HIDDEN_ATTRIBUTE}] {
       display: none !important;
     }
+    html[data-pi-bilingual-style="quote"] [${TRANSLATION_ATTRIBUTE}] {
+      border-left: 2.5px solid color-mix(in srgb, var(--pi-bilingual-color) 34%, transparent) !important;
+      border-radius: 0 7px 7px 0 !important;
+      padding: .32em .7em .36em .84em !important;
+      background: color-mix(in srgb, var(--pi-bilingual-color) 5.5%, transparent) !important;
+    }
+    html[data-pi-bilingual-style="blur"] [${TRANSLATION_ATTRIBUTE}] [${TRANSLATION_TEXT_ATTRIBUTE}] {
+      transition: filter .16s ease, opacity .16s ease !important;
+    }
+    html[data-pi-bilingual-style="blur"]:not([data-pi-bilingual-translation-only]) [${TRANSLATION_ATTRIBUTE}]:not(:hover):not(:focus-within):not([data-pi-bilingual-revealed]) [${TRANSLATION_TEXT_ATTRIBUTE}] {
+      filter: blur(5.5px) !important;
+      opacity: .68 !important;
+      user-select: none !important;
+      cursor: pointer !important;
+    }
     [${SOURCE_HIDDEN_ATTRIBUTE}="block"] {
       display: none !important;
     }
@@ -1075,6 +1093,54 @@ export function createBilingualPageTranslator(
 ): BilingualPageTranslator {
   const logoUrl = browser.runtime.getURL('/brand/pi_logo.png');
   let currentState: BilingualPageState = { ...EMPTY_BILINGUAL_PAGE_STATE };
+  let translationStyle: BilingualPageTranslationStyle = 'standard';
+
+  const syncDocumentStyleAttributes = (): void => {
+    const active = currentState.phase !== 'idle' || blocks.some((block) => Boolean(block.translation?.isConnected));
+    if (!active || translationStyle === 'standard') {
+      document.documentElement.removeAttribute('data-pi-bilingual-style');
+    } else {
+      document.documentElement.setAttribute('data-pi-bilingual-style', translationStyle);
+    }
+    if (!active || bilingualPageDisplayMode(currentState) !== 'translation') {
+      document.documentElement.removeAttribute('data-pi-bilingual-translation-only');
+    } else {
+      document.documentElement.setAttribute('data-pi-bilingual-translation-only', 'true');
+    }
+  };
+
+  const handleBilingualStyleStorageChange = (
+    changes: Record<string, { newValue?: unknown }>,
+    area: string,
+  ): void => {
+    if (disposed || area !== 'local' || !(BILINGUAL_PAGE_STYLE_STORAGE_KEY in changes)) return;
+    const nextStyle = normalizeBilingualPageStyle(changes[BILINGUAL_PAGE_STYLE_STORAGE_KEY]?.newValue);
+    if (nextStyle === translationStyle) return;
+    translationStyle = nextStyle;
+    syncDocumentStyleAttributes();
+    publishState();
+  };
+  const handleBlurRevealClick = (event: MouseEvent): void => {
+    if (translationStyle !== 'blur' || bilingualPageDisplayMode(currentState) === 'translation') return;
+    const target = event.target instanceof Element ? event.target : null;
+    if (!target || target.closest(`[${TRANSLATION_ACTIONS_ATTRIBUTE}], button, a`)) return;
+    const blockEl = target.closest<HTMLElement>(`[${TRANSLATION_ATTRIBUTE}]`);
+    if (!blockEl) return;
+    const selection = window.getSelection();
+    if (selection && !selection.isCollapsed) return;
+    blockEl.toggleAttribute('data-pi-bilingual-revealed');
+  };
+  document.addEventListener('click', handleBlurRevealClick);
+  browser.storage.onChanged.addListener(handleBilingualStyleStorageChange);
+  void browser.storage.local.get(BILINGUAL_PAGE_STYLE_STORAGE_KEY).then((stored) => {
+    if (disposed) return;
+    const initialStyle = normalizeBilingualPageStyle(stored[BILINGUAL_PAGE_STYLE_STORAGE_KEY]);
+    if (initialStyle !== translationStyle) {
+      translationStyle = initialStyle;
+      syncDocumentStyleAttributes();
+      if (currentState.phase !== 'idle') publishState();
+    }
+  }).catch(() => undefined);
   let blocks: BilingualBlock[] = [];
   let queue: BilingualBlock[] = [];
   let observer: IntersectionObserver | undefined;
@@ -1376,10 +1442,14 @@ export function createBilingualPageTranslator(
     }
   };
 
-  const snapshot = (): BilingualPageState => ({ ...currentState });
+  const snapshot = (): BilingualPageState => ({
+    ...currentState,
+    ...(translationStyle !== 'standard' ? { translationStyle } : {}),
+  });
 
   const publishState = (): void => {
     if (disposed) return;
+    syncDocumentStyleAttributes();
     renderControl();
     options.onStateChange(snapshot());
   };
@@ -2063,6 +2133,7 @@ export function createBilingualPageTranslator(
     resumeAfterInteractive = false;
     pendingLanguageSwitch = undefined;
     currentState = { ...EMPTY_BILINGUAL_PAGE_STATE };
+    syncDocumentStyleAttributes();
     controlCollapsed = false;
     controlCollapseUserSet = false;
     destroyControl();
@@ -2486,9 +2557,11 @@ export function createBilingualPageTranslator(
           details.more > summary { display:grid;place-items:center;min-width:30px;min-height:28px;box-sizing:border-box;border-radius:6px;color:#657084;cursor:pointer;font:700 14px/1 inherit;list-style:none; }
           details.more > summary::-webkit-details-marker { display:none; }
           details.more > summary:hover,details.more[open] > summary { color:#4f46d8;background:#f5f5fb; }
-          .menu { position:absolute;right:0;bottom:calc(100% + 7px);display:grid;min-width:174px;box-sizing:border-box;border:1px solid rgba(99,102,241,.22);border-radius:9px;padding:4px;background:rgba(255,255,255,.98);box-shadow:0 9px 28px rgba(15,23,42,.2); }
+          .menu { position:absolute;right:0;bottom:calc(100% + 7px);display:grid;min-width:194px;max-height:min(420px,calc(100vh - 76px));overflow-y:auto;box-sizing:border-box;border:1px solid rgba(99,102,241,.22);border-radius:9px;padding:4px;background:rgba(255,255,255,.98);box-shadow:0 9px 28px rgba(15,23,42,.2); }
           .menu button { width:100%;justify-content:flex-start;color:#566176;background:transparent;text-align:left; }
           .menu button:hover { color:#4f46e5;background:#f0efff; }
+          .menu-style { display:flex;align-items:center;justify-content:space-between;gap:6px;min-height:28px;padding:2px 7px;color:#566176;font-size:11px; }
+          .menu-style select { padding:2px 18px 2px 4px;font-size:11px; }
           .menu [role="separator"] { height:1px;margin:4px 5px;background:rgba(100,116,139,.2); }
           button[data-action="pause"] { order:10;min-width:48px;color:#4f46d8;background:#f1f1fb; }
           button[data-action="pause"]:hover { color:#4338ca;background:#e8e8f8; }
@@ -2526,6 +2599,8 @@ export function createBilingualPageTranslator(
           <details class="more">
             <summary aria-label="更多正文操作" title="更多正文操作">•••</summary>
             <div class="menu">
+              <label class="menu-style"><span>译文样式</span><select data-action="style" aria-label="双语译文样式"><option value="standard">标准线条</option><option value="quote">柔和底色</option><option value="blur">悬停显形</option></select></label>
+              <span role="separator"></span>
               <button type="button" data-action="copy-translation">复制纯译文</button>
               <button type="button" data-action="copy-bilingual">复制双语 Markdown</button>
               <span role="separator"></span>
@@ -2655,6 +2730,12 @@ export function createBilingualPageTranslator(
             return;
           }
           void control(`display-${select.value}` as BilingualPageAction);
+        });
+      shadow.querySelector<HTMLSelectElement>('select[data-action="style"]')
+        ?.addEventListener('change', (event) => {
+          const select = event.currentTarget as HTMLSelectElement;
+          const nextStyle = normalizeBilingualPageStyle(select.value);
+          void control(`style-${nextStyle}` as BilingualPageAction);
         });
       document.documentElement.append(controlHost);
       controlThemeCleanup = bindTheme(shadow, true);
@@ -2880,6 +2961,11 @@ export function createBilingualPageTranslator(
     if (display) {
       display.value = bilingualPageDisplayMode(currentState);
       display.disabled = currentState.pauseReason === 'interactive';
+    }
+    const styleSelect = shadow?.querySelector<HTMLSelectElement>('[data-action="style"]');
+    if (styleSelect) {
+      styleSelect.value = translationStyle;
+      styleSelect.disabled = currentState.pauseReason === 'interactive';
     }
     if (pause) {
       const retryCompleted = currentState.phase === 'complete' && currentState.failed > 0;
@@ -3948,6 +4034,25 @@ export function createBilingualPageTranslator(
       return snapshot();
     }
     if (
+      action === 'style-standard' ||
+      action === 'style-quote' ||
+      action === 'style-blur'
+    ) {
+      const nextStyle = normalizeBilingualPageStyle(action.replace('style-', ''));
+      translationStyle = nextStyle;
+      if (nextStyle === 'standard') {
+        void browser.storage.local.remove(BILINGUAL_PAGE_STYLE_STORAGE_KEY).catch(() => undefined);
+      } else {
+        void browser.storage.local.set({ [BILINGUAL_PAGE_STYLE_STORAGE_KEY]: nextStyle }).catch(() => undefined);
+      }
+      if (nextStyle !== 'blur') {
+        document.querySelectorAll<HTMLElement>(`[${TRANSLATION_ATTRIBUTE}][data-pi-bilingual-revealed]`)
+          .forEach((el) => el.removeAttribute('data-pi-bilingual-revealed'));
+      }
+      publishState();
+      return snapshot();
+    }
+    if (
       action === 'display-bilingual' ||
       action === 'display-translation' ||
       action === 'display-source'
@@ -4018,6 +4123,10 @@ export function createBilingualPageTranslator(
       resultCopyFeedbackTimer = undefined;
       void persistSessionState();
       clear(false);
+      document.removeEventListener('click', handleBlurRevealClick);
+      browser.storage.onChanged.removeListener(handleBilingualStyleStorageChange);
+      document.documentElement.removeAttribute('data-pi-bilingual-style');
+      document.documentElement.removeAttribute('data-pi-bilingual-translation-only');
       scopeExcludedElements.clear();
       stopLauncherNavigationMonitor();
       disposed = true;

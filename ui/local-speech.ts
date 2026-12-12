@@ -8,11 +8,14 @@ export function normalizedSpeechLanguage(
 ): string | undefined {
   const language = detectedLanguage?.trim().toLocaleLowerCase();
   if (!language) return undefined;
+  if (language === 'zh-tw' || language === 'zh-hk' || language.includes('traditional')) return 'zh-TW';
   if (language.startsWith('zh') || language.includes('chinese')) return 'zh-CN';
   if (language.startsWith('en') || language.includes('english')) return 'en-US';
   if (language.startsWith('ja') || language.includes('japanese')) return 'ja-JP';
+  if (language.startsWith('ko') || language.includes('korean')) return 'ko-KR';
   if (language.startsWith('de') || language.includes('german')) return 'de-DE';
   if (language.startsWith('fr') || language.includes('french')) return 'fr-FR';
+  if (language.startsWith('es') || language.includes('spanish')) return 'es-ES';
   return undefined;
 }
 

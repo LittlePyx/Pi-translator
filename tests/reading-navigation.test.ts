@@ -44,4 +44,18 @@ describe('source reuse without navigation writes',()=>{
  it('rejects unsafe links before any browser action',async()=>{
   const fake=api();await expect(openReadingSource('file:///secret',fake)).rejects.toThrow();expect(fake.tabs.query).not.toHaveBeenCalled();expect(fake.tabs.create).not.toHaveBeenCalled();
  });
+ it('reuses an inactive Chrome PDF reader tab via runtime.getContexts when tabs.query omits tab.url',async()=>{
+  const fake={
+   ...api(),
+   runtime:{
+    getURL:()=>viewer,
+    getContexts:vi.fn(async()=>[{tabId:7,documentUrl:viewer}]),
+    sendMessage:vi.fn(async()=>({ok:true,data:{matched:true}})),
+   },
+  };
+  fake.tabs.query.mockResolvedValue([{id:7,windowId:9} as any]);
+  expect(await openReadingSource(viewer+'?recent='+id,fake)).toEqual({opened:true,reused:true});
+  expect(fake.runtime.getContexts).toHaveBeenCalledWith({contextTypes:['TAB']});
+  expect(fake.tabs.update).toHaveBeenCalledWith(7,{active:true});
+ });
 });

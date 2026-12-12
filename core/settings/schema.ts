@@ -48,6 +48,7 @@ export interface ExtensionSettingsV8 extends GlossaryProfileSettings {
   sidebarWidth: number;
   contextMode: ContextMode;
   paragraphShortcut?: 'off'|'alt'|'shift';
+  quickTranslateKeyEnabled?: boolean;
   enableStreaming: boolean;
   protectSensitiveFields: boolean;
   pdfKeyboardShortcutsEnabled: boolean;
@@ -78,7 +79,7 @@ export const DEFAULT_SETTINGS: ExtensionSettings = {
   targetLanguage: 'zh-CN',
   style: 'academic',
   contentMode: 'auto',
-  apiKeyStorage: 'session',
+  apiKeyStorage: 'local',
   showFloatingButtonOnOverleaf: true,
   hideFloatingButtonForTargetLanguage: true,
   generalPageMode: 'on-demand',

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  onboardingVisionPairingSuggestion,
   recommendedTextModel,
   recommendedVisionModelCandidates,
   modelFamily,
@@ -74,5 +75,16 @@ describe('API model recommendation', () => {
       'model-a',
       'missing-vision-model',
     )).toEqual(['model-a', 'model-vl']);
+  });
+
+  it('pairs multimodal models during onboarding without inventing capabilities for plain text models', () => {
+    expect(onboardingVisionPairingSuggestion(['qwen3.7-plus', 'qwen3.7-flash'], 'qwen3.7-plus'))
+      .toEqual({ model: 'qwen3.7-plus', sameAsText: true });
+    expect(onboardingVisionPairingSuggestion(['deepseek-v4-flash', 'qwen-vl-plus'], 'deepseek-v4-flash'))
+      .toEqual({ model: 'qwen-vl-plus', sameAsText: false });
+    expect(onboardingVisionPairingSuggestion(['deepseek-v4-flash'], 'deepseek-v4-flash'))
+      .toBeUndefined();
+    expect(onboardingVisionPairingSuggestion(['e2e-model'], 'e2e-model'))
+      .toBeUndefined();
   });
 });

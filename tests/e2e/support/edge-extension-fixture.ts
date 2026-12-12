@@ -23,6 +23,10 @@ export const LONG_ARTICLE_FIXTURE_URL =
 export const MEDIAWIKI_MATH_FIXTURE_URL =
   'https://www.overleaf.com/pi-translator-mediawiki-math-e2e';
 
+export const TARGET_E2E_BROWSER = process.env.PI_E2E_BROWSER?.trim().toLowerCase() === 'chrome' ? 'chrome' : 'edge';
+export const BROWSER_EXECUTABLE = TARGET_E2E_BROWSER === 'chrome'
+  ? (process.env.PI_E2E_CHROME_EXECUTABLE || undefined)
+  : EDGE_EXECUTABLE;
 export let context: BrowserContext;
 export let page: Page;
 let userDataDirectory: string;
@@ -694,11 +698,12 @@ export function installEdgeExtensionHooks(): void {
     textRequests.length = 0;
     visionRequests.length = 0;
   userDataDirectory = await mkdtemp(path.join(tmpdir(), 'pi-translator-e2e-'));
+  const defaultExtPath = TARGET_E2E_BROWSER === 'chrome' ? '.output/chrome-mv3' : '.output/edge-mv3';
   const extensionPath = path.resolve(process.env.PI_E2E_EXTENSION_PATH ??
     (process.env.PI_LIVE_PRODUCT_ACCEPTANCE === '1' && process.env.PI_LIVE_EXTENSION_PATH
-      ? process.env.PI_LIVE_EXTENSION_PATH : '.output/edge-mv3'));
+      ? process.env.PI_LIVE_EXTENSION_PATH : defaultExtPath));
   context = await chromium.launchPersistentContext(userDataDirectory, {
-    executablePath: EDGE_EXECUTABLE,
+    ...(BROWSER_EXECUTABLE ? { executablePath: BROWSER_EXECUTABLE } : {}),
     locale: process.env.PI_E2E_LOCALE ?? 'zh-CN',
     headless: process.env.PI_E2E_HEADLESS === '1',
     args: [

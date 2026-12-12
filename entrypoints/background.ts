@@ -1,6 +1,16 @@
 import {normalizePalette} from '../ui/palettes';
+import {isLikelyTargetLanguage} from '../core/language/target-language';
 import {openReadingSource} from '../core/background/reading-source-navigation';
-import { currentUiLanguage, initializeUiLanguage, t, UI_LANGUAGE_STORAGE_KEY } from '../core/i18n/ui-language';
+import { ENGLISH_UI } from '../core/i18n/english-ui';
+import {
+  currentUiLanguage,
+  initializeUiLanguage,
+  registerEnglishUiDictionary,
+  t,
+  UI_LANGUAGE_STORAGE_KEY,
+} from '../core/i18n/ui-language';
+registerEnglishUiDictionary(ENGLISH_UI);
+import { browserBrandCopy, browserPdfPlaceholderUrl } from '../core/platform/browser-brand';
 import { protectLatex, restoreLatex, restoreLatexPreview } from '../core/latex/protector';
 import {listWebExcerpts,saveWebExcerpt,removeWebExcerpt,webExcerptPageUrl} from '../core/content/web-excerpt-repository';
 import {listDocumentTermSources,reuseDocumentTerms} from '../core/document/document-memory-repository';
@@ -99,10 +109,8 @@ import {
 import { shouldProtectLatex } from '../core/translation/content-mode';
 import { translateWithLatexRetry } from '../core/translation/latex-safe-translation';
 import { translationResearchField } from '../core/settings/purpose-preferences';
-import {
-  CONNECTION_SAMPLE_SOURCE,
-  OpenAiCompatibleTranslator,
-} from '../core/translation/openai-compatible-translator';
+import { OpenAiCompatibleTranslator } from '../core/translation/openai-compatible-translator';
+import { createApiConnectionDiagnosticsService } from '../core/background/api-connection-diagnostics';
 import {
   addTranslationHistory,
   clearTranslationHistory,
@@ -133,6 +141,11 @@ import type { SupportedTargetLanguage } from '../core/language/supported-target-
 import type { BilingualPageAction } from '../core/translation/bilingual-page';
 import { clearBilingualPageSession } from '../core/translation/bilingual-page-session';
 import { isLexicalLookupCandidate } from '../core/translation/lexical-lookup';
+import {
+  formatOfflineWordPreview,
+  lookupOfflineWord,
+  mergeOfflineLexicalLookup,
+} from '../core/dictionary/offline-lexicon';
 import { findGlossaryTermEvidence } from '../core/translation/applied-glossary';
 import {
   MAX_GLOSSARY_ENTRIES,
@@ -266,9 +279,10 @@ let pdfBackgroundDocumentCreation: Promise<void> | undefined;
 interface ChromiumOffscreenApi {
   runtime: {
     getContexts(filter: {
-      contextTypes: string[];
-      documentUrls: string[];
-    }): Promise<unknown[]>;
+      contextTypes?: string[];
+      documentUrls?: string[];
+      tabIds?: number[];
+    }): Promise<Array<{ documentUrl?: string; tabId?: number }>>;
   };
   offscreen: {
     createDocument(input: {
@@ -277,6 +291,23 @@ interface ChromiumOffscreenApi {
       justification: string;
     }): Promise<void>;
   };
+}
+
+async function resolveExtensionTabUrl(
+  tab: {
+    id?: number | undefined;
+    url?: string | undefined;
+    pendingUrl?: string | undefined;
+  } | undefined,
+): Promise<string> {
+  const direct = tab?.pendingUrl ?? tab?.url ?? '';
+  if (direct || tab?.id === undefined) return direct;
+  const chromium = (globalThis as typeof globalThis & { chrome?: Partial<ChromiumOffscreenApi> }).chrome;
+  if (typeof chromium?.runtime?.getContexts !== 'function') return '';
+  const contexts = await chromium.runtime
+    .getContexts({ contextTypes: ['TAB'], tabIds: [tab.id] })
+    .catch(() => []);
+  return contexts.find((ctx) => typeof ctx.documentUrl === 'string')?.documentUrl ?? '';
 }
 
 async function ensurePdfBackgroundDocument(): Promise<void> {
@@ -422,8 +453,10 @@ function toPublicSettings(
   preferences: SiteReadingPreferences,
   pageUrl?: string,
 ): PublicSettings {
+  const uiLanguage = currentUiLanguage();
   return {
-    uiLanguage: currentUiLanguage(),
+    uiLanguage,
+    ...(uiLanguage === 'en' ? { englishUi: ENGLISH_UI } : {}),
     sourceLanguage: settings.sourceLanguage,
     targetLanguage: settings.targetLanguage,
     siteTargetLanguage: siteReadingPreferenceForUrl(preferences, pageUrl)?.targetLanguage,
@@ -443,6 +476,7 @@ function toPublicSettings(
     sidebarWidth: settings.sidebarWidth,
     contextMode: settings.contextMode,
     ...(settings.paragraphShortcut?{paragraphShortcut:settings.paragraphShortcut}:{}),
+    ...(settings.quickTranslateKeyEnabled===false?{quickTranslateKeyEnabled:false}:{}),
     enableStreaming: settings.enableStreaming,
     protectSensitiveFields: settings.protectSensitiveFields,
     pdfKeyboardShortcutsEnabled: settings.pdfKeyboardShortcutsEnabled,
@@ -468,7 +502,7 @@ type TranslationProgressPayload = Extract<
 type TranslationProgressTarget = 'tab' | 'runtime' | 'none';
 
 function pdfSourceLabel(sourceUrl: string | undefined): string {
-  if (!sourceUrl) return 'Edge PDF';
+  if (!sourceUrl) return browserBrandCopy().browserPdfLabel;
   const remoteName = pdfFilename(sourceUrl, '');
   if (remoteName) return remoteName;
   try {
@@ -476,7 +510,7 @@ function pdfSourceLabel(sourceUrl: string | undefined): string {
     const name = url.pathname.split('/').filter(Boolean).at(-1);
     return name ? decodeURIComponent(name) : url.hostname || '本地 PDF';
   } catch {
-    return 'Edge PDF';
+    return browserBrandCopy().browserPdfLabel;
   }
 }
 
@@ -920,7 +954,7 @@ function showPdfSidePanelSelectionError(
     startedAt: Date.now(),
     error: {
       code: 'EMPTY_SELECTION',
-      message: 'Edge 没有把 PDF 选区文字传递给扩展，请重新选择文字后再试，或使用 Pi PDF 阅读器。',
+      message: browserBrandCopy().pdfSelectionNotPassedError,
       retryable: false,
     },
   };
@@ -978,7 +1012,22 @@ function initializePdfSidePanelSessions(): Promise<void> {
   if (pdfSidePanelInitializationStarted) return pdfSidePanelInitialization;
   pdfSidePanelInitializationStarted = true;
   pdfSidePanelInitialization = (async () => {
-    const tabs = await browser.tabs.query({});
+    const chromium = (globalThis as typeof globalThis & { chrome?: Partial<ChromiumOffscreenApi> }).chrome;
+    const [tabs, extensionTabContexts] = await Promise.all([
+      browser.tabs.query({}),
+      typeof chromium?.runtime?.getContexts === 'function'
+        ? chromium.runtime.getContexts({ contextTypes: ['TAB'] }).catch(() => [])
+        : Promise.resolve([]),
+    ]);
+    for (const ctx of extensionTabContexts) {
+      if (
+        typeof ctx.tabId === 'number' &&
+        ctx.tabId >= 0 &&
+        isExtensionPdfReaderUrl(ctx.documentUrl, PI_PDF_READER_URL)
+      ) {
+        piPdfReaderTabIds.add(ctx.tabId);
+      }
+    }
     for (const tab of tabs) {
       if (
         tab.id !== undefined &&
@@ -1096,7 +1145,7 @@ function openWebCapturePermissionSidePanel(
   if (!sidePanelApi) {
     return Promise.resolve(errorResponse(new TranslationError(
       'UNSUPPORTED_PAGE',
-      '当前 Edge 版本无法自动打开浏览器侧栏。',
+      browserBrandCopy().cannotAutoOpenBrowserSidebarError,
       false,
     )));
   }
@@ -1207,7 +1256,7 @@ function publishPdfSidePanelTargetError(
         tabId,
         requestId: crypto.randomUUID(),
         sourceText: '',
-        pageUrl: sourceUrl ?? 'edge://pdf',
+        pageUrl: sourceUrl ?? browserPdfPlaceholderUrl(),
         sourceLabel: sourceUrl ? pdfFilename(sourceUrl, 'PDF') : 'PDF',
         status: 'error',
         startedAt: Date.now(),
@@ -1275,7 +1324,7 @@ function openPdfTranslationSidePanel(
         status: 'error',
         error: {
           code: 'UNSUPPORTED_PAGE',
-          message: '当前 Edge 版本无法打开扩展侧边栏，翻译请求尚未发送。',
+          message: browserBrandCopy().cannotOpenExtensionSidePanelError,
           retryable: false,
         },
       });
@@ -1283,7 +1332,7 @@ function openPdfTranslationSidePanel(
     void browser.action.setBadgeText({ tabId: tab.id, text: '!' });
     void browser.action.setTitle({
       tabId: tab.id,
-      title: '当前 Edge 版本未提供侧边栏接口',
+      title: browserBrandCopy().sidePanelApiUnavailableTitle,
     });
     return;
   }
@@ -1919,6 +1968,10 @@ async function translate(
       documentMemory,
     );
     const lexicalLookupRequested = isLexicalLookupCandidate(request);
+    const offlineWordHit =
+      lexicalLookupRequested && !request.revision
+        ? lookupOfflineWord(text, request.targetLanguage, request.sourceLanguage)
+        : undefined;
     const effectiveRequest: TranslateRequest = contextText
       ? { ...request, contextText }
       : request;
@@ -2001,6 +2054,58 @@ async function translate(
     const apiKey = await getApiKey(provider.profileId);
     assertActiveRequest(tabId, request.requestId, controller);
     if (!apiKey) {
+      if (offlineWordHit) {
+        const sourceHost = sourceHostForRequest(request);
+        const offlineResult = withGlossaryTermEvidence({
+          requestId: request.requestId,
+          documentId: identity.documentId,
+          originalText: text,
+          translatedText: offlineWordHit.primaryMeaning,
+          detectedLanguage: 'en',
+          warnings: [],
+          ...(sourceHost ? { sourceHost } : {}),
+          sourceKind: request.sourceLocation ? 'pdf-region-text' : 'text',
+          ...(request.sourceLocation ? { sourceLocation: request.sourceLocation } : {}),
+          targetLanguage: request.targetLanguage,
+          style: request.style,
+          completedAt: Date.now(),
+          cached: false,
+          offlineFallback: true,
+          latencyMs: Math.max(0, Math.round(performance.now() - performanceStartedAt)),
+          contextUsed: false,
+          chunkCount: 1,
+          lexicalLookup: offlineWordHit.lexicalLookup,
+        }, scopedGlossary);
+        if (persistence === 'transient') {
+          await clearTranslationCheckpoint(tabId, cacheKey).catch(() => undefined);
+          assertActiveRequest(tabId, request.requestId, controller);
+          return { ok: true, data: { result: offlineResult, history: [] } };
+        }
+        const finalization = startCommittedTask(
+          (operation) => runTranslationCommit(tabId, operation),
+          async () => {
+            assertActiveRequest(tabId, request.requestId, controller);
+            await commitTranslationResultState(tabId, offlineResult, assertCurrentRequest);
+          },
+          async () =>
+            settleTranslationFinalization(
+              'translate-finalization',
+              Promise.resolve([]),
+              [clearTranslationCheckpoint(tabId, cacheKey)],
+            ),
+        );
+        await finalization.committed;
+        await publishTranslationProgress(tabId, {
+          requestId: request.requestId,
+          partialText: offlineResult.translatedText,
+          completedChunks: 1,
+          totalChunks: 1,
+          result: offlineResult,
+        }, progressTarget);
+        const history = await finalization.finished;
+        assertActiveRequest(tabId, request.requestId, controller);
+        return { ok: true, data: { result: offlineResult, history } };
+      }
       throw new TranslationError('NO_API_KEY', 'Configure an API Key first.');
     }
     const apiPermission = apiOriginPattern(provider.apiBaseUrl);
@@ -2056,6 +2161,13 @@ async function translate(
         requestId: request.requestId,
         partialText: translatedChunks.join('\n\n'),
         completedChunks: completedCheckpointChunks.length,
+        totalChunks: chunks.length,
+      });
+    } else if (offlineWordHit && settings.enableStreaming) {
+      queueProgress({
+        requestId: request.requestId,
+        partialText: formatOfflineWordPreview(offlineWordHit),
+        completedChunks: 0,
         totalChunks: chunks.length,
       });
     }
@@ -2278,6 +2390,9 @@ async function translate(
         completedChunks: chunkIndex + 1,
         totalChunks: chunks.length,
       });
+    }
+    if (lexicalLookupRequested && offlineWordHit) {
+      lexicalLookup = mergeOfflineLexicalLookup(lexicalLookup, offlineWordHit.lexicalLookup);
     }
     performanceTimings.latexValidationMs = latexValidationMs;
     const sourceHost = sourceHostForRequest(request);
@@ -3780,185 +3895,15 @@ async function translateImageRegion(
   }
 }
 
-async function testConnection(
-  apiKeyOverride: string | undefined,
-  apiBaseUrl: string,
-  model: string,
-  profileId?: string,
-): Promise<ConnectionTestResponse> {
-  const apiKey = apiKeyOverride?.trim() || (await getApiKey(profileId, apiBaseUrl));
-  if (!apiKey) {
-    return errorResponse<{
-      connected: true;
-      sampleSource: string;
-      sampleTranslation: string;
-    }>(
-      new TranslationError('NO_API_KEY', 'Configure an API Key first.'),
-    );
-  }
-  const controller = new AbortController();
-  try {
-    const sampleTranslation = await translator.testConnection(
-      { model },
-      { apiKey, apiBaseUrl },
-      controller.signal,
-    );
-    return {
-      ok: true,
-      data: {
-        connected: true,
-        sampleSource: CONNECTION_SAMPLE_SOURCE,
-        sampleTranslation,
-      },
-    };
-  } catch (error) {
-    await recordLocalDiagnosticError('test-connection', error);
-    return errorResponse<{
-      connected: true;
-      sampleSource: string;
-      sampleTranslation: string;
-    }>(error);
-  }
-}
-
-async function testVisionCapability(
-  apiKeyOverride: string | undefined,
-  apiBaseUrl: string,
-  model: string,
-  profileId?: string,
-): Promise<VisionCapabilityTestResponse> {
-  const apiKey = apiKeyOverride?.trim() || (await getApiKey(profileId, apiBaseUrl));
-  if (!apiKey) {
-    return errorResponse(
-      new TranslationError('NO_API_KEY', 'Configure an API Key first.'),
-    );
-  }
-  const originPattern = apiOriginPattern(apiBaseUrl);
-  if (!(await browser.permissions.contains({ origins: [originPattern] }))) {
-    return errorResponse(
-      new TranslationError(
-        'API_PERMISSION_REQUIRED',
-        `Permission for ${originPattern} is required.`,
-      ),
-    );
-  }
-
-  const controller = new AbortController();
-  try {
-    const startedAt = performance.now();
-    await translator.testVisionCapability(
-      { model },
-      { apiKey, apiBaseUrl },
-      controller.signal,
-    );
-    return {
-      ok: true,
-      data: {
-        supported: true,
-        latencyMs: Math.round(performance.now() - startedAt),
-      },
-    };
-  } catch (error) {
-    await recordLocalDiagnosticError('test-vision-capability', error);
-    return errorResponse(error);
-  }
-}
-
-async function listModels(
-  apiKeyOverride: string | undefined,
-  apiBaseUrl: string,
-  profileId?: string,
-): Promise<ModelListResponse> {
-  const apiKey = apiKeyOverride?.trim() || (await getApiKey(profileId, apiBaseUrl));
-  if (!apiKey) {
-    return errorResponse<{ models: string[] }>(
-      new TranslationError('NO_API_KEY', 'Configure an API Key first.'),
-    );
-  }
-  try {
-    const models = await translator.listModels(
-      { apiKey, apiBaseUrl },
-      new AbortController().signal,
-    );
-    return { ok: true, data: { models } };
-  } catch (error) {
-    await recordLocalDiagnosticError('list-models', error);
-    return errorResponse(error);
-  }
-}
-
-async function diagnoseApi(
-  apiKeyOverride: string | undefined,
-  apiBaseUrl: string,
-  model: string,
-  profileId?: string,
-): Promise<ApiDiagnosticResponse> {
-  const originPattern = apiOriginPattern(apiBaseUrl);
-  const permissionGranted = await browser.permissions.contains({ origins: [originPattern] });
-  const apiKey = apiKeyOverride?.trim() || (await getApiKey(profileId, apiBaseUrl));
-  if (!apiKey) {
-    return errorResponse(new TranslationError('NO_API_KEY', 'Configure an API Key first.'));
-  }
-  if (!permissionGranted) {
-    return errorResponse(
-      new TranslationError('API_PERMISSION_REQUIRED', `Permission for ${originPattern} is required.`),
-    );
-  }
-
-  const notes: string[] = [];
-  const controller = new AbortController();
-  try {
-    const startedAt = performance.now();
-    const models = await translator.listModels(
-      { apiKey, apiBaseUrl },
-      controller.signal,
-    );
-    const configuredModelAvailable = models.length === 0 || models.includes(model);
-    if (!models.length) notes.push('接口未返回模型列表，可继续使用手动模型名称。');
-    if (!configuredModelAvailable) notes.push('当前模型不在接口返回的模型列表中。');
-
-    const diagnosticResult = await translator.translate(
-      {
-        text: 'Hello.',
-        placeholderTokens: [],
-        segments: [{ id: 'S1', text: 'Hello.' }],
-      },
-      {
-        model,
-        sourceLanguage: 'en',
-        targetLanguage: 'zh-CN',
-        style: 'general',
-      },
-      { apiKey, apiBaseUrl },
-      controller.signal,
-    );
-    const structuredOutput = diagnosticResult.structuredResponse !== false;
-    const sentenceAlignment = diagnosticResult.alignedSegments?.some(
-      (segment) => segment.id === 'S1' && Boolean(segment.translatedText.trim()),
-    ) ?? false;
-    if (!structuredOutput) notes.push('接口返回了纯文本，完整翻译可用，但高级结构化功能会自动降级。');
-    if (!sentenceAlignment) notes.push('接口未返回逐句结果，扩展会保留完整译文。');
-
-    return {
-      ok: true,
-      data: {
-        origin: new URL(apiBaseUrl).origin,
-        permissionGranted,
-        authenticated: true,
-        modelCount: models.length,
-        configuredModelAvailable,
-        chatCompletion: Boolean(diagnosticResult.translatedText.trim()),
-        structuredOutput,
-        sentenceAlignment,
-        latencyMs: Math.round(performance.now() - startedAt),
-        notes,
-      },
-    };
-  } catch (error) {
-    await recordLocalDiagnosticError('api-diagnosis', error);
-    return errorResponse(error);
-  }
-}
+    const {
+      testConnection,
+      testVisionCapability,
+      listModels,
+      diagnoseApi,
+    } = createApiConnectionDiagnosticsService({
+      translator,
+      errorResponse,
+    });
 
 async function sendToSelectionContentScript(
   tab: { id?: number | undefined; url?: string | undefined },
@@ -4429,7 +4374,7 @@ export default defineBackground(() => {
         resolvedTab.id < 0 ||
         resolvedTab.windowId < 0
       ) {
-        throw new Error('Unable to resolve the active Edge tab for this selection.');
+        throw new Error('Unable to resolve the active browser tab for this selection.');
       }
 
       const contextUrls = {
@@ -4499,7 +4444,7 @@ export default defineBackground(() => {
         void browser.action.setBadgeText({ tabId: tab.id, text: '!' });
         void browser.action.setTitle({
           tabId: tab.id,
-          title: '当前 Edge 版本未提供侧边栏接口',
+          title: browserBrandCopy().sidePanelApiUnavailableTitle,
         });
         return;
       }
@@ -4821,7 +4766,7 @@ export default defineBackground(() => {
               if (existing.optionsTabId === undefined) continue;
               const tab = await browser.tabs.get(existing.optionsTabId).catch(() => undefined);
               const optionsPage = browser.runtime.getURL('/options.html');
-              const tabUrl = tab?.pendingUrl ?? tab?.url ?? '';
+              const tabUrl = await resolveExtensionTabUrl(tab);
               if (tab?.id !== undefined && (tabUrl === optionsPage || tabUrl.startsWith(`${optionsPage}?`) || tabUrl.startsWith(`${optionsPage}#`))) {
                 try {
                   await browser.tabs.update(tab.id, { active: true });
@@ -4970,12 +4915,19 @@ export default defineBackground(() => {
             ) {
               throw new TranslationError(
                 'UNSUPPORTED_PAGE',
-                '请先在 Edge 扩展管理页的 Pi Translator 详情中开启“允许访问文件 URL”。',
+                browserBrandCopy().enableFileUrlInManagementDetails,
                 true,
               );
             }
             const origin = pdfPermissionPattern(source);
-            if (origin && !await browser.permissions.contains({ origins: [origin] })) {
+            const allowViewerPrompt =
+              message.payload?.allowViewerPermissionPrompt === true &&
+              (parsed.protocol === 'https:' || parsed.protocol === 'http:');
+            if (
+              origin &&
+              !allowViewerPrompt &&
+              !await browser.permissions.contains({ origins: [origin] })
+            ) {
               throw new TranslationError(
                 'UNSUPPORTED_PAGE',
                 '尚未授权读取当前 PDF 所在地址，请从快捷面板或 PDF 侧边栏重新授权。',
@@ -5526,6 +5478,52 @@ export default defineBackground(() => {
         );
       }
 
+      if (message.type === 'QUICK_TRANSLATE_TEXT') {
+        const extensionOrigin = browser.runtime.getURL('/');
+        if (!sender.url?.startsWith(extensionOrigin)) {
+          return Promise.resolve(
+            errorResponse(
+              new TranslationError('UNSUPPORTED_PAGE', '快速查词请求必须来自扩展面板。', false),
+            ),
+          );
+        }
+        return (async (): Promise<import('../core/messaging/messages').QuickTranslateTextResponse> => {
+          const settings = await getSettings();
+          const cleanText = message.payload.text.trim();
+          const requestedTarget = message.payload.targetLanguage;
+          const alreadyTarget = isLikelyTargetLanguage(cleanText, requestedTarget);
+          const effectiveTargetLanguage = alreadyTarget
+            ? (requestedTarget === 'en' ? 'zh-CN' : 'en')
+            : requestedTarget;
+          const autoReversed = alreadyTarget && effectiveTargetLanguage !== requestedTarget;
+          const laneId = sender.url?.includes('/sidepanel.html') ? -9002 : -9001;
+          const translated = await translate(
+            {
+              requestId: message.payload.requestId,
+              text: cleanText,
+              sourceLanguage: autoReversed ? 'auto' : settings.sourceLanguage,
+              targetLanguage: effectiveTargetLanguage,
+              style: settings.style,
+              contentMode: settings.contentMode,
+              pageUrl: 'chrome-extension://pi-quick-lookup/',
+            },
+            laneId,
+            'none',
+            undefined,
+            'transient',
+          );
+          if (!translated.ok) return translated;
+          return {
+            ok: true,
+            data: {
+              result: translated.data.result,
+              effectiveTargetLanguage,
+              autoReversed,
+            },
+          };
+        })().catch((error: unknown) => errorResponse(toTranslationError(error)));
+      }
+
       if (message.type === 'TRANSLATE_PDF_DOCUMENT_VISUAL_BLOCK') {
         const tabId = sender.tab?.id;
         if (
@@ -5546,7 +5544,7 @@ export default defineBackground(() => {
         if(tabId!==undefined&&isExtensionPdfReaderUrl(sender.url??sender.tab?.url,PI_PDF_READER_URL))return repairPdfFormulaProse(message.payload,tabId);
         if(sender.url===browser.runtime.getURL(PDF_BACKGROUND_DOCUMENT_PATH)&&message.payload.sourceTabId!==undefined){
           const sourceTabId=message.payload.sourceTabId;
-          return browser.tabs.get(sourceTabId).then(tab=>isExtensionPdfReaderUrl(tab.url,PI_PDF_READER_URL)?repairPdfFormulaProse(message.payload,sourceTabId):errorResponse(new TranslationError('UNSUPPORTED_PAGE','正文修复来源已关闭。',false))).catch(error=>errorResponse(toTranslationError(error)));
+          return browser.tabs.get(sourceTabId).then(async (tab)=>isExtensionPdfReaderUrl(await resolveExtensionTabUrl(tab),PI_PDF_READER_URL)?repairPdfFormulaProse(message.payload,sourceTabId):errorResponse(new TranslationError('UNSUPPORTED_PAGE','正文修复来源已关闭。',false))).catch(error=>errorResponse(toTranslationError(error)));
         }
         return Promise.resolve(errorResponse(new TranslationError('UNSUPPORTED_PAGE','正文修复请求必须来自 Pi PDF。',false)));
       }

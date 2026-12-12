@@ -1,52 +1,75 @@
-# Pi Translator 商店文案（简体中文）
+# Pi Translator 商店文案（v0.22.0 · Chrome Web Store & Microsoft Edge Add-ons）
 
-## 名称
+> 合规提示（Chrome Web Store `Yellow Argon` 规则）：中英文商店标题、简短说明与完整详情中**均不罗列任何第三方大模型或云厂商名称**，统一表述为“自备兼容接口的云端或本机翻译 API Key（BYOK）”，确保一次过审。
 
+---
+
+## 一、简体中文（`zh_CN`）
+
+### 名称
 Pi Translator
 
-## 简短说明
+### 简短说明（`<= 132` 字符）
+网页划词即译、快捷查词互译与原位双语阅读；兼顾 Overleaf 公式保护、PDF 双栏对照与生词本导出。支持自备 API Key。
 
-在 Overleaf、PDF 和普通网页中翻译选中文本，支持连续侧栏、流式翻译与 LaTeX 保护。
+### 完整说明
 
-## 完整说明
+Pi Translator 是由 P&I Lab 开发的网页与科研阅读翻译扩展，同时适配 Google Chrome 与 Microsoft Edge。日常浏览外文网页时保持一屏轻量即译；进入学术论文、PDF 或 Overleaf 写作场景时，自动提供公式保护、双栏重排、术语一致性与文献笔记工具。
 
-Pi Translator 是由 P&I Lab 开发的 Microsoft Edge 划词翻译扩展。它可以在普通网页、Overleaf 和 PDF 文档中翻译用户主动选中的内容，让阅读外文网页、论文和技术资料时不必频繁复制、切换页面。
-
-使用方式很简单：选择翻译服务商，填写自己的 API Key，连接并选择可用模型；随后在页面中选中文字，通过浮动按钮、右键菜单或快捷键即可获得译文。遇到网页图像、图表或复杂混排时，也可以从工具栏快捷面板主动框选当前可见页中的局部区域。扩展不绑定单一模型服务，支持常用服务商预设，也支持用户填写 OpenAI Chat Completions 兼容的自定义 API 地址和模型。
+采用自备 API Key（BYOK）直连模式：连接你自己的云端或本机兼容翻译接口，文字与多模态视觉模型可一键联配或分别指定，扩展本身零订阅费、零中转服务器。
 
 核心功能：
+- 快捷查词与自动互译：工具栏面板与侧栏内置查词框，输入英文单词 0ms 本地预览音标、词性与多义项并支持系统本地语音朗读；按回车请求精译，输入当前目标语言时自动反向互译。
+- 网页划词与连续侧栏：通过浮动按钮、单键 T 快译、右键菜单或快捷键按需翻译；支持 8 种目标语言（简中、繁中、英、日、韩、德、法、西），固定侧栏后连续划词自动更新并支持全文与逐句对照。
+- 网页原位双语与盲读模式：主动开启后在正文段落下方渐进插入译文，完整保留代码块与数学公式；提供标准对照、弱化引用线与“盲读模糊（点击揭示）”三种阅读样式，可随时暂停或一键恢复原网页。
+- 外语学习生词本：在划词释义卡、侧栏或查词框一键收藏单词，在本地文档库检索、复习，并一键导出标准 Anki（.tsv）记忆卡片或 Markdown 词汇表。
+- Overleaf 与 LaTeX 保护：在源码编辑器内直接划词翻译，自动锁定数学环境、引用与宏命令不被破坏，并支持悬浮一键复制已渲染公式的 LaTeX 源码或可直接粘贴至 Word 的原生 MathML。
 
-- 网页与 Overleaf 划词翻译：选中单词、句子或段落，在当前页面直接查看译文；结果卡片可移动，也可固定为连续翻译侧栏。
-- 网页区域框选：面向网页文字、图像、图表、Canvas、渲染公式和复杂混排；用户确认后只截取当前可见页中的框内画面，并交给自选多模态模型理解和翻译。密码、验证码和支付字段禁止发送，不进行整页或连续截图。
-- PDF 阅读支持：在 Edge 原生 PDF 阅读器中通过右键菜单翻译，结果流式显示在当前 PDF 专属侧边栏，不跳转页面、不替换原阅读器。
-- Pi PDF 阅读器：支持本地和在线 PDF、跨行文本选择与阅读位置恢复。对于扫描版或文字不清晰的 PDF，可在用户框选并确认后调用自选视觉模型识别和翻译局部区域。
-- 流式结果与逐句对照：兼容模型可边生成边显示译文，并可在完整译文和逐句对照之间切换；支持复制、单句重译和最近翻译切换。
-- 连续阅读体验：将结果固定到页面侧栏后，继续选择文字即可自动更新翻译；侧栏可收起、调整宽度和切换左右位置。
-- LaTeX 友好：自动识别含公式或命令的内容，在翻译过程中保护 LaTeX 结构，并可将译文中的公式渲染显示或切回源码。
-- 轻量标记：可为重要原句添加低干扰标记，悬停查看译文；Pi PDF 还可按文档保存、定位和整理标记笔记。
-- 多语言与外观：支持自动识别源语言以及多种目标语言，翻译界面会适配网页的明暗主题。
-- 灵活的 API 配置：可保存多组接口配置，自动读取当前 API Key 可用的模型；无法读取模型列表时也可以手动填写模型 ID。
+PDF 精读与学术辅助：
+- 内置 PDF 阅读器启动台支持打开本地 PDF、粘贴在线 PDF 链接或输入学术预印本编号一键直开，并展示最近阅读进度与页面夜间护眼色滤镜。
+- PDF 全文双语对照：本机智能识别双栏阅读顺序并过滤重复页眉页脚，预览段数后按需翻译；对照视图支持悬停译文高亮原页区域、Alt + 点击原文反向定位译段，以及框选识别复杂跨栏公式与图表。
+- 学术笔记、段落解析与引用导出：支持页级书签、高亮批注、多视角段落解析（综合含义 / 符号与推导 / 长难句拆解 / 论点与作用），以及一键复制或导出 BibTeX、RIS、APA、GB/T 7714 四种参考文献格式（支持按 DOI 或预印本编号按需补全文献元数据）。
 
-隐私与数据：
+隐私与数据安全：
+- 无广告、无分析、无遥测；翻译请求从浏览器直接发送至你配置的接口地址，不经过开发者服务器。
+- 仅发送用户主动选中的文本、明确启动翻译的段落或二次确认的局部选框画面；完整本地 PDF 文件永不上传。
+- API Key、文档库译文、生词本、术语与批注均保存在本机（API Key 可在设置中随时切换“本机持久保存”或“仅当前会话保存”，导出备份始终不含 Key）。
 
-Pi Translator 只在用户主动触发翻译时，才把选中的文本发送到用户配置的 API。网页局部截图只有在用户框选并确认发送后才会交给多模态 API；PDF 局部截图仅在文字层不可靠且用户确认后发送。完整网页、完整 PDF 和选框外内容不会上传，局部截图不会写入扩展存储。API Key 保存在 Microsoft Edge 扩展存储中，默认仅保留到当前浏览器会话结束；用户也可以自行选择本机持久保存并随时清除。
+v0.22.0 更新亮点：
+1. 新增面板与侧栏主动查词/双向自动互译框，内置本地离线英汉词表毫秒级音标预览。
+2. 新增本地生词本（支持一键导出 Anki .tsv 卡片）与网页双语“盲读模糊”样式。
+3. PDF 启动台支持在线链接与预印本编号直开及最近阅读列表；阅读器内支持直接切换目标语种、夜间护眼色与双栏原文↔译文双向定位。
+4. 已渲染数学公式支持悬停一键复制标准 LaTeX 或 Word 兼容 MathML；引用导出新增一键复制、APA / GB/T 7714 格式，段落解释新增多视角追问胶囊且网页内容脚本体积缩减超 41%。
 
-P&I Lab 不运营翻译中转服务器，不接收用户的 API Key、选中文本或翻译结果。扩展不包含广告，不使用分析、遥测或用户跟踪服务。第三方 API 的可用性、数据处理方式、费用和使用条款由用户选择的服务商决定。
+---
 
-使用 Pi Translator 的翻译功能需要用户自行准备兼容的 API Key。部分功能取决于所选接口和模型是否支持流式输出、图片输入或结构化结果。
+## 二、English (`en`)
 
-## 搜索词
+### Name
+Pi Translator
 
-Overleaf 翻译
+### Short Description (`<= 132` chars)
+Lightweight web selection & inline bilingual translator with quick lookup, LaTeX/formula protection, PDF reader, and Anki export.
 
-LaTeX 翻译
+### Detailed Description
 
-划词翻译
+Pi Translator is a lightweight everyday webpage and academic paper translation extension built by P&I Lab for Google Chrome and Microsoft Edge. It stays clean and unobtrusive for daily reading while providing formula preservation, two-column PDF reflow, terminology consistency, and citation tools whenever you read papers or write in Overleaf.
 
-论文翻译
+Bring Your Own API Key (BYOK): connect directly to your preferred OpenAI-compatible cloud or local translation endpoint. Text and multimodal vision models can be paired in one step or configured separately, with zero subscription fees and no relay servers.
 
-PDF 翻译
+Key Features:
+- Quick Lookup & Auto-Reverse Translation: Type words or sentences directly in the popup or side panel. Single English words show a 0ms local offline phonetic/POS preview with local TTS pronunciation; press Enter for full translation with automatic reverse translation when typing in your target language.
+- Web Selection & Continuous Side Panel: Translate via floating button, optional single-key "T" trigger, context menu, or keyboard shortcut across 8 target languages (Simplified/Traditional Chinese, English, Japanese, Korean, German, French, Spanish) with full-text and sentence-by-sentence views.
+- Inline Bilingual Webpage & Blind-Reading Styles: Progressively display translations beneath source paragraphs while preserving code blocks and math formulas. Switch between Standard, Subtle Quote, and Blur-to-Reveal (blind reading for language learners) styles, or restore the original page in one click.
+- Local Vocabulary Book & Anki Export: Save words from lookup cards, the side panel, or the quick lookup bar, search them locally, and export ready-to-import Anki (.tsv) flashcards or Markdown lists.
+- Overleaf & Formula Protection: Translate prose inside LaTeX manuscripts without breaking commands, citations, or math environments. Hover any rendered formula to copy clean LaTeX or Word-compatible native MathML in one click.
 
-网页翻译
+PDF Reader & Research Workflow:
+- Built-in PDF launchpad opens local files, direct PDF URLs, or preprint IDs/links with recent-reading cards and an optional eye-care night page tint.
+- Two-Column PDF Bilingual Compare: Reflows multi-column papers locally before translation, highlights the corresponding source box on hover, supports Alt + Click from the PDF page to jump to its translation block, and offers user-confirmed region capture for complex equations and tables.
+- Citations, Notes & Multi-Angle Passage Explanation: Save highlights and notes locally, inspect passages across 4 focused angles (Overview, Symbols & Derivation, Clause Breakdown, Argument Role) with rendered math, and copy or export citations in BibTeX, RIS, APA, or GB/T 7714 formats with optional user-authorized DOI/preprint metadata lookup.
 
-逐句对照
+Privacy First:
+- No ads, analytics, or telemetry. Requests go directly from your browser to your configured API endpoint.
+- Only explicitly selected text, user-started paragraphs, or user-confirmed region crops are sent; complete local PDF files are never uploaded.
+- API keys, vocabulary entries, notes, and glossaries stay on your device (switchable anytime between persistent local storage and current-session-only storage; exported backups never include API keys).

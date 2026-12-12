@@ -1,9 +1,9 @@
 {
   "extensionName": {
-    "message": "Pi Translator（PI划词翻译器）"
+    "message": "Pi Translator"
   },
   "extensionDescription": {
-    "message": "网页划词与原位双语翻译，支持 Overleaf、PDF 全文对照、公式框选、本文术语和本机笔记。使用自己的翻译 API。"
+    "message": "网页划词与原位双语、PDF 全文对照及 Overleaf 翻译扩展，支持公式保护、术语校订与本机笔记，自带 API。"
   },
   "actionTitle": {
     "message": "Pi Translator 快速控制"

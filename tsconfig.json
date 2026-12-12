@@ -7,5 +7,14 @@
     "noImplicitOverride": true,
     "useUnknownInCatchVariables": true
   },
-  "exclude": ["node_modules", "output", ".output"]
+  "include": [
+    ".wxt/wxt.d.ts",
+    "core/**/*",
+    "entrypoints/**/*",
+    "ui/**/*",
+    "tests/**/*",
+    "tools/**/*",
+    "*.ts"
+  ],
+  "exclude": ["node_modules", "output", ".output", "tmp"]
 }

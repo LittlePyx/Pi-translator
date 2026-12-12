@@ -153,3 +153,4 @@ export function bindTheme(root: Document | ShadowRoot, followPage = false): () =
     for (const button of paletteButtons) button.removeEventListener('click',changePalette);
   };
 }
+

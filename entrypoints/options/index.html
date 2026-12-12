@@ -49,7 +49,7 @@
         <div class="onboarding-body">
         <section class="onboarding-step" data-onboarding-step="1">
           <h3 data-i18n-parts='[[0,"你想怎样使用？"]]'>你想怎样使用？</h3>
-          <p data-i18n-parts='[[0,"可多选，也可跳过；之后随时可以调整。"]]'>可多选，也可跳过；之后随时可以调整。</p>
+          <p data-i18n-parts='[[0,"可多选，也可直接下一步。"]]'>可多选，也可直接下一步。</p>
           <div id="onboarding-resume" class="onboarding-resume" hidden>
             <label><span data-i18n-parts='[[0,"上次保存的设置进度"]]'>上次保存的设置进度</span><select id="onboarding-resume-list"></select></label>
             <button id="onboarding-resume-button" type="button" data-i18n-parts='[[0,"继续填写"]]'>继续填写</button>
@@ -66,7 +66,7 @@
               <div id="onboarding-research" hidden>
                 <label><span data-i18n-parts='[[0,"研究领域（可选）"]]'>研究领域（可选）</span><input id="onboarding-research-field" maxlength="80" autocomplete="off"></label>
                 <label class="check-row compact-check"><input id="onboarding-field-translation" type="checkbox"><span data-i18n-parts='[[0,"后续翻译参考此领域"]]'>后续翻译参考此领域</span></label>
-                <small data-i18n-parts='[[0,"启用后，领域名称会随翻译发送给你的服务商；本文确认术语优先。"]]'>启用后，领域名称会随翻译发送给你的服务商；本文确认术语优先。</small>
+                <small data-i18n-parts='[[0,"启用后领域名称随请求发送；本文术语仍优先。"]]'>启用后领域名称随请求发送；本文术语仍优先。</small>
               </div>
             </div>
           </details>
@@ -76,7 +76,10 @@
           <label><span data-i18n-parts="[[0,&quot;服务商&quot;]]">服务商</span><select id="onboarding-preset"></select></label>
           <label>
             <span>API Key</span>
-            <input data-i18n-placeholder="只保存在浏览器扩展存储中" id="onboarding-api-key" type="password" autocomplete="off" aria-describedby="onboarding-key-error onboarding-key-hint" placeholder="只保存在浏览器扩展存储中">
+            <span class="key-input-wrap">
+              <input data-i18n-placeholder="只保存在浏览器扩展存储中" id="onboarding-api-key" type="password" autocomplete="off" aria-describedby="onboarding-key-error onboarding-key-hint" placeholder="只保存在浏览器扩展存储中">
+              <button id="onboarding-toggle-key-visibility" class="key-visibility-toggle text-button" type="button" aria-pressed="false" aria-label="显示 API Key" data-i18n-aria-label="显示 API Key" data-i18n-parts='[[0,"显示"]]'>显示</button>
+            </span>
           </label>
           <p id="onboarding-key-error" class="inline-setup-error" role="alert" hidden></p>
           <button id="onboarding-confirm-key-origin" class="text-button" type="button" hidden data-i18n-parts='[[0,"确认此 Key 用于当前地址"]]'>确认此 Key 用于当前地址</button>
@@ -87,7 +90,7 @@
           </label>
           <small id="onboarding-key-hint"></small>
           <label class="check-row compact-check">
-            <input id="onboarding-persist-key" type="checkbox">
+            <input id="onboarding-persist-key" type="checkbox" checked>
             <span data-i18n-parts='[[0,"关闭浏览器后仍保留 Key"]]'>关闭浏览器后仍保留 Key</span>
           </label>
         </section>
@@ -100,9 +103,15 @@
           <input data-i18n-placeholder="选择接口返回的模型，或输入模型 ID" id="onboarding-model" type="text" list="onboarding-model-list" spellcheck="false" aria-describedby="onboarding-model-error onboarding-model-catalog-status" placeholder="选择接口返回的模型，或输入模型 ID">
           <p id="onboarding-model-error" class="inline-setup-error" role="alert" hidden></p>
           <datalist id="onboarding-model-list"></datalist>
-          <small data-i18n-parts="[[0,&quot;可接入 GPT、Claude、Gemini、Qwen、DeepSeek 等；模型由所选服务商提供。&quot;]]" id="onboarding-model-catalog-status">可接入 GPT、Claude、Gemini、Qwen、DeepSeek 等；模型由所选服务商提供。</small>
-          <p data-i18n-parts='[[0,"测试会发送示例内容，可能产生费用。"]]' class="onboarding-vision-note">测试会发送示例内容，可能产生费用。</p>
-          <button id="onboarding-test" type="button" data-i18n-parts='[[0,"测试翻译并保存"]]'>测试翻译并保存</button>
+          <small data-i18n-parts="[[0,&quot;输入服务商提供的模型 ID，或连接后选择。&quot;]]" id="onboarding-model-catalog-status">输入服务商提供的模型 ID，或连接后选择。</small>
+          <label id="onboarding-vision-sync-row" class="check-row compact-check onboarding-vision-sync" hidden>
+            <input id="onboarding-sync-vision" type="checkbox" checked>
+            <span id="onboarding-sync-vision-label" data-i18n-parts='[[0,"同时用于公式与图像框选"]]'>同时用于公式与图像框选</span>
+          </label>
+          <div class="onboarding-test-row">
+            <button id="onboarding-test" type="button" data-i18n-parts='[[0,"测试翻译并保存"]]'>测试翻译并保存</button>
+            <small data-i18n-parts='[[0,"测试会发送一句短示例，可能产生少量费用。"]]' class="onboarding-vision-note">测试会发送一句短示例，可能产生少量费用。</small>
+          </div>
         </section>
         <section id="onboarding-success" class="onboarding-step onboarding-success" hidden>
           <div class="onboarding-success-heading">
@@ -154,7 +163,8 @@
             <h1>Pi Translator</h1>
           </div>
           <span class="team-credit"><span>Developed by</span><img src="/brand/team_logo.png" alt="P&I Lab"></span>
-          <details class="common-tasks" id="common-tasks"><summary data-pi-icon="more" aria-label="常用操作" data-i18n-aria-label="常用操作" title="常用操作" data-i18n-title="常用操作" data-i18n-parts='[[0,"常用操作"]]'>常用操作</summary><div class="common-task-actions"><button type="button" data-settings-task="connection" data-i18n-parts='[[0,"更换翻译服务"]]'>更换翻译服务</button><button type="button" data-settings-task="translation" data-i18n-parts='[[0,"调整目标语言"]]'>调整目标语言</button><button type="button" data-settings-task="pages" data-i18n-parts='[[0,"设置网页划词"]]'>设置网页划词</button></div></details>
+          <button id="header-appearance-jump" class="header-appearance-jump text-button" type="button" title="界面外观与语言" data-i18n-title="界面外观与语言" data-i18n-parts='[[0,"外观与语言"]]'>外观与语言</button>
+          <details class="common-tasks" id="common-tasks"><summary data-pi-icon="more" aria-label="常用操作" data-i18n-aria-label="常用操作" title="常用操作" data-i18n-title="常用操作" data-i18n-parts='[[0,"常用操作"]]'>常用操作</summary><div class="common-task-actions"><button type="button" data-settings-task="connection" data-i18n-parts='[[0,"更换翻译服务"]]'>更换翻译服务</button><button type="button" data-settings-task="translation" data-i18n-parts='[[0,"调整目标语言"]]'>调整目标语言</button><button type="button" data-settings-task="appearance" data-i18n-parts='[[0,"切换语言与主题"]]'>切换语言与主题</button><button type="button" data-settings-task="pages" data-i18n-parts='[[0,"设置网页划词"]]'>设置网页划词</button></div></details>
         </div>
         <div class="save-dock">
           <div class="save-feedback"><strong data-i18n-parts="[[0,&quot;所有设置已保存&quot;]]" id="save-state">所有设置已保存</strong><p id="status" class="status" role="status" aria-live="polite"></p></div>
@@ -187,7 +197,7 @@
             <button data-i18n-parts="[[1,&quot;结果与侧栏&quot;]]" class="settings-nav-item" type="button" role="tab" aria-selected="false" data-settings-target="results"><span>03</span>结果与侧栏</button>
             <button data-i18n-parts="[[1,&quot;网页与快捷键&quot;]]" class="settings-nav-item" type="button" role="tab" aria-selected="false" data-settings-target="pages"><span>04</span>网页与快捷键</button>
             <span data-i18n-parts="[[0,&quot;其他&quot;]]" class="nav-group-label" role="presentation">其他</span>
-            <button data-i18n-parts="[[1,&quot;更多设置&quot;]]" class="settings-nav-item" type="button" role="tab" aria-selected="false" data-settings-target="support"><span>07</span>更多设置</button>
+            <button data-i18n-parts="[[1,&quot;更多设置&quot;]]" class="settings-nav-item" type="button" role="tab" aria-selected="false" data-settings-target="support"><span>05</span>更多设置</button>
           </div>
         </aside>
 
@@ -223,6 +233,11 @@
               <button data-i18n-parts="[[0,&quot;返回文字 API&quot;]]" id="back-to-text-profile" class="text-button" type="button" hidden>返回文字 API</button>
               <button data-i18n-parts="[[0,&quot;设为文字翻译&quot;]]" id="use-text-profile" class="text-button" type="button" hidden>设为文字翻译</button>
             </div>
+            <div id="connection-roles" class="connection-roles" aria-label="翻译接口用途" data-i18n-aria-label="翻译接口用途" hidden>
+              <span class="connection-roles-caption" data-i18n-parts="[[0,&quot;当前选择 · 修改后需保存&quot;]]">当前选择 · 修改后需保存</span>
+              <div id="text-role-card"><span data-i18n-parts="[[0,&quot;文字翻译&quot;]]">文字翻译</span><strong id="text-profile-summary"></strong></div>
+              <div id="vision-role-card"><span data-i18n-parts="[[0,&quot;图像翻译&quot;]]">图像翻译</span><strong id="vision-profile-summary"></strong></div>
+            </div>
             <div class="connection-flow">
               <div class="connection-step">
                 <span class="connection-step-number">01</span>
@@ -236,11 +251,11 @@
                 <span class="connection-step-number">02</span>
                 <div class="connection-step-body">
                   <div class="key-field-row">
-                    <label><span>API Key</span><input data-i18n-placeholder="粘贴服务商提供的 API Key" id="api-key" type="password" autocomplete="off" placeholder="粘贴服务商提供的 API Key"><small data-i18n-parts="[[0,&quot;尚未配置&quot;]]" id="api-key-state">尚未配置</small></label>
+                    <label><span>API Key</span><span class="key-input-wrap"><input data-i18n-placeholder="粘贴服务商提供的 API Key" id="api-key" type="password" autocomplete="off" placeholder="粘贴服务商提供的 API Key"><button id="toggle-key-visibility" class="key-visibility-toggle text-button" type="button" aria-pressed="false" aria-label="显示 API Key" data-i18n-aria-label="显示 API Key" data-i18n-parts='[[0,"显示"]]'>显示</button></span><small data-i18n-parts="[[0,&quot;尚未配置&quot;]]" id="api-key-state">尚未配置</small></label>
                   </div>
                   <button id="confirm-key-origin" class="text-button" type="button" hidden data-i18n-parts='[[0,"确认此 Key 用于当前地址"]]'>确认此 Key 用于当前地址</button>
                   <button data-i18n-parts="[[0,&quot;还没有 Key？前往官方页面获取 ↗&quot;]]" id="open-provider-key-page" class="provider-key-link text-button" type="button" hidden>还没有 Key？前往官方页面获取 ↗</button>
-                  <label class="check-row compact-check"><input id="persist-key" type="checkbox"><span data-i18n-parts='[[0,"关闭浏览器后仍保留 Key"]]'>关闭浏览器后仍保留 Key</span></label>
+                  <label class="check-row compact-check"><input id="persist-key" type="checkbox" checked><span data-i18n-parts='[[0,"关闭浏览器后仍保留 Key"]]'>关闭浏览器后仍保留 Key</span></label>
                   <div id="api-permission-state" class="permission-state" aria-live="polite"></div>
                 </div>
               </div>
@@ -281,11 +296,6 @@
               </div>
             </details>
             <details id="connection-more" class="connection-more"><summary data-i18n-parts='[[0,"更多设置"]]'>更多设置</summary>
-            <div class="connection-roles" aria-label="翻译接口用途" data-i18n-aria-label="翻译接口用途">
-              <span class="connection-roles-caption" data-i18n-parts="[[0,&quot;当前选择 · 修改后需保存&quot;]]">当前选择 · 修改后需保存</span>
-              <div><span data-i18n-parts="[[0,&quot;文字翻译&quot;]]">文字翻译</span><strong id="text-profile-summary"></strong></div>
-              <div><span data-i18n-parts="[[0,&quot;图像翻译&quot;]]">图像翻译</span><strong id="vision-profile-summary"></strong></div>
-            </div>
             <details id="connection-advanced" class="connection-advanced">
               <summary><span><strong data-i18n-parts="[[0,&quot;高级与诊断&quot;]]">高级与诊断</strong><small data-pi-help-for="summary" data-i18n-parts="[[0,&quot;自定义地址、仅验证与兼容性检查&quot;]]">自定义地址、仅验证与兼容性检查</small></span></summary>
               <div class="connection-advanced-content">
@@ -332,8 +342,8 @@
             <div class="section-heading"><div><span data-i18n-parts="[[0,&quot;翻译&quot;]]" class="section-kicker">翻译</span><h2 data-i18n-parts="[[0,&quot;翻译偏好&quot;]]">翻译偏好</h2></div></div>
             <div id="purpose-preferences-host"></div>
             <div class="grid">
-              <label><span data-i18n-parts="[[0,&quot;源语言&quot;]]">源语言</span><select id="source-language"><option data-i18n-parts="[[0,&quot;自动识别&quot;]]" value="auto">自动识别</option><option value="en">English</option><option data-i18n-parts="[[0,&quot;简体中文&quot;]]" value="zh-CN">简体中文</option><option data-i18n-parts="[[0,&quot;日本語&quot;]]" value="ja">日本語</option><option value="de">Deutsch</option><option value="fr">Français</option></select></label>
-              <label><span data-i18n-parts="[[0,&quot;目标语言&quot;]]">目标语言</span><select id="target-language"><option data-i18n-parts="[[0,&quot;简体中文&quot;]]" value="zh-CN">简体中文</option><option value="en">English</option><option data-i18n-parts="[[0,&quot;日本語&quot;]]" value="ja">日本語</option><option value="de">Deutsch</option><option value="fr">Français</option></select></label>
+              <label><span data-i18n-parts="[[0,&quot;源语言&quot;]]">源语言</span><select id="source-language"><option data-i18n-parts="[[0,&quot;自动识别&quot;]]" value="auto">自动识别</option><option value="en">English</option><option data-i18n-parts="[[0,&quot;简体中文&quot;]]" value="zh-CN">简体中文</option><option data-i18n-parts="[[0,&quot;繁體中文&quot;]]" value="zh-TW">繁體中文</option><option data-i18n-parts="[[0,&quot;日本語&quot;]]" value="ja">日本語</option><option data-i18n-parts="[[0,&quot;한국어&quot;]]" value="ko">한국어</option><option value="de">Deutsch</option><option value="fr">Français</option><option value="es">Español</option></select></label>
+              <label><span data-i18n-parts="[[0,&quot;目标语言&quot;]]">目标语言</span><select id="target-language"><option data-i18n-parts="[[0,&quot;简体中文&quot;]]" value="zh-CN">简体中文</option><option data-i18n-parts="[[0,&quot;繁體中文&quot;]]" value="zh-TW">繁體中文</option><option value="en">English</option><option data-i18n-parts="[[0,&quot;日本語&quot;]]" value="ja">日本語</option><option data-i18n-parts="[[0,&quot;한국어&quot;]]" value="ko">한국어</option><option value="de">Deutsch</option><option value="fr">Français</option><option value="es">Español</option></select></label>
             </div>
 
             <details class="disclosure-panel">
@@ -426,7 +436,8 @@ arxiv.org
 wikipedia.org"></textarea><small data-i18n-parts="[[0,&quot;保存时浏览器会请求这些网站的访问权限。子域名会一并包含。&quot;]]">保存时浏览器会请求这些网站的访问权限。子域名会一并包含。</small></label>
             <details class="disclosure-panel"><summary><span><strong data-i18n-parts="[[0,&quot;触发方式与快捷键&quot;]]">触发方式与快捷键</strong></span></summary><div class="disclosure-content">
             <div class="toggle-stack">
-              <label class="check-row preference-row"><input id="floating-button" type="checkbox"><span><strong data-i18n-parts="[[0,&quot;Overleaf 浮动按钮&quot;]]">Overleaf 浮动按钮</strong><small data-pi-help-for="#floating-button" data-i18n-parts="[[0,&quot;选中文字后显示 Pi Translator 图标。&quot;]]">选中文字后显示 Pi Translator 图标。</small></span></label>
+              <label class="check-row preference-row"><input id="floating-button" type="checkbox"><span><strong data-i18n-parts="[[0,&quot;划词浮动按钮&quot;]]">划词浮动按钮</strong><small data-pi-help-for="#floating-button" data-i18n-parts="[[0,&quot;在已启用的网页与 Overleaf 选中文字后显示 Pi Translator 图标。&quot;]]">在已启用的网页与 Overleaf 选中文字后显示 Pi Translator 图标。</small></span></label>
+              <label class="check-row preference-row"><input id="quick-translate-key" type="checkbox" checked><span><strong data-i18n-parts="[[0,&quot;浮标单键 T 快译&quot;]]">浮标单键 T 快译</strong><small data-pi-help-for="#quick-translate-key" data-i18n-parts="[[0,&quot;显示划词浮标时按 T 键直接翻译；输入框与代码编辑区不会触发，使用 Vim 翻页扩展时可关闭。&quot;]]">显示划词浮标时按 T 键直接翻译；输入框与代码编辑区不会触发，使用 Vim 翻页扩展时可关闭。</small></span></label>
               <label class="check-row preference-row"><input id="hide-target-language-trigger" type="checkbox"><span><strong data-i18n-parts="[[0,&quot;智能隐藏重复翻译&quot;]]">智能隐藏重复翻译</strong><small data-pi-help-for="#hide-target-language-trigger" data-i18n-parts="[[0,&quot;选区已是目标语言时隐藏普通网页浮动按钮。&quot;]]">选区已是目标语言时隐藏普通网页浮动按钮。</small></span></label>
               <label class="check-row preference-row"><input id="context-menu" type="checkbox"><span><strong data-i18n-parts="[[0,&quot;右键翻译菜单&quot;]]">右键翻译菜单</strong><small data-pi-help-for="#context-menu" data-i18n-parts="[[0,&quot;仅在存在文本选区时显示。&quot;]]">仅在存在文本选区时显示。</small></span></label>
             </div>
@@ -490,6 +501,10 @@ wikipedia.org"></textarea><small data-i18n-parts="[[0,&quot;保存时浏览器�
               <div class="web-excerpts-toolbar"><label id="web-excerpts-search-field"><span data-i18n-parts="[[0,&quot;搜索已保存摘录&quot;]]" class="visually-hidden">搜索已保存摘录</span><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5" /><path d="m16 16 4.5 4.5" /></svg><input data-i18n-placeholder="搜索摘录" id="web-excerpts-search" type="search" placeholder="搜索摘录"></label><label class="compact-filter"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><path d="M4 7h16M7 12h10M10 17h4" /></svg><select data-i18n-aria-label="摘录来源" id="research-excerpts-kind" aria-label="摘录来源"><option data-i18n-parts="[[0,&quot;全部来源&quot;]]" value="all">全部来源</option><option value="pdf">PDF</option><option data-i18n-parts="[[0,&quot;网页&quot;]]" value="web">网页</option></select></label><span id="web-excerpts-matches" hidden></span></div>
               <p id="web-excerpts-status" role="status" aria-live="polite" hidden></p><div id="web-excerpts-list"></div>
             </div></details>
+            <details id="vocabulary-book-library"><summary><strong data-i18n-parts="[[0,&quot;生词本&quot;]]">生词本</strong><span id="vocabulary-book-count" hidden></span><svg class="web-excerpts-chevron" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="m6 9 6 6 6-6" /></svg></summary><div class="web-excerpts-content">
+              <div class="web-excerpts-toolbar vocabulary-book-toolbar"><label id="vocabulary-book-search-field"><span data-i18n-parts="[[0,&quot;搜索已收藏生词&quot;]]" class="visually-hidden">搜索已收藏生词</span><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5" /><path d="m16 16 4.5 4.5" /></svg><input data-i18n-placeholder="搜索生词或释义" id="vocabulary-book-search" type="search" placeholder="搜索生词或释义"></label><div class="vocabulary-book-export-actions"><button data-i18n-parts="[[0,&quot;导出 Anki (.tsv)&quot;]]" id="export-vocabulary-anki" type="button" disabled>导出 Anki (.tsv)</button><button data-i18n-parts="[[0,&quot;导出 Markdown&quot;]]" id="export-vocabulary-markdown" type="button" disabled>导出 Markdown</button></div></div>
+              <p id="vocabulary-book-status" role="status" aria-live="polite" hidden></p><div id="vocabulary-book-list"></div>
+            </div></details>
 
           </section>
 
@@ -524,7 +539,7 @@ wikipedia.org"></textarea><small data-i18n-parts="[[0,&quot;保存时浏览器�
             </details>
             <details class="support-disclosure"><summary><span><strong data-i18n-parts="[[0,&quot;关于与数据说明&quot;]]">关于与数据说明</strong></span></summary><div class="support-content">
             <div class="privacy-summary"><strong data-i18n-parts="[[0,&quot;本地优先&quot;]]">本地优先</strong><p data-i18n-parts="[[0,&quot;无广告、分析或遥测；翻译请求直接发送到你选择的 API。&quot;]]">无广告、分析或遥测；翻译请求直接发送到你选择的 API。</p></div>
-            <p data-i18n-parts="[[0,&quot;Microsoft Edge 扩展 · v&quot;]]" class="eyebrow">Microsoft Edge 扩展 · v<span id="extension-version">0.10.0</span></p>
+            <p id="extension-platform-badge" data-i18n-parts="[[0,&quot;Microsoft Edge 扩展 · v&quot;]]" class="eyebrow">Microsoft Edge 扩展 · v<span id="extension-version">0.10.0</span></p>
       <section data-i18n-aria-label="数据说明" class="privacy-strip" aria-label="数据说明">
         <span class="privacy-icon">i</span>
         <p data-i18n-parts="[[0,&quot;仅将主动翻译的内容发送到你选择的 API。Key 保存在扩展中；译文默认只保留在当前会话。&quot;]]">仅将主动翻译的内容发送到你选择的 API。Key 保存在扩展中；译文默认只保留在当前会话。</p>

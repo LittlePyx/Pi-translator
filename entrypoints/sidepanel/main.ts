@@ -1,9 +1,12 @@
 import {setCopyStateLabel} from '../../ui/copy-feedback';
 import {bindTheme} from '../../ui/theme';
 import { t, msg, initializeUiLanguage, localizeUiDocument } from '../../core/i18n/ui-language';
+import { browserBrandCopy, browserExtensionDetailsUrl, currentBrowserBrand } from '../../core/platform/browser-brand';
 import {openPassageExplanation,resultPassageInput} from '../../ui/passage-explanation';
 import {bindActionHints} from '../../ui/action-feedback';
 import {bindActionGuide} from '../../ui/action-guide';
+import {bindQuickLookupBox} from '../../ui/quick-lookup-box';
+import {isVocabularyWordSaved,toggleVocabularyEntry} from '../../core/dictionary/vocabulary-repository';
 import { bindAnchoredMenus } from '../../ui/anchored-menu';
 import {correctionTermSuggestions,deduplicateCorrectionTerms} from '../../core/translation/correction-term-suggestions';
 import {renderCorrectionTermSuggestions,renderCorrectionTermReadFailure,watchCorrectionTerms} from '../../ui/correction-term-suggestions';
@@ -84,6 +87,7 @@ import {
   bilingualPageDisplayMode,
   bilingualPageLanguageSwitchConfirmation,
   EMPTY_BILINGUAL_PAGE_STATE,
+  normalizeBilingualPageStyle,
   type BilingualPageAction,
   type BilingualPageDisplayMode,
   type BilingualPageState,
@@ -137,6 +141,7 @@ const bilingualPagePrimary = element<HTMLButtonElement>('bilingual-page-primary'
 const bilingualPageScope = element<HTMLButtonElement>('bilingual-page-scope');
 const bilingualPageDisplayControl = element<HTMLElement>('bilingual-page-display-control');
 const bilingualPageDisplay = element<HTMLSelectElement>('bilingual-page-display');
+const bilingualPageStyle = element<HTMLSelectElement>('bilingual-page-style');
 const bilingualPageCopyMenu = element<HTMLDetailsElement>('bilingual-page-copy-menu');
 const bilingualPageCopyTranslation = element<HTMLButtonElement>(
   'bilingual-page-copy-translation',
@@ -180,6 +185,7 @@ const lexicalSenses = element<HTMLElement>('lexical-senses');
 const lexicalDetails = element<HTMLDetailsElement>('lexical-details');
 const lexicalSummary = element<HTMLElement>('lexical-summary');
 const speakSource = element<HTMLButtonElement>('speak-source');
+const saveVocabularyWord = element<HTMLButtonElement>('save-vocabulary-word');
 const errorMessage = element<HTMLElement>('error-message');
 const translationViewSwitch = element<HTMLElement>('translation-view-switch');
 const translationViewFull = element<HTMLButtonElement>('translation-view-full');
@@ -447,6 +453,15 @@ function renderLexicalLookup(session: PdfSidePanelSession): void {
   lexicalPartOfSpeech.hidden = !lookup.partOfSpeech;
   speakSource.hidden = typeof window.speechSynthesis === 'undefined' ||
     typeof SpeechSynthesisUtterance === 'undefined';
+  const syncSidepanelVocab = (saved: boolean) => {
+    saveVocabularyWord.textContent = saved ? `★ ${t('已收藏')}` : `☆ ${t('生词本')}`;
+    saveVocabularyWord.classList.toggle('active', saved);
+    saveVocabularyWord.setAttribute('aria-pressed', String(saved));
+  };
+  syncSidepanelVocab(false);
+  void isVocabularyWordSaved(result.originalText).then((saved) => {
+    if (currentSession?.requestId === session.requestId) syncSidepanelVocab(saved);
+  }).catch(() => undefined);
   const primary = result.translatedText.trim().replace(/\s+/gu, ' ').toLocaleLowerCase();
   const senses = lookup.senses.filter((sense) => (
     sense.meaning.trim().replace(/\s+/gu, ' ').toLocaleLowerCase() !== primary
@@ -517,7 +532,7 @@ function showEmptyContext(context: SidePanelEmptyContext): void {
   if (context.kind === 'pdf') {
     appSubtitle.textContent = t('PDF 划词翻译');
     emptyTitle.textContent = t('当前 PDF 已就绪');
-    emptyDescription.textContent = t('在 Edge 中选中文字并右键翻译，或用 Pi 阅读器使用划词、笔记和原文对照。');
+    emptyDescription.textContent = t(browserBrandCopy().sidePanelPdfEmptyDescription);
     emptyAction.textContent = context.sourceUrl ? t('用 Pi 打开当前 PDF') : t('打开 Pi PDF 阅读器');
     return;
   }
@@ -529,8 +544,8 @@ function showEmptyContext(context: SidePanelEmptyContext): void {
     return;
   }
   appSubtitle.textContent = t('网页与 PDF 翻译');
-  emptyTitle.textContent = t('当前没有可翻译的 PDF');
-  emptyDescription.textContent = t('切换到一份 PDF 后选择文字，或直接用 Pi PDF 打开本地文件。');
+  emptyTitle.textContent = t('切换到网页或打开 PDF');
+  emptyDescription.textContent = t('在普通网页或 PDF 中选中文字即可在此连续翻译；也可在上方直接输入查词互译，或打开本地 PDF。');
   emptyAction.textContent = t('打开 Pi PDF 阅读器');
 }
 
@@ -547,7 +562,7 @@ async function requestEmptyPdfSourceAccess(sourceUrl: string): Promise<boolean> 
     source.protocol === 'file:' &&
     !(await browser.extension.isAllowedFileSchemeAccess())
   ) {
-    setEmptyStatus(t('请先在 Edge 扩展详情中开启“允许访问文件 URL”。'), true);
+    setEmptyStatus(t(browserBrandCopy().enableFileUrlInDetails), true);
     return false;
   }
   const origin = pdfPermissionPattern(sourceUrl);
@@ -688,7 +703,7 @@ function syncWebRegionAction(available: boolean): void {
       : t('框选网页');
     startWebRegionLabel.dataset.shortLabel = webCapturePermissionRecoveryPending ? t('授权') : t('框选');
     startWebRegion.title = webCapturePermissionRecoveryPending
-      ? t('点击后在 Edge 提示中选择允许，并恢复刚才的框选区域')
+      ? t(browserBrandCopy().webCaptureRetryButtonTitle)
       : t('在当前网页拖动框选文字、公式、图表或图像');
     return;
   }
@@ -866,6 +881,8 @@ function syncBilingualPageControl(): void {
   bilingualPageDisplay.value = bilingualPageDisplayMode(state);
   bilingualPageDisplayControl.hidden = state.phase === 'idle' || state.translated === 0;
   bilingualPageDisplay.disabled = bilingualPagePending || state.pauseReason === 'interactive';
+  bilingualPageStyle.value = normalizeBilingualPageStyle(state.translationStyle);
+  bilingualPageStyle.disabled = bilingualPagePending || state.pauseReason === 'interactive';
   bilingualPageCopyMenu.hidden = state.phase === 'idle' || state.phase === 'preview';
   element<HTMLElement>('bilingual-page-export-actions').hidden = state.translated === 0;
   const clearHome = state.phase === 'preview'
@@ -888,11 +905,15 @@ function syncBilingualPageControl(): void {
     bilingualPageRetentionToggle.checked = state.retainedLocally === true;
   }
   bilingualPageRetentionToggle.disabled = bilingualPagePending || state.pauseReason === 'interactive';
+  bilingualPageRetentionToggle.setAttribute(
+    'aria-label',
+    t(browserBrandCopy().retainWebToggleAria),
+  );
   bilingualPageRetentionStatus.textContent = state.retentionError && state.retentionMessage
     ? state.retentionMessage
     : state.retainedLocally
       ? t('仅保存匿名页面指纹和译文，不保存原文与网址')
-      : t('默认只保留在当前 Edge 会话');
+      : t(browserBrandCopy().defaultRetainSessionOnly);
   bilingualPageClear.hidden = state.phase === 'idle';
   bilingualPageClear.disabled = bilingualPagePending;
   bilingualPageClear.textContent = state.phase === 'preview' ? t('取消') : t('清除');
@@ -1145,7 +1166,7 @@ function showWebCapturePermissionRecovery(tabId: number): void {
   if (activeTabId !== tabId || startWebRegion.hidden) return;
   webCapturePermissionRecoveryPending = true;
   syncWebRegionAction(true);
-  setWebRegionFeedback(t('还差一步：点击“允许截图并重试”，然后在 Edge 权限提示中选择允许'));
+  setWebRegionFeedback(t(browserBrandCopy().webCaptureRetryStepHint));
   queueMicrotask(() => startWebRegion.focus({ preventScroll: true }));
 }
 
@@ -1158,7 +1179,7 @@ async function startCurrentWebRegionSelection(): Promise<void> {
   startWebRegion.setAttribute('aria-busy', 'true');
   startWebRegionLabel.textContent = t('检查权限…');
   startWebRegionLabel.dataset.shortLabel = t('检查');
-  setWebRegionFeedback(t('首次使用时，Edge 会询问是否允许 Pi Translator 截取网页框内画面'));
+  setWebRegionFeedback(t(browserBrandCopy().webCaptureFirstUseHint));
   try {
     if (!activeTabUrl || !isInjectableWebUrl(activeTabUrl)) {
       throw new Error('当前标签页不支持网页框选。');
@@ -1173,7 +1194,7 @@ async function startCurrentWebRegionSelection(): Promise<void> {
     });
     if (!granted) {
       throw new Error(
-        '未获得网页截图权限。请再次点击并在 Edge 提示中选择允许；也可从工具栏面板进行一次性框选。',
+        t(browserBrandCopy().webCaptureDeniedRetryError),
       );
     }
     startWebRegionLabel.textContent = t('启动中…');
@@ -1710,11 +1731,12 @@ function showPdfAccessAlert(title: string, message: string, steps: string[]): vo
 }
 
 function showHiddenPdfSourceAlert(): void {
+  const brandCopy = browserBrandCopy();
   showPdfAccessAlert(
-    t('Edge 没有提供原 PDF 地址'),
+    t(brandCopy.hiddenPdfSourceTitle),
     t('如果这是本地 PDF，通常是 Pi Translator 尚未获准访问文件 URL。'),
     [
-      t('打开 Edge 扩展管理页并进入 Pi Translator 详情。'),
+      t(brandCopy.openExtensionDetailsStep),
       t('开启“允许访问文件 URL”，回到原 PDF 后重新检测。'),
     ],
   );
@@ -1727,11 +1749,12 @@ async function requestPdfSourceAccess(sourceUrl: string): Promise<boolean> {
     source.protocol === 'file:' &&
     !(await browser.extension.isAllowedFileSchemeAccess())
   ) {
+    const brandCopy = browserBrandCopy();
     showPdfAccessAlert(
       t('还差一步：允许读取本地 PDF'),
-      t('Edge 默认不允许扩展读取 file:// 文件，这不是 API 或 PDF 损坏。'),
+      t(brandCopy.fileUrlDefaultBlockedDetail),
       [
-        t('打开 Edge 扩展管理页并进入 Pi Translator 详情。'),
+        t(brandCopy.openExtensionDetailsStep),
         t('开启“允许访问文件 URL”，回到原 PDF 后重新检测。'),
       ],
     );
@@ -1752,7 +1775,7 @@ async function requestPdfSourceAccess(sourceUrl: string): Promise<boolean> {
       t('需要当前 PDF 所在站点的读取权限'),
       msg`Pi PDF 只会申请 ${source.protocol === 'file:' ? t('本地文件') : source.origin}，不会因此读取其他网站。`,
       [
-        t('点击“重新检测”，并在 Edge 的权限提示中选择允许。'),
+        t(browserBrandCopy().allowInBrowserPromptStep),
         t('授权后再次点击“用 Pi 打开”。'),
       ],
     );
@@ -1900,8 +1923,11 @@ function render(
   pdfReaderGuideAction.hidden = isWebSession;
   pdfReaderGuideAction.textContent = pdfSource ? t('用 Pi 打开 PDF') : t('查看读取权限');
   readerHintText.hidden = isWebSession || !needsVisionHint;
+  const pageSuffix = pageNumber ? msg`，并定位到第 ${pageNumber} 页` : '';
   readerHintText.textContent = needsVisionHint
-    ? msg`Edge 原生阅读器未提供选区图像；本次只传递选中文字。复杂公式可用 Pi 打开后截图识别${pageNumber ? msg`，并定位到第 ${pageNumber} 页` : ''}。`
+    ? currentBrowserBrand() === 'chrome'
+      ? msg`Chrome 原生阅读器未提供选区图像；本次只传递选中文字。复杂公式可用 Pi 打开后截图识别${pageSuffix}。`
+      : msg`Edge 原生阅读器未提供选区图像；本次只传递选中文字。复杂公式可用 Pi 打开后截图识别${pageSuffix}。`
     : '';
   openPiReader.textContent = isWebSession
     ? t('改用浮动侧栏')
@@ -2685,6 +2711,44 @@ function openFullSettings(
 }
 
 openSettings.addEventListener('click', () => openFullSettings());
+const quickLookup = bindQuickLookupBox({
+  host: element<HTMLElement>('quick-lookup-host'),
+  getTargetLanguage: () =>
+    isSupportedTargetLanguage(targetLanguage.value)
+      ? targetLanguage.value
+      : defaultTargetLanguage,
+  onOpenSettings: (focus) => {
+    void openFullSettings(focus);
+  },
+  isVocabularyWordSaved,
+  onSaveVocabularyWord: (entry) => toggleVocabularyEntry(entry),
+});
+saveVocabularyWord.addEventListener('click', () => {
+  const result = currentSession?.result;
+  const lookup = result?.lexicalLookup;
+  if (!result || !lookup) return;
+  saveVocabularyWord.disabled = true;
+  void toggleVocabularyEntry({
+    word: result.originalText,
+    pronunciation: lookup.pronunciation,
+    partOfSpeech: lookup.partOfSpeech,
+    meaning: result.translatedText,
+    sourceTitle: currentSession?.sourceLabel,
+    sourceUrl: activeTabUrl,
+  }).then((saved) => {
+    saveVocabularyWord.textContent = saved ? `★ ${t('已收藏')}` : `☆ ${t('生词本')}`;
+    saveVocabularyWord.classList.toggle('active', saved);
+    saveVocabularyWord.setAttribute('aria-pressed', String(saved));
+    setStatus(saved ? t('已加入生词本') : t('已从生词本移除'));
+  }).catch(() => undefined).finally(() => {
+    saveVocabularyWord.disabled = false;
+  });
+});
+bilingualPageStyle.addEventListener('change', () => {
+  const nextStyle = normalizeBilingualPageStyle(bilingualPageStyle.value);
+  void updateBilingualPage(`style-${nextStyle}` as BilingualPageAction);
+});
+targetLanguage.addEventListener('change', () => quickLookup.refreshPreview());
 const panelMore = element<HTMLDetailsElement>('panel-more');
 bindAnchoredMenus('#panel-more, #bilingual-page-copy-menu', ':scope > div');
 panelMore.addEventListener('click', event => {
@@ -3083,11 +3147,12 @@ openPiReader.addEventListener('click', () => {
   ));
 });
 
+openExtensionManagement.textContent = t(browserBrandCopy().openExtensionManagement);
 openExtensionManagement.addEventListener('click', () => {
   void browser.tabs.create({
-    url: `edge://extensions/?id=${browser.runtime.id}`,
+    url: browserExtensionDetailsUrl(browser.runtime.id),
     active: true,
-  }).catch(() => setStatus(t('请手动打开 edge://extensions 并进入 Pi Translator 详情。')));
+  }).catch(() => setStatus(t(browserBrandCopy().manualOpenExtensionsDetail)));
 });
 
 retryPdfAccess.addEventListener('click', () => {

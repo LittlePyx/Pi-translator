@@ -19,6 +19,8 @@ const compact = (text: string) => text.normalize('NFKC').toLocaleLowerCase().rep
 const words = (text: string) => (text.match(/\p{Script=Latin}+(?:['’-]\p{Script=Latin}+)*/gu) ?? []).filter(word => word.length > 1);
 const hanCount = (text: string) => text.match(/\p{Script=Han}/gu)?.length ?? 0;
 const kanaCount = (text: string) => text.match(/[\p{Script=Hiragana}\p{Script=Katakana}]/gu)?.length ?? 0;
+const hangulCount = (text: string) => text.match(/\p{Script=Hangul}/gu)?.length ?? 0;
+const LATIN_TARGET_LANGUAGES = ['en', 'de', 'fr', 'es'];
 
 function isIdentifierOrNameList(text: string, raw: string): boolean {
   if (/^(?:\d+-(?:shot|way)[\s|,;]*)+$/iu.test(text)) return true;
@@ -33,7 +35,7 @@ function isIdentifierOrNameList(text: string, raw: string): boolean {
 }
 
 function isStandaloneMath(text: string): boolean {
-  if (!/[=≈≠≤≥∈]/u.test(text) || /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u.test(text) ||
+  if (!/[=≈≠≤≥∈]/u.test(text) || /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u.test(text) ||
       /\b(?:the|and|is|are|of|to|in|that|with|for|we|where|from|it|as|by|if|or)\b/iu.test(text)) return false;
   return words(text).every(word => word.length <= 2 || /^[A-Z]+(?:-[A-Z]+)*$/u.test(word) ||
     /^(?:sigmoid|relu|softmax|concat|sin|cos|tan|exp|log|lim|max|min|det|diag|tr|vec)$/iu.test(word));
@@ -60,15 +62,16 @@ function retainedAuthorMetadata(source:string,target:string,recognized?:string):
 
 export function pdfHasTargetProse(text: string, language: string): boolean {
   const prose = pdfTranslationProse(text);
-  if (language === 'zh-CN' || language === 'zh' || language === 'zh-TW') return hanCount(prose) > 0 && !kanaCount(prose);
+  if (language === 'zh-CN' || language === 'zh' || language === 'zh-TW') return hanCount(prose) > 0 && !kanaCount(prose) && !hangulCount(prose);
   if (language === 'ja') return kanaCount(prose) > 0 || (hanCount(prose) > 0 && words(prose).length < 4);
-  if (['en', 'de', 'fr'].includes(language)) {
+  if (language === 'ko') return hangulCount(prose) > 0;
+  if (LATIN_TARGET_LANGUAGES.includes(language)) {
     const latin = prose.match(/\p{Script=Latin}/gu)?.length ?? 0;
-    if (latin < 2 || latin / Math.max(1, latin + hanCount(prose) + kanaCount(prose)) < .6) return false;
+    if (latin < 2 || latin / Math.max(1, latin + hanCount(prose) + kanaCount(prose) + hangulCount(prose)) < .6) return false;
     // Technical headings often have no function words. Treat that as unknown,
     // rather than rejecting valid Latin-language prose for lack of a score.
     return isLikelyTargetLanguage(prose, language) ||
-      !['en', 'de', 'fr'].some(other => other !== language && isLikelyTargetLanguage(prose, other));
+      !LATIN_TARGET_LANGUAGES.some(other => other !== language && isLikelyTargetLanguage(prose, other));
   }
   return isLikelyTargetLanguage(prose, language);
 }
@@ -88,16 +91,17 @@ export function pdfTranslationProseIssues(source: string, translation: string, l
   const issues: string[] = [];
   const sourceWords = words(original).length;
   const targetUnits = language.startsWith('zh') ? hanCount(target) : language === 'ja'
-    ? hanCount(target) + kanaCount(target) : words(target).length;
-  const latinTarget = ['en', 'de', 'fr'].includes(language);
-  const sourceUnits = sourceWords + (hanCount(original) + kanaCount(original)) * (latinTarget ? .5 : 1);
+    ? hanCount(target) + kanaCount(target) : language === 'ko'
+    ? hangulCount(target) + hanCount(target) : words(target).length;
+  const latinTarget = LATIN_TARGET_LANGUAGES.includes(language);
+  const sourceUnits = sourceWords + (hanCount(original) + kanaCount(original) + hangulCount(original)) * (latinTarget ? .5 : 1);
   // Deliberately only extreme shortening. Short headings and concise equation
   // introductions must remain visible, even when completeness needs review.
   if ((sourceUnits >= 8 && targetUnits < (latinTarget ? 3 : 6)) ||
       (sourceUnits >= 24 && (targetUnits < 8 || (sourceUnits >= 60 && targetUnits < sourceUnits * .16)))) {
     issues.push('正文译文较短，完整性待核对；已保留返回内容');
   }
-  if (!sourceIsTarget && (language.startsWith('zh') || language === 'ja')) {
+  if (!sourceIsTarget && (language.startsWith('zh') || language === 'ja' || language === 'ko')) {
     const normalizedSource = words(original).map(word => word.toLocaleLowerCase()).join(' ');
     for (const run of target.matchAll(/[A-Za-z][A-Za-z\s,'’()-]{45,}/gu)) {
       const tokens = words(run[0]);

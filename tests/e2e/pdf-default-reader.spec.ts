@@ -3,7 +3,7 @@ import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { chromium } from '@playwright/test';
-import { context, extensionId, expect, installEdgeExtensionHooks, test, createMultiPageTextPdf, textRequests, visionRequests } from './support/edge-extension-fixture';
+import { BROWSER_EXECUTABLE, TARGET_E2E_BROWSER, context, extensionId, expect, installEdgeExtensionHooks, test, createMultiPageTextPdf, textRequests, visionRequests } from './support/edge-extension-fixture';
 import { openSettingsSection } from './support/settings-navigation';
 
 installEdgeExtensionHooks();
@@ -42,7 +42,7 @@ test('keeps the PDF preference off on denied authorization and preserves API dra
 
 test('routes real PDF responses and local files while preserving native escape, page and saved work', async ({}, info) => {
   test.setTimeout(150_000);
-  const source = path.resolve(process.env.PI_E2E_EXTENSION_PATH ?? '.output/edge-mv3');
+  const source = path.resolve(process.env.PI_E2E_EXTENSION_PATH ?? (TARGET_E2E_BROWSER === 'chrome' ? '.output/chrome-mv3' : '.output/edge-mv3'));
   const isolated = info.outputPath('preauthorized-extension');
   await mkdir(isolated, { recursive: true }); await cp(source, isolated, { recursive: true });
   const manifest = JSON.parse(await readFile(path.join(isolated, 'manifest.json'), 'utf8'));
@@ -76,7 +76,7 @@ test('routes real PDF responses and local files while preserving native escape, 
     const address = server.address(); if (!address || typeof address === 'string') throw new Error('No test server');
     const origin = `http://127.0.0.1:${address.port}`;
     const launch = () => chromium.launchPersistentContext(profile, {
-      executablePath: 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',
+      ...(BROWSER_EXECUTABLE ? { executablePath: BROWSER_EXECUTABLE } : {}),
       headless: process.env.PI_E2E_HEADLESS === '1', locale: 'zh-CN',
       args: [`--disable-extensions-except=${isolated}`, `--load-extension=${isolated}`, '--no-first-run', '--no-default-browser-check', '--allow-file-access-from-files'],
     });
@@ -170,7 +170,7 @@ test('routes real PDF responses and local files while preserving native escape, 
     await expect(settings.locator('#default-pdf-reader')).toBeChecked();
     await settings.locator('#default-pdf-reader').uncheck(); await expect(settings.locator('#default-pdf-status')).toContainText('已关闭');
     const original = await browser.newPage(); await original.goto(`${origin}/paper`); await expect(original).toHaveURL(`${origin}/paper`);
-    expect((await worker.evaluate(() => (globalThis as any).chrome.storage.local.get('pdfReaderTestSentinel'))).pdfReaderTestSentinel).toEqual({ manual: 'kept', draft: 'kept' });
+    expect((await settings.evaluate(() => (globalThis as any).chrome.storage.local.get('pdfReaderTestSentinel'))).pdfReaderTestSentinel).toEqual({ manual: 'kept', draft: 'kept' });
     expect(requests.filter(url => !url.startsWith(origin))).toEqual([]);
     await writeFile(info.outputPath('routing-evidence.json'), JSON.stringify({ sourceUrl, nativeUrlUnchanged: true, draftRetained: true, restart: true, disabled: true, fileAccess, nativeLocalBypass: fileAccess, preauthorizedHarness: true, modelCalls: 0 }, null, 2));
   } finally {

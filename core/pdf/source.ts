@@ -22,9 +22,21 @@ export function parsePdfSourceUrl(value: string | undefined): URL | undefined {
   }
 }
 
+function isKnownAcademicPdfEndpoint(url: URL): boolean {
+  const host = url.hostname.toLowerCase();
+  if ((host === 'arxiv.org' || host.endsWith('.arxiv.org')) && /^\/pdf\/[A-Za-z0-9._/-]+$/u.test(url.pathname)) {
+    return true;
+  }
+  if ((host === 'openreview.net' || host.endsWith('.openreview.net')) && /^\/pdf\/?$/u.test(url.pathname) && url.searchParams.has('id')) {
+    return true;
+  }
+  return false;
+}
+
 export function isLikelyPdfUrl(value: string | undefined): boolean {
   const url = parseRemotePdfUrl(value);
   if (!url) return false;
+  if (isKnownAcademicPdfEndpoint(url)) return true;
   const candidates = [url.pathname, ...url.searchParams.values(), url.hash];
   return candidates.some((candidate) => /\.pdf(?:$|[?#/])/i.test(candidate));
 }
@@ -41,15 +53,17 @@ function parseUrl(value: string | undefined): URL | undefined {
 export function isEdgeNativePdfViewerUrl(value: string | undefined): boolean {
   const url = parseUrl(value);
   if (!url) return false;
-  if (url.protocol === 'edge:') {
+  if (url.protocol === 'edge:' || url.protocol === 'chrome:') {
     return /pdf/i.test(`${url.hostname}${url.pathname}`);
   }
   if (url.protocol !== 'chrome-extension:') return false;
   return (
     url.hostname === EDGE_PDF_VIEWER_EXTENSION_ID ||
-    /(?:^|\/)edge_pdf(?:\/|$)/i.test(url.pathname)
+    /(?:^|\/)(?:edge_)?pdf(?:\/|$)/i.test(url.pathname)
   );
 }
+
+export const isNativePdfViewerUrl = isEdgeNativePdfViewerUrl;
 
 export function isExtensionPdfReaderUrl(
   value: string | undefined,
@@ -86,6 +100,9 @@ export function isLikelyPdfDocumentUrl(value: string | undefined): boolean {
   if (!url) return false;
   if (isEdgeNativePdfViewerUrl(value)) return true;
   if (!['http:', 'https:', 'file:'].includes(url.protocol)) return false;
+  if ((url.protocol === 'http:' || url.protocol === 'https:') && isKnownAcademicPdfEndpoint(url)) {
+    return true;
+  }
   const candidates = [url.pathname, ...url.searchParams.values(), url.hash];
   return candidates.some((candidate) => /\.pdf(?:$|[?#/])/i.test(candidate));
 }
@@ -304,4 +321,58 @@ export function pdfFilename(value: string, fallback = 'document.pdf'): string {
     }
   }
   return fallback;
+}
+
+/**
+ * Resolves a user-entered online PDF URL, arXiv identifier (e.g. `2312.00752`,
+ * `arXiv:2312.00752v2`, `cs.CL/0601001`), arXiv abstract link, or OpenReview
+ * forum link into a directly loadable remote PDF URL.
+ */
+export function resolveAcademicPdfInput(rawInput: string | undefined): URL | undefined {
+  if (!rawInput) return undefined;
+  let cleaned = rawInput.trim().replace(/^<+|>+$/gu, '').trim();
+  if (!cleaned || cleaned.length > 2048 || /[\r\n\t]/u.test(cleaned)) return undefined;
+
+  // 10.48550/arXiv.2312.00752 DOI -> arXiv PDF
+  const arxivDoiMatch = /^(?:https?:\/\/(?:dx\.)?doi\.org\/|doi:\s*)?10\.48550\/arxiv\.(\d{4}\.\d{4,5}(?:v\d+)?|[a-z-]+(?:\.[a-z]{2})?\/\d{7}(?:v\d+)?)$/iu.exec(cleaned);
+  if (arxivDoiMatch) {
+    return new URL(`https://arxiv.org/pdf/${arxivDoiMatch[1]}`);
+  }
+
+  // Bare or prefixed arXiv IDs
+  const modernArxiv = /^(?:arxiv:\s*)?(\d{4}\.\d{4,5}(?:v\d+)?)(?:\.pdf)?$/iu.exec(cleaned);
+  if (modernArxiv) {
+    return new URL(`https://arxiv.org/pdf/${modernArxiv[1]}`);
+  }
+  const legacyArxiv = /^(?:arxiv:\s*)?([a-z-]+(?:\.[a-z]{2})?\/\d{7}(?:v\d+)?)(?:\.pdf)?$/iu.exec(cleaned);
+  if (legacyArxiv) {
+    return new URL(`https://arxiv.org/pdf/${legacyArxiv[1]}`);
+  }
+
+  // Scheme-less domain path (e.g. arxiv.org/abs/2312.00752)
+  if (!/^[a-z][a-z0-9+.-]*:/iu.test(cleaned) && /^[a-z0-9.-]+\.[a-z]{2,}\/\S+$/iu.test(cleaned)) {
+    cleaned = `https://${cleaned}`;
+  }
+
+  const parsed = parseRemotePdfUrl(cleaned);
+  if (!parsed) return undefined;
+
+  const host = parsed.hostname.toLowerCase();
+  if (host === 'arxiv.org' || host.endsWith('.arxiv.org')) {
+    const absMatch = /^\/(?:abs|html)\/([A-Za-z0-9._/-]+?)(?:\.pdf)?\/?$/u.exec(parsed.pathname);
+    if (absMatch) {
+      const next = new URL(`https://arxiv.org/pdf/${absMatch[1]}`);
+      next.hash = parsed.hash;
+      return next;
+    }
+  }
+  if (host === 'openreview.net' || host.endsWith('.openreview.net')) {
+    if (/^\/forum\/?$/u.test(parsed.pathname) && parsed.searchParams.get('id')) {
+      const next = new URL('https://openreview.net/pdf');
+      next.searchParams.set('id', parsed.searchParams.get('id')!);
+      next.hash = parsed.hash;
+      return next;
+    }
+  }
+  return parsed;
 }

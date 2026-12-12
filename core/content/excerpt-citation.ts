@@ -1,4 +1,15 @@
 export interface ExcerptCitation { sourceTitle: string; sourceUrl?: string; doi?: string; note?: string; authors?:string; year?:string }
+export function parseArxivCitationId(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined;
+  const trimmed = value.trim();
+  if (!trimmed || trimmed.length > 300) return undefined;
+  const prefixed = trimmed.match(
+    /^(?:arxiv:\s*|https?:\/\/(?:www\.)?arxiv\.org\/(?:abs|pdf)\/|(?:https?:\/\/(?:dx\.)?doi\.org\/|doi:\s*)?10\.48550\/arxiv\.)(\d{4}\.\d{4,5}|[a-z-]+(?:\.[a-z]{2})?\/\d{7})(?:v\d+)?(?:\.pdf)?\/?$/iu,
+  );
+  if (prefixed) return prefixed[1]!;
+  const bareNew = trimmed.match(/^(\d{4}\.\d{4,5})(?:v\d+)?$/u);
+  return bareNew ? bareNew[1]! : undefined;
+}
 export function citationUrl(value: unknown): string | undefined {
   if (typeof value !== 'string' || !value.trim() || value.length > 4000) return undefined;
   try {
@@ -8,6 +19,8 @@ export function citationUrl(value: unknown): string | undefined {
 }
 export function citationDoi(value: unknown): string | undefined {
   if (typeof value !== 'string') return undefined;
+  const arxivId = parseArxivCitationId(value);
+  if (arxivId) return `10.48550/arXiv.${arxivId}`;
   const doi = value.trim().replace(/^(?:https?:\/\/(?:dx\.)?doi\.org\/|doi:\s*)/iu, '');
   return doi.length <= 200 && /^10\.\d{4,9}\/[^\s<>]+$/u.test(doi) ? doi : undefined;
 }

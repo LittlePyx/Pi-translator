@@ -1,14 +1,6 @@
 {
-  "extensionName": {
-    "message": "Pi Translator（PI划词翻译器）"
-  },
-  "extensionDescription": {
-    "message": "Translate webpages, Overleaf and PDFs with bilingual reading, formula selection, terminology and local notes. Bring your own API."
-  },
-  "actionTitle": {
-    "message": "Pi Translator quick controls"
-  },
-  "commandDescription": {
-    "message": "Translate selected text; open Pi Translator settings when nothing is selected"
-  }
+  "extensionName": { "message": "Pi Translator" },
+  "extensionDescription": { "message": "Translate web pages, PDFs and Overleaf with bilingual reading, LaTeX formula protection, glossary and local notes." },
+  "actionTitle": { "message": "Pi Translator quick controls" },
+  "commandDescription": { "message": "Translate selected text; open Pi Translator settings when nothing is selected" }
 }

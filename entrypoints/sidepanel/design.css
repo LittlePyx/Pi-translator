@@ -7,6 +7,7 @@ html, body { color-scheme: light dark; color: var(--pi-text); background: var(--
 .lexical-details > .lexical-senses { margin-top: 0; border-top: 0; }
 #lexical-lookup:not([hidden]) + .translation-text:not(.pending):not(.error):not(.correction-mode) { min-height: 0; }
 .app-header { padding: 14px 16px; border-color: var(--pi-line); color: var(--pi-text); background: var(--pi-surface); box-shadow: none; backdrop-filter: none; }
+.quick-lookup-host { margin: 0!important; padding: 8px 16px; border-bottom: 1px solid var(--pi-line); background: var(--pi-surface); }
 .brand img { filter: grayscale(1); }
 .brand strong { color: var(--pi-text); font-size: 15px; font-weight: 600; }
 .brand span { color: var(--pi-muted); font-size: 11px; }
@@ -104,6 +105,9 @@ button:hover:not(:disabled) { color: var(--pi-text); background: var(--pi-subtle
 .bilingual-page-control:has(.bilingual-page-copy-menu[open]) { position: relative; z-index: 25; }
 .bilingual-page-copy-menu > div { z-index: 80; width: min(280px,calc(100vw - 16px)); padding: 6px; border-color: var(--pi-line); border-radius: var(--pi-radius-panel); color: var(--pi-text); background: var(--pi-surface); box-shadow: var(--pi-shadow); }
 .bilingual-page-menu-group { display: grid; padding: 5px 0; }
+.bilingual-page-style-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 34px; padding: 4px 10px; border-bottom: 1px solid var(--pi-line); color: var(--pi-text); font-size: 12px; }
+.bilingual-page-style-row select { min-height: 28px; padding: 2px 8px; border: 1px solid var(--pi-line); border-radius: var(--pi-radius); background: var(--pi-surface); color: var(--pi-text); font: 12px var(--pi-font); }
+#save-vocabulary-word.active { color: var(--pi-primary); font-weight: 600; }
 .bilingual-page-menu-group[hidden] { display: none; }
 .bilingual-page-menu-group > span:not([role="separator"]) { padding: 5px 10px; color: var(--pi-muted); font-size: 11px; }
 .bilingual-page-copy-menu > div button { width: 100%; min-height: 34px; padding: 8px 10px; border: 0; border-radius: var(--pi-radius); color: var(--pi-text); background: transparent; text-align: left; font-size: 12px; }

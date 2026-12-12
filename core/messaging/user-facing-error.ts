@@ -1,5 +1,6 @@
 import type { TranslationErrorCode } from './errors';
 import { localizeErrorMessage, t } from '../i18n/ui-language';
+import { browserBrandCopy } from '../platform/browser-brand';
 
 export type SettingsFocus =
   | 'api'
@@ -71,7 +72,9 @@ function untranslatedErrorMessage(
   if (code === 'INVALID_RESPONSE' && fallback?.includes('blocked by a content filter')) {
     return '接口的内容过滤中断了本次输出，未取得完整译文。已完成的其他段落会保留。';
   }
-  const base = ERROR_MESSAGES[code] ?? fallback ?? ERROR_MESSAGES.UNKNOWN_ERROR;
+  const base = (code === 'WEB_CAPTURE_PERMISSION_REQUIRED'
+    ? browserBrandCopy().userFacingWebCapturePermissionRequired
+    : ERROR_MESSAGES[code]) ?? fallback ?? ERROR_MESSAGES.UNKNOWN_ERROR;
   if (
     fallback &&
     (code === 'PROVIDER_ERROR' ||

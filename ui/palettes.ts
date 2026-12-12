@@ -72,3 +72,4 @@ export function applyPalette(host: HTMLElement, palette: PalettePreference, sche
     else host.style.setProperty(name, colors[palette][scheme][index]!);
   }
 }
+

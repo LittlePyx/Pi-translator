@@ -1,7 +1,14 @@
 import {bindTheme} from '../../ui/theme';
 import { t, msg, initializeUiLanguage, localizeUiDocument } from '../../core/i18n/ui-language';
+import {
+  browserBrandCopy,
+  browserExtensionDetailsUrl,
+  browserShortcutsUrl,
+} from '../../core/platform/browser-brand';
 import {bindActionHints} from '../../ui/action-feedback';
 import {bindActionGuide} from '../../ui/action-guide';
+import {bindQuickLookupBox} from '../../ui/quick-lookup-box';
+import {isVocabularyWordSaved,toggleVocabularyEntry} from '../../core/dictionary/vocabulary-repository';
 import {
   activateApiProfile,
   getSettings,
@@ -90,6 +97,7 @@ function element<T extends HTMLElement>(id: string): T {
 }
 
 const targetLanguage = element<HTMLSelectElement>('target-language');
+const quickLookupHost = element<HTMLElement>('quick-lookup-host');
 const bilingualLanguageConfirmation = element<HTMLElement>('bilingual-language-confirmation');
 const bilingualLanguageMessage = element<HTMLElement>('bilingual-language-message');
 const bilingualLanguageCancel = element<HTMLButtonElement>('bilingual-language-cancel');
@@ -345,10 +353,20 @@ function openSettingsPage(focus?: SettingsFocus): void {
     .catch(() => setStatus(t('无法打开完整设置，请在扩展管理页重试。'), 'error'));
 }
 
+const quickLookup = bindQuickLookupBox({
+  host: quickLookupHost,
+  getTargetLanguage: () =>
+    isSupportedTargetLanguage(targetLanguage.value) ? targetLanguage.value : configuredTargetLanguage,
+  onOpenSettings: (focus) => openSettingsPage(focus),
+  isVocabularyWordSaved,
+  onSaveVocabularyWord: (entry) => toggleVocabularyEntry(entry),
+});
+targetLanguage.addEventListener('change', () => quickLookup.refreshPreview());
+
 function openShortcutSettings(): void {
-  void browser.tabs.create({ url: 'edge://extensions/shortcuts', active: true })
+  void browser.tabs.create({ url: browserShortcutsUrl(), active: true })
     .then(() => window.close())
-    .catch(() => setStatus(t('请手动打开 edge://extensions/shortcuts 设置快捷键。'), 'error'));
+    .catch(() => setStatus(t(browserBrandCopy().manualOpenShortcuts), 'error'));
 }
 
 function runReadinessAction(action: PopupReadinessAction): void {
@@ -457,11 +475,12 @@ function showUnavailablePdfSource(): void {
     );
     return;
   }
+  const brandCopy = browserBrandCopy();
   showPdfAccessAlert(
-    t('Edge 没有提供原 PDF 地址'),
+    t(brandCopy.hiddenPdfSourceTitle),
     t('如果这是本地 PDF，通常是 Pi Translator 尚未获准访问文件 URL。'),
     [
-      t('打开 Edge 扩展管理页并进入 Pi Translator 详情。'),
+      t(brandCopy.openExtensionDetailsStep),
       t('开启“允许访问文件 URL”，返回 PDF 后再点“重新检测”。'),
     ],
   );
@@ -801,7 +820,7 @@ function updateQuickActions(): void {
       : t('长文章可直接开启双语正文；短内容划词，图表和不可选内容使用框选。');
     pageContext.removeAttribute('data-tone');
   } else if (activeUrl && !isInjectableWebUrl(activeUrl)) {
-    pageContext.textContent = t('当前页面受 Edge 限制，请切换到普通网页、Overleaf 或 PDF。');
+    pageContext.textContent = t(browserBrandCopy().restrictedPagePopupContext);
     pageContext.dataset.tone = 'restricted';
   } else {
     pageContext.textContent = t('打开 PDF 阅读器，或在普通网页中使用划词翻译。');
@@ -839,11 +858,12 @@ async function requestPdfSourceAccess(sourceUrl: string): Promise<boolean> {
     source.protocol === 'file:' &&
     !(await browser.extension.isAllowedFileSchemeAccess())
   ) {
+    const brandCopy = browserBrandCopy();
     showPdfAccessAlert(
       t('还差一步：允许读取本地 PDF'),
-      t('Edge 默认不允许扩展读取 file:// 文件，这不是 API 或 PDF 损坏。'),
+      t(brandCopy.fileUrlDefaultBlockedDetail),
       [
-        t('打开 Edge 扩展管理页并进入 Pi Translator 详情。'),
+        t(brandCopy.openExtensionDetailsStep),
         t('开启“允许访问文件 URL”，返回当前 PDF 后重新检测。'),
       ],
     );
@@ -865,7 +885,7 @@ async function requestPdfSourceAccess(sourceUrl: string): Promise<boolean> {
       t('需要当前 PDF 所在站点的读取权限'),
       msg`Pi PDF 只会申请 ${source.protocol === 'file:' ? t('本地文件') : source.origin}，不会因此读取其他网站。`,
       [
-        t('点击“重新检测”，并在 Edge 的权限提示中选择允许。'),
+        t(browserBrandCopy().allowInBrowserPromptStep),
         t('授权后再次点击“用 Pi 打开当前 PDF”。'),
       ],
     );
@@ -956,6 +976,7 @@ async function load(): Promise<void> {
     pauseSite.disabled = false;
     rememberSite.disabled = false;
     siteControl.hidden = false;
+    renderSitePreference();
   }
   // Restoring the current webpage must not block the other popup actions.
   void refreshBilingualPageState();
@@ -1029,9 +1050,13 @@ apiProfile.addEventListener('change', () => {
 function renderSitePreference(): void {
   rememberSite.checked = rememberedSite;
   resetSite.hidden = !rememberedSite;
-  sitePreferenceHelp.textContent = rememberedSite
-    ? t('语言和暂停状态已为此网站保存，页面内切换仅临时生效。')
-    : t('使用全局语言；暂停持续至浏览器会话结束。');
+  const activeCustomState = rememberedSite || pauseSite.checked;
+  sitePreferenceHelp.hidden = !activeCustomState;
+  sitePreferenceHelp.textContent = !activeCustomState
+    ? ''
+    : rememberedSite
+      ? t('语言和暂停状态已为此网站保存，页面内切换仅临时生效。')
+      : t('暂停持续至当前浏览器会话结束。');
 }
 
 async function changeSiteRemembered(remember: boolean): Promise<void> {
@@ -1092,6 +1117,7 @@ pauseSite.addEventListener('change', () => {
       rememberSite.disabled = false;
       resetSite.disabled = false;
       targetLanguage.disabled = false;
+      renderSitePreference();
       if (selectionHelp.open) void refreshSelectionHelp();
     });
 });
@@ -1257,11 +1283,12 @@ openPdf.addEventListener('click', () => {
   })().catch(() => setStatus(t('无法打开 PDF 阅读器，请重新加载扩展后再试。'), 'error'));
 });
 
+openExtensionManagement.textContent = t(browserBrandCopy().openExtensionManagement);
 openExtensionManagement.addEventListener('click', () => {
   void browser.tabs.create({
-    url: `edge://extensions/?id=${browser.runtime.id}`,
+    url: browserExtensionDetailsUrl(browser.runtime.id),
     active: true,
-  }).catch(() => setStatus(t('请手动打开 edge://extensions 并进入 Pi Translator 详情。'), 'error'));
+  }).catch(() => setStatus(t(browserBrandCopy().manualOpenExtensionsDetail), 'error'));
 });
 
 retryPdfAccess.addEventListener('click', () => {

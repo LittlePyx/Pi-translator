@@ -14,6 +14,7 @@ import {
   pdfInitialPage,
   pdfPermissionPattern,
   pdfSidePanelOpenTarget,
+  resolveAcademicPdfInput,
   resolvePdfContextTab,
   shouldOpenEdgePdfSidePanelImmediately,
 } from '../core/pdf/source';
@@ -96,10 +97,13 @@ describe('Edge native PDF context', () => {
     )).toBe(false);
   });
 
-  it('recognizes the protected Edge PDF viewer', () => {
+  it('recognizes the protected Edge and Chrome PDF viewers', () => {
     expect(isEdgeNativePdfViewerUrl(viewer)).toBe(true);
+    expect(isEdgeNativePdfViewerUrl('chrome-extension://mhjfbmdgcfjbbpaeojofohoefgiehjai/index.html')).toBe(true);
     expect(isEdgeNativePdfViewerUrl('edge://pdf-viewer/index.html')).toBe(true);
+    expect(isEdgeNativePdfViewerUrl('chrome://pdf-viewer/index.html')).toBe(true);
     expect(isEdgeNativePdfContext({ pageUrl: viewer })).toBe(true);
+    expect(isEdgeNativePdfContext({ pageUrl: 'chrome://pdf-viewer/index.html' })).toBe(true);
     expect(isEdgeNativePdfContext({ tabUrl: 'https://example.com/paper.pdf' })).toBe(true);
     expect(isEdgeNativePdfContext({ tabUrl: 'https://example.com/article' })).toBe(false);
   });
@@ -194,5 +198,18 @@ describe('Edge native PDF context', () => {
     ], {
       pageUrl: `${viewer}?file=${encodeURIComponent('https://example.com/paper.pdf')}`,
     })).toBeUndefined();
+  });
+
+  it('resolves arXiv identifiers, arXiv abstract URLs, OpenReview forum links, and online PDFs safely', () => {
+    expect(resolveAcademicPdfInput('2312.00752')?.href).toBe('https://arxiv.org/pdf/2312.00752');
+    expect(resolveAcademicPdfInput('arXiv:2401.12345v2')?.href).toBe('https://arxiv.org/pdf/2401.12345v2');
+    expect(resolveAcademicPdfInput('10.48550/arXiv.2312.00752')?.href).toBe('https://arxiv.org/pdf/2312.00752');
+    expect(resolveAcademicPdfInput('https://arxiv.org/abs/2312.00752#page=3')?.href).toBe('https://arxiv.org/pdf/2312.00752#page=3');
+    expect(resolveAcademicPdfInput('arxiv.org/abs/2312.00752')?.href).toBe('https://arxiv.org/pdf/2312.00752');
+    expect(resolveAcademicPdfInput('https://openreview.net/forum?id=abc123XYZ')?.href).toBe('https://openreview.net/pdf?id=abc123XYZ');
+    expect(resolveAcademicPdfInput('https://example.org/papers/sample.pdf')?.href).toBe('https://example.org/papers/sample.pdf');
+    expect(resolveAcademicPdfInput('javascript:alert(1)')).toBeUndefined();
+    expect(resolveAcademicPdfInput('file:///C:/secret.pdf')).toBeUndefined();
+    expect(resolveAcademicPdfInput('')).toBeUndefined();
   });
 });

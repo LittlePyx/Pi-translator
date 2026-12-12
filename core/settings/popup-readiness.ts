@@ -1,4 +1,5 @@
 import { t } from '../i18n/ui-language';
+import { browserBrandCopy } from '../platform/browser-brand';
 import type { SettingsFocus } from '../messaging/user-facing-error';
 import type { ApiReadinessStatus } from './api-readiness';
 import type { GeneralPageMode } from './schema';
@@ -64,11 +65,12 @@ export function popupReadiness(input: {
       action: { kind: 'settings', focus: input.textApi.settingsFocus },
     });
   }
+  const copy = browserBrandCopy();
   if (input.shortcut === 'missing') {
     issues.push({
       id: 'shortcut',
       title: t('翻译快捷键尚未设置'),
-      detail: t('Edge 没有为翻译命令分配按键，右键菜单仍可使用。'),
+      detail: t(copy.shortcutMissingReadinessDetail),
       actionLabel: t('设置快捷键'),
       action: { kind: 'shortcuts' },
     });
@@ -76,7 +78,7 @@ export function popupReadiness(input: {
     issues.push({
       id: 'shortcut',
       title: t('暂时无法读取翻译快捷键'),
-      detail: t('可在 Edge 快捷键页面确认翻译命令是否已分配按键。'),
+      detail: t(copy.shortcutUnknownReadinessDetail),
       actionLabel: t('检查快捷键'),
       action: { kind: 'shortcuts' },
     });
@@ -93,7 +95,7 @@ export function popupReadiness(input: {
   return {
     issues,
     ...(input.page === 'restricted'
-      ? { contextNote: t('当前页面受 Edge 限制，请在普通网页、Overleaf 或 PDF 中使用。') }
+      ? { contextNote: t(copy.restrictedPageReadinessNote) }
       : {}),
   };
 }

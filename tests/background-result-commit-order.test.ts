@@ -40,7 +40,7 @@ function expectCommitBarrierBeforeCompletedProgress(
     const barrierIndex = barrierIndexes[index]!;
     const sectionEnd = barrierIndexes[index + 1] ?? source.length;
     const section = source.slice(barrierIndex, sectionEnd);
-    const completedProgressOffset = section.search(/(?:result: evidencedCached|\bresult),/);
+    const completedProgressOffset = section.search(/(?:result: (?:evidencedCached|offlineResult)|\bresult),/);
     const finishedOffset = section.indexOf('await finalization.finished;');
 
     expect(completedProgressOffset).toBeGreaterThan(0);
@@ -49,16 +49,16 @@ function expectCommitBarrierBeforeCompletedProgress(
 }
 
 describe('background result commit ordering', () => {
-  it('commits cached and provider text results before best-effort maintenance', () => {
+  it('commits cached, offline-lexicon, and provider text results before best-effort maintenance', () => {
     const source = functionSource('async function translate(', 'function correctionTermSourceKey(');
-    expectHeadBeforeMaintenance(source, 2);
-    expectCommitBarrierBeforeCompletedProgress(source, 2);
+    expectHeadBeforeMaintenance(source, 3);
+    expectCommitBarrierBeforeCompletedProgress(source, 3);
   });
 
   it('uses the lifecycle-safe result commit for cached and provider image results', () => {
     const source = functionSource(
       'async function translateImageRegion(',
-      'async function testConnection(',
+      'createApiConnectionDiagnosticsService({',
     );
     expectHeadBeforeMaintenance(source, 2);
     expectCommitBarrierBeforeCompletedProgress(source, 2);

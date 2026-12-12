@@ -7,8 +7,10 @@ const EXCLUDED_DIRECTORIES = new Set([
   '.output',
   '.wxt',
   'node_modules',
+  'output',
   'playwright-report',
   'test-results',
+  'tmp',
 ]);
 const BINARY_EXTENSIONS = new Set([
   '.7z', '.gif', '.ico', '.jpeg', '.jpg', '.pdf', '.png', '.webp', '.zip',

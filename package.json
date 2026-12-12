@@ -1,17 +1,20 @@
 {
   "name": "tex-selection-translator",
-  "version": "0.20.0",
+  "version": "0.22.0",
   "private": true,
-  "description": "Microsoft Edge extension for translating selected text on Overleaf, PDF documents, and ordinary web pages.",
+  "description": "Browser extension for Microsoft Edge and Google Chrome: bilingual & selection translation on web pages, Overleaf, and PDF documents.",
   "type": "module",
   "engines": {
     "node": ">=24"
   },
   "scripts": {
     "dev": "wxt -b edge",
+    "dev:chrome": "wxt -b chrome",
     "prepare": "node tools/write-build-info.mjs && wxt prepare",
     "build:edge": "node tools/write-build-info.mjs && wxt build -b edge",
+    "build:chrome": "node tools/write-build-info.mjs && wxt build -b chrome",
     "zip:edge": "node tools/write-build-info.mjs && wxt zip -b edge",
+    "zip:chrome": "node tools/write-build-info.mjs && wxt zip -b chrome",
     "typecheck": "npm run prepare && tsc --noEmit",
     "test": "vitest run",
     "test:e2e": "npm run build:edge && npm run test:e2e:built",
@@ -21,7 +24,9 @@
     "test:marketing": "npm run build:edge && playwright test tests/e2e/marketing-screenshots.spec.ts",
     "check:secrets": "node tools/check-secrets.mjs",
     "check:release-artifact": "node tools/check-release-consistency.mjs",
+    "check:release-artifact:chrome": "node tools/check-release-consistency.mjs --browser=chrome",
     "check:release": "npm run zip:edge && npm run check:release-artifact",
+    "check:release:chrome": "npm run zip:chrome && npm run check:release-artifact:chrome",
     "test:product": "playwright test tests/e2e/pdf-product-workflow.spec.ts tests/e2e/pdf-library-cost-excerpts.spec.ts tests/e2e/pdf-reading-workflow.spec.ts tests/e2e/term-excerpts.spec.ts tests/e2e/term-reuse.spec.ts tests/e2e/research-reading.spec.ts",
     "test:design": "npm run build:edge && npm run test:layout:built",
     "test:layout:built": "playwright test tests/e2e/product-layout-audit.spec.ts tests/e2e/product-design.spec.ts",

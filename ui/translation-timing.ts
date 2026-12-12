@@ -1,6 +1,7 @@
 import { t, msg } from '../core/i18n/ui-language';
 export interface TranslationCompletionTiming {
   cached?: boolean;
+  offlineFallback?: boolean;
   latencyMs?: number;
 }
 
@@ -21,6 +22,7 @@ export function formatTranslationClockTime(timestamp: number): string {
 }
 
 export function translationCompletionStatus(timing: TranslationCompletionTiming): string {
+  if (timing.offlineFallback) return t('本地词表');
   if (timing.cached) return t('会话缓存');
   return formatTranslationDuration(timing.latencyMs) ?? t('已完成');
 }

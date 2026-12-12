@@ -175,6 +175,7 @@ export async function getSettings(): Promise<ExtensionSettings> {
         ? value.contextMode
         : 'off',
     ...(value.paragraphShortcut==='alt'||value.paragraphShortcut==='shift'?{paragraphShortcut:value.paragraphShortcut}:{}),
+    ...(value.quickTranslateKeyEnabled===false?{quickTranslateKeyEnabled:false}:{}),
     autoRenderLatex: value.autoRenderLatex !== false,
     enableStreaming: value.enableStreaming !== false,
     protectSensitiveFields: value.protectSensitiveFields !== false,

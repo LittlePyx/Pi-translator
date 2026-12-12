@@ -120,7 +120,7 @@ export function hasFormulaTranslationProse(text: string, targetLanguage: string)
   }
   sample = sample.replace(/\\[A-Za-z]+/gu, ' ');
   const letters = sample.match(/\p{L}/gu)?.length ?? 0;
-  if (targetLanguage === 'zh-CN' || targetLanguage === 'zh') {
+  if (targetLanguage === 'zh-CN' || targetLanguage === 'zh-TW' || targetLanguage === 'zh') {
     const han = sample.match(/\p{Script=Han}/gu)?.length ?? 0;
     const phrases = sample.match(/\p{Script=Han}{4,}/gu)?.length ?? 0;
     return han >= 12 && (phrases >= 2 || /\p{Script=Han}{12,}/u.test(sample)) &&

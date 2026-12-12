@@ -1,4 +1,5 @@
 import {bindTheme} from '../../ui/theme';
+import {mutateSettings} from '../../core/settings/repository';
 import {readingRecapPage} from '../../core/content/reading-hints';
 import {searchWithConfirmedTerms} from '../../core/translation/search-assistance';
 import {hasReadingDraft,pdfReadingTarget,readingSelectionText,selectedReadingQuery,type ReadingSummaryReturn} from '../../core/content/reading-navigation';
@@ -19,6 +20,7 @@ import {renderCorrectionTermSuggestions,renderCorrectionTermReadFailure} from '.
 import {bindPdfThumbnails} from '../../ui/pdf-thumbnails';
 import {rotatePdfViewRect,type PdfViewRotation} from '../../core/pdf/reader-view';
 import { t, msg, uiHtml, initializeUiLanguage, localizeUiDocument, localizeErrorMessage } from '../../core/i18n/ui-language';
+import { browserBrandCopy, browserExtensionDetailsUrl } from '../../core/platform/browser-brand';
 import {bindCompactHelp} from '../../ui/compact-help';
 import {bindActionHints} from '../../ui/action-feedback';
 import {bindActionGuide} from '../../ui/action-guide';
@@ -33,6 +35,7 @@ import {bindPdfResearchReferences} from '../../ui/pdf-research-references';
 import { bindAnchoredMenus } from '../../ui/anchored-menu';
 import {bindPdfReadingAnnotations} from '../../ui/pdf-reading-annotations';
 import {bindPdfRecentReading} from '../../ui/pdf-recent-reading';
+import {listRecentPdfReadings} from '../../core/translation/recent-reading-library';
 import {bindPdfExcerptSource} from '../../ui/pdf-excerpt-source';
 import {retainedDocumentId} from '../../core/translation/fixed-document-storage';
 import {addDocumentToProject} from '../../core/translation/library-projects';
@@ -70,7 +73,12 @@ import { pdfReviewQueue, pdfReviewConfirmation, pdfReviewConfirmed, type PdfRevi
 import {paragraphValue,paragraphRevision,withParagraphHistory,restoredParagraphRevision,MAX_PDF_PARAGRAPH_REVISIONS,type PdfParagraphHistory,type PdfParagraphRevision} from '../../core/pdf/paragraph-history';
 import { pdfLeftBraceGlyphMetrics } from '../../core/pdf/tex-font-glyphs';
 import {pdfNativeMathFontHints,pdfFontHintText} from '../../core/pdf/math-font-evidence';
-import {splitMarkdownTableRow} from '../../core/translation/table-output-validation';
+import {
+  openPdfLayoutTranslationPreview,
+  populateAndPrintPdfLayoutTranslationPreview,
+  renderPdfDocumentMarkdownTable,
+  showPdfLayoutTranslationPreviewError,
+} from '../../core/pdf/layout-preview-and-table';
 import { bindPdfEquationNumbers } from '../../core/pdf/equation-binding';
 import { addPdfReportedTokens, consumePdfRequest, releasePdfRequest, emptyPdfRequestUsage, validPdfRequestLimit, type PdfRequestUsage } from '../../core/pdf/request-budget';
 import { findModelPrice, formatCost, reportedCost, roughTextCost } from '../../core/translation/cost-estimate';
@@ -80,6 +88,7 @@ import {
   pdfFilename,
   pdfInitialPage,
   pdfPermissionPattern,
+  resolveAcademicPdfInput,
 } from '../../core/pdf/source';
 import {
   captureCanvasRegion,
@@ -452,6 +461,7 @@ const documentTranslationRetentionManage = element<HTMLButtonElement>(
 const documentTranslationRetentionToggle = element<HTMLInputElement>(
   'pdf-document-translation-retention-toggle',
 );
+const documentTranslationTargetLanguage = element<HTMLSelectElement>('pdf-document-target-language');
 const documentTranslationRange = element<HTMLSelectElement>('pdf-document-translation-range');
 const documentTranslationRangeCurrent = element<HTMLOptionElement>(
   'pdf-document-translation-range-current',
@@ -548,6 +558,7 @@ const fitWidth = element<HTMLButtonElement>('fit-width');
 const fitPage = element<HTMLButtonElement>('fit-page');
 const rotatePage = element<HTMLButtonElement>('rotate-page');
 const readerFullscreen = element<HTMLButtonElement>('reader-fullscreen');
+const pdfNightPageFilter = element<HTMLButtonElement>('pdf-night-page-filter');
 const openSettings = element<HTMLButtonElement>('open-settings');
 const stage = element<HTMLElement>('document-stage');
 const emptyState = element<HTMLElement>('empty-state');
@@ -844,8 +855,15 @@ interface ActiveRegionSelection {
 let activeRegion: ActiveRegionSelection | undefined;
 let sourceRegionHighlights: HTMLElement[] = [];
 let sourceRegionHighlightTimer: ReturnType<typeof setTimeout> | undefined;
+let sourceRegionHoverPreviews: HTMLElement[] = [];
+
+function clearSourceRegionHoverPreview(): void {
+  for (const preview of sourceRegionHoverPreviews) preview.remove();
+  sourceRegionHoverPreviews = [];
+}
 
 function clearSourceRegionHighlight(): void {
+  clearSourceRegionHoverPreview();
   for (const highlight of sourceRegionHighlights) highlight.remove();
   sourceRegionHighlights = [];
   if (sourceRegionHighlightTimer) clearTimeout(sourceRegionHighlightTimer);
@@ -964,7 +982,7 @@ async function openPdfSettings(focus?:SettingsFocus):Promise<boolean>{
     const response=await browser.runtime.sendMessage({type:'OPEN_OPTIONS_PAGE',...(focus?{payload:{focus}}:{})} satisfies RuntimeMessage) as RuntimeResponse<{opened:true}>;
     if(response.ok)return true;
   }catch{}
-  showNotice(t('无法打开完整设置，请从 Edge 扩展菜单进入 Pi Translator 设置。'), {
+  showNotice(t(browserBrandCopy().openSettingsFromMenuError), {
     tone: 'error',
   });
   return false;
@@ -1281,7 +1299,7 @@ async function persistPdfDocumentTranslationSession(
       pdfDocumentTranslationRetentionWriteDirty = true;
       pdfDocumentTranslationRetentionError = true;
       pdfDocumentTranslationRetentionMessage =
-        error instanceof Error ? error.message : t('本机保留暂时失败；当前 Edge 会话中的进度仍然安全。');
+        error instanceof Error ? error.message : t(browserBrandCopy().localRetainFailedSessionSafe);
       syncPdfDocumentTranslationUi();
     }
   }
@@ -1821,6 +1839,15 @@ function syncPdfDocumentTranslationUi(): void {
     'aria-valuetext',
     total ? msg`已翻译 ${translated}/${total} 段` : t('尚未识别正文'),
   );
+  if (isSupportedTargetLanguage(pdfDocumentTranslationSettings.targetLanguage)) {
+    documentTranslationTargetLanguage.value = pdfDocumentTranslationSettings.targetLanguage;
+  }
+  documentTranslationTargetLanguage.disabled =
+    !scopeEnabled ||
+    pdfDocumentTranslationPhase === 'running' ||
+    pdfTrialRunning ||
+    pdfRepairStorageUncertain ||
+    Boolean(activeParagraphEdit);
   documentTranslationRangeCurrent.textContent = msg`当前页（第 ${currentRangePage} 页）`;
   documentTranslationRange.disabled = !scopeEnabled;
   documentTranslationCustomRange.hidden = documentTranslationRange.value !== 'custom';
@@ -1979,10 +2006,14 @@ function syncPdfDocumentTranslationUi(): void {
   documentTranslationRetentionToggle.checked = pdfDocumentTranslationRetainedLocally;
   documentTranslationRetentionToggle.disabled = pdfRepairStorageUncertain || pdfRepairContinuationActive || pdfDocumentTranslationRetentionPending ||
     !pdfDocumentTranslationSessionContext;
+  documentTranslationRetentionToggle.setAttribute(
+    'aria-label',
+    t(browserBrandCopy().retainPdfToggleAria),
+  );
   documentTranslationRetentionStatus.textContent = pdfDocumentTranslationRetentionMessage ?? (
     pdfDocumentTranslationRetainedLocally
       ? t('只保存译文和匿名段落标识；打开同一 PDF 自动恢复')
-      : t('默认只保留在当前 Edge 会话')
+      : t(browserBrandCopy().defaultRetainSessionOnly)
   );
   documentTranslationOcr.hidden = !pdfDocumentTranslationOcrRunning &&
     unreadablePagesInScope.length === 0;
@@ -2010,7 +2041,7 @@ function syncPdfDocumentTranslationUi(): void {
   ].filter(Boolean).join('；');
   const retentionNote = pdfDocumentTranslationRetainedLocally
     ? t('已完成译文会保留在本机；不会保存原文、PDF 文件或页面图像。')
-    : t('已完成译文默认只保留在当前 Edge 会话中。');
+    : t(browserBrandCopy().completedRetainSessionOnly);
   const visualFallbackNote = (visualFallbackCount
     ? msg` ${visualFallbackCount} 段暂保留原文，具体原因见核对清单。`
     : '') + (formulaReviewCount
@@ -2253,25 +2284,6 @@ type PdfDocumentTranslationExportAction =
   | 'layout-pdf'
   | DocumentTranslationExportFormat;
 
-function openPdfLayoutTranslationPreview(): Window | undefined {
-  const preview = window.open('', '_blank');
-  if (!preview) return undefined;
-  preview.document.open();
-  preview.document.write(uiHtml`<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>正在生成原页对照翻译 PDF</title><style>body{display:grid;min-height:100vh;margin:0;place-items:center;background:#f4f5f8;color:#364152;font:14px/1.6 "Segoe UI","Microsoft YaHei",sans-serif}main{max-width:420px;padding:28px;text-align:center}strong{display:block;margin-bottom:8px;color:#302d85;font-size:18px}</style></head><body><main><strong>正在本地生成原页对照翻译页…</strong><span>每张原页会完整保留；不会产生新的翻译或 OCR 请求。</span></main></body></html>`);
-  preview.document.close();
-  return preview;
-}
-
-function showPdfLayoutTranslationPreviewError(
-  preview: Window,
-  message: string,
-): void {
-  if (preview.closed) return;
-  preview.document.open();
-  preview.document.write(uiHtml`<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>原页对照翻译 PDF 生成失败</title><style>body{display:grid;min-height:100vh;margin:0;place-items:center;background:#f8f5f5;color:#5f2730;font:14px/1.65 "Segoe UI","Microsoft YaHei",sans-serif}main{max-width:520px;padding:30px}strong{display:block;margin-bottom:8px;font-size:18px}</style></head><body><main><strong>原页对照翻译 PDF 生成失败</strong><span>${message.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')}</span></main></body></html>`);
-  preview.document.close();
-}
-
 function pdfLayoutTranslationBlocks(): PdfLayoutTranslationBlock[] {
   return pdfDocumentTranslationBlocksState.flatMap((block) => (
     block.included && (block.status === 'done'||block.retranslation) && block.translatedText
@@ -2372,158 +2384,6 @@ async function renderPdfLayoutTranslationFragments(
   } finally {
     host.remove();
   }
-}
-
-function hydratePdfLayoutTranslationFragments(
-  preview: Window,
-  fragments: ReadonlyMap<string, readonly Node[]>,
-): void {
-  for (const placeholder of preview.document.querySelectorAll<HTMLElement>(
-    '[data-layout-block-id]',
-  )) {
-    const blockId = placeholder.dataset.layoutBlockId;
-    const nodes = blockId ? fragments.get(blockId) : undefined;
-    if (!nodes?.length) continue;
-    const content = placeholder.querySelector<HTMLElement>('.pdf-layout-block-content');
-    if (!content) continue;
-    content.replaceChildren(...nodes.map((node) => preview.document.importNode(node, true)));
-  }
-}
-
-function pdfLayoutElementOverflows(element: HTMLElement): boolean {
-  return element.scrollHeight > element.clientHeight + 1 ||
-    element.scrollWidth > element.clientWidth + 1;
-}
-
-/** Split rendered prose at grapheme boundaries; formula registries and MathML remain indivisible. */
-function splitPdfLayoutOverflowItem(item:HTMLElement,page:HTMLElement):HTMLElement|undefined{
-  const content=item.querySelector<HTMLElement>('.pdf-layout-block-content');
-  if(!content||item.hasAttribute('data-heading-level'))return undefined;
-  const original=content.cloneNode(true),doc=item.ownerDocument;
-  const boundaries:{node:Node;offset:number}[]=[];
-  const segmenter=new Intl.Segmenter(undefined,{granularity:'grapheme'});
-  const visit=(parent:Node)=>{
-    [...parent.childNodes].forEach((node,index)=>{
-      if(node.nodeType===Node.TEXT_NODE){for(const part of segmenter.segment(node.textContent??''))boundaries.push({node,offset:part.index+part.segment.length})}
-      else if(node.nodeType===Node.ELEMENT_NODE){
-        if((node as Element).matches('.pi-math,math,[data-formula-id],.pdf-equation-row-group,svg,img,table,pre,code,br'))boundaries.push({node:parent,offset:index+1});
-        else visit(node);
-      }
-    });
-  };
-  visit(original);
-  const fragment=(end:number,tail=false)=>{
-    const range=doc.createRange();range.selectNodeContents(original);
-    const point=boundaries[end-1]!;if(tail)range.setStart(point.node,point.offset);else range.setEnd(point.node,point.offset);
-    return range.cloneContents();
-  };
-  let low=1,high=boundaries.length-1,best=0;
-  while(low<=high){const mid=Math.floor((low+high)/2);content.replaceChildren(fragment(mid));if(pdfLayoutElementOverflows(page))high=mid-1;else{best=mid;low=mid+1}}
-  if(!best){content.replaceChildren(...original.childNodes);return undefined}
-  content.replaceChildren(fragment(best));
-  const remainder=item.cloneNode(true) as HTMLElement;
-  remainder.querySelector('.pdf-layout-block-content')!.replaceChildren(fragment(best,true));
-  return remainder;
-}
-
-function paginatePdfLayoutTranslationContinuations(preview: Window): void {
-  const basePages = [...preview.document.querySelectorAll<HTMLElement>(
-    '.pdf-layout-continuation:not([hidden])',
-  )];
-  for (const base of basePages) {
-    const baseList = base.querySelector<HTMLElement>('[data-layout-runtime-overflow]');
-    if (!baseList) continue;
-    const items = [...baseList.children].map((item) => item.cloneNode(true) as HTMLElement);
-    baseList.replaceChildren();
-    let currentPage = base;
-    let currentList = baseList;
-    let sequence = 1;
-    for (let index = 0; index < items.length; index += 1) {
-      const item = items[index]!;
-      currentList.append(item);
-      if (!pdfLayoutElementOverflows(currentPage)) continue;
-      if (currentList.children.length > 1) {
-        const previousList = currentList;
-        const titles: Element[] = [];
-        for (let prior = item.previousElementSibling; prior?.hasAttribute('data-heading-level'); prior = prior.previousElementSibling) titles.unshift(prior);
-        // Move a section lead with its following block when the pair fits a
-        // fresh page. Never create an empty page or clip an oversized pair.
-        if (titles.length === currentList.children.length - 1) titles.length = 0;
-        item.remove();
-        sequence += 1;
-        const nextPage = base.cloneNode(true) as HTMLElement;
-        nextPage.removeAttribute('hidden');
-        nextPage.dataset.layoutContinuationSequence = String(sequence);
-        nextPage.dataset.layoutTranslationSequence = String(sequence);
-        const heading = nextPage.querySelector<HTMLElement>('header strong');
-        if (heading) heading.textContent += ` · ${sequence}`;
-        const nextList = nextPage.querySelector<HTMLElement>('[data-layout-runtime-overflow]');
-        if (!nextList) continue;
-        nextList.replaceChildren(...titles, item);
-        currentPage.after(nextPage);
-        if (titles.length && pdfLayoutElementOverflows(nextPage)) previousList.append(...titles);
-        currentPage = nextPage;
-        currentList = nextList;
-      }
-      // Keep a short list together; a list taller than a whole page must be
-      // allowed to continue between items rather than getting clipped.
-      if (pdfLayoutElementOverflows(currentPage) && item.matches('[data-layout-list]') && item.children.length > 1) {
-        const fragments = [...item.children].map((child) => {
-          const fragment = item.cloneNode(false) as HTMLElement;
-          fragment.append(child);
-          return fragment;
-        });
-        item.remove();
-        items.splice(index, 1, ...fragments);
-        index -= 1;
-      }else if(pdfLayoutElementOverflows(currentPage)){
-        // A list wrapper with one item still needs paragraph-level pagination.
-        const article=item.matches('[data-layout-list]')?item.firstElementChild as HTMLElement:item;
-        const remainder=article&&splitPdfLayoutOverflowItem(article,currentPage);
-        if(remainder){
-          const next=item.matches('[data-layout-list]')?item.cloneNode(false) as HTMLElement:remainder;
-          if(next!==remainder)next.append(remainder);
-          items.splice(index+1,0,next);
-        }else{
-          // An indivisible object or heading can exceed a very short original
-          // page. Give only this translation page room; never shrink its text.
-          const height=Math.ceil(currentPage.scrollHeight*.75+2),width=Math.ceil(currentPage.clientWidth*.75);
-          const name=`pi-layout-tall-${base.dataset.layoutTranslationPage}-${sequence}`;
-          currentPage.style.setProperty('--page-height',`${height}pt`);currentPage.style.page=name;
-          const style=preview.document.createElement('style');style.textContent=`@page ${name}{size:${width}pt ${height}pt;margin:0}`;preview.document.head.append(style);
-        }
-      }
-    }
-  }
-}
-
-async function waitForPdfLayoutTranslationPreview(preview: Window): Promise<void> {
-  const images = [...preview.document.images];
-  await Promise.all(images.map((image) => image.decode().catch(() => undefined)));
-  await preview.document.fonts?.ready;
-  await new Promise<void>((resolve) => preview.requestAnimationFrame(() => resolve()));
-  await new Promise<void>((resolve) => preview.requestAnimationFrame(() => resolve()));
-}
-
-async function populateAndPrintPdfLayoutTranslationPreview(
-  preview: Window,
-  html: string,
-  fragments: ReadonlyMap<string, readonly Node[]>,
-): Promise<void> {
-  if (preview.closed) throw new Error('原页对照翻译页已被关闭。');
-  preview.document.open();
-  preview.document.write(html);
-  preview.document.close();
-  hydratePdfLayoutTranslationFragments(preview, fragments);
-  await waitForPdfLayoutTranslationPreview(preview);
-  paginatePdfLayoutTranslationContinuations(preview);
-  preview.document.body.dataset.piLayoutReady = 'true';
-  preview.document.getElementById('pi-layout-print')?.addEventListener('click', () => {
-    preview.document.documentElement.dataset.piPrintRequested = 'true';
-    preview.print();
-  });
-  preview.opener = null;
-  preview.focus();
 }
 
 async function handlePdfDocumentTranslationExport(
@@ -2712,110 +2572,12 @@ function activatePdfDocumentTranslationSource(
   });
 }
 
-interface PdfDocumentMarkdownTable {
-  caption: string;
-  headers: string[];
-  rows: string[][];
-  trailing: string;
-}
-
-function pdfDocumentMarkdownTable(value: string): PdfDocumentMarkdownTable | undefined {
-  const lines = value.replace(/\r\n?/gu, '\n').split('\n');
-  for (let separatorIndex = 1; separatorIndex < lines.length; separatorIndex += 1) {
-    const separator = lines[separatorIndex]!.trim();
-    if (!/^\|?\s*:?-{3,}:?\s*(?:\|\s*:?-{3,}:?\s*)*\|?$/u.test(separator)) continue;
-    const splitRow = (line: string): string[] => {
-      return splitMarkdownTableRow(line);
-    };
-    const headers = splitRow(lines[separatorIndex - 1]!);
-    const separators = splitRow(separator);
-    if (headers.length < 1 || separators.length !== headers.length) continue;
-    const rows: string[][] = [];
-    let cursor = separatorIndex + 1;
-    while (cursor < lines.length) {
-      const line = lines[cursor]!.trim();
-      if (!line.includes('|')) break;
-      const cells = splitRow(line);
-      if (cells.length !== headers.length) break;
-      rows.push(cells);
-      cursor += 1;
-    }
-    if (!rows.length) continue;
-    return {
-      caption: lines.slice(0, separatorIndex - 1).join('\n').trim(),
-      headers,
-      rows,
-      trailing: lines.slice(cursor).join('\n').trim(),
-    };
-  }
-  return undefined;
-}
-
 async function renderPdfDocumentTranslationTable(
   container: HTMLElement,
   text: string,
   renderLatex = pdfDocumentTranslationSettings.autoRenderLatex,
 ): Promise<boolean> {
-  const parsed = pdfDocumentMarkdownTable(text);
-  if (!parsed) return false;
-  container.replaceChildren();
-  const renderTargets: Array<{ container: HTMLElement; text: string; renderLatex: boolean }> = [];
-  if (parsed.caption) {
-    const caption = document.createElement('div');
-    caption.className = 'pdf-document-table-caption';
-    container.append(caption);
-    renderTargets.push({
-      container: caption,
-      text: parsed.caption,
-      renderLatex,
-    });
-  }
-  const scroll = document.createElement('div');
-  scroll.className = 'pdf-document-table-scroll';
-  const table = document.createElement('table');
-  table.className = 'pdf-document-table';
-  const head = document.createElement('thead');
-  const headRow = document.createElement('tr');
-  for (const text of parsed.headers) {
-    const cell = document.createElement('th');
-    cell.scope = 'col';
-    headRow.append(cell);
-    renderTargets.push({
-      container: cell,
-      text,
-      renderLatex,
-    });
-  }
-  head.append(headRow);
-  const body = document.createElement('tbody');
-  for (const row of parsed.rows) {
-    const rowElement = document.createElement('tr');
-    for (const text of row) {
-      const cell = document.createElement('td');
-      rowElement.append(cell);
-      renderTargets.push({
-        container: cell,
-        text,
-        renderLatex,
-      });
-    }
-    body.append(rowElement);
-  }
-  table.append(head, body);
-  scroll.append(table);
-  container.append(scroll);
-  if (parsed.trailing) {
-    const trailing = document.createElement('div');
-    trailing.className = 'pdf-document-table-trailing';
-    container.append(trailing);
-    renderTargets.push({
-      container: trailing,
-      text: parsed.trailing,
-      renderLatex,
-    });
-  }
-  await renderTranslationContents(renderTargets);
-  return true;
+  return renderPdfDocumentMarkdownTable(container, text, renderLatex, renderTranslationContents);
 }
 
 async function retryPdfFormulaReview(block: PdfDocumentTranslationRuntimeBlock): Promise<void> {
@@ -3174,7 +2936,7 @@ function renderPdfDocumentTranslationBlock(block: PdfDocumentTranslationRuntimeB
     container.tabIndex = 0;
     container.setAttribute('role', 'link');
     container.setAttribute('aria-label', msg`返回第 ${block.pageNumber} 页对应原文`);
-    container.title = t('点击返回并高亮 PDF 原文；拖选译文不会跳转');
+    container.title = t('点击返回并高亮 PDF 原文；在原页按住 Alt 点击可反向定位译文');
   } else {
     container.removeAttribute('tabindex');
     container.removeAttribute('role');
@@ -8900,17 +8662,18 @@ async function openPdfSource(source: URL, initialPage?: number): Promise<void> {
       !(await browser.extension.isAllowedFileSchemeAccess())
     ) {
       emptyState.hidden = false;
+      const brandCopy = browserBrandCopy();
       showNotice(
-        t('Edge 尚未允许 Pi Translator 读取本地 PDF。请在扩展详情中开启“允许访问文件 URL”，再返回重试。'),
+        t(brandCopy.fileUrlBlockedNotice),
         {
           tone: 'warning',
           action: {
             label: t('打开扩展管理页'),
             onClick: () => {
               void browser.tabs.create({
-                url: `edge://extensions/?id=${browser.runtime.id}`,
+                url: browserExtensionDetailsUrl(browser.runtime.id),
                 active: true,
-              }).catch(() => showNotice(t('请手动打开 edge://extensions，并进入 Pi Translator 详情。'), {
+              }).catch(() => showNotice(t(brandCopy.manualOpenExtensionsNotice), {
                 tone: 'error',
               }));
             },
@@ -9224,6 +8987,24 @@ async function changeViewRotation(rotation: PdfViewRotation): Promise<void> {
   scheduleReadingStateSave();
 }
 rotatePage.addEventListener('click', () => { void changeViewRotation(((viewRotation+90)%360) as PdfViewRotation); });
+const PDF_NIGHT_PAGE_FILTER_KEY = 'piPdfNightPageFilter';
+function applyPdfNightPageFilter(enabled: boolean): void {
+  document.documentElement.dataset.pdfNightFilter = String(enabled);
+  pdfNightPageFilter.setAttribute('aria-pressed', String(enabled));
+}
+void browser.storage.local.get(PDF_NIGHT_PAGE_FILTER_KEY).then((stored) => {
+  applyPdfNightPageFilter(Boolean(stored[PDF_NIGHT_PAGE_FILTER_KEY]));
+}).catch(() => undefined);
+browser.storage.onChanged.addListener((changes, area) => {
+  if (area === 'local' && changes[PDF_NIGHT_PAGE_FILTER_KEY]) {
+    applyPdfNightPageFilter(Boolean(changes[PDF_NIGHT_PAGE_FILTER_KEY].newValue));
+  }
+});
+pdfNightPageFilter.addEventListener('click', () => {
+  const next = pdfNightPageFilter.getAttribute('aria-pressed') !== 'true';
+  applyPdfNightPageFilter(next);
+  void browser.storage.local.set({ [PDF_NIGHT_PAGE_FILTER_KEY]: next }).catch(() => undefined);
+});
 readerFullscreen.addEventListener('click', () => {
   const task = document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen();
   void task.catch(() => showNotice(t('无法进入全屏，请使用浏览器的全屏功能。'),{tone:'warning',transient:true}));
@@ -9385,6 +9166,156 @@ documentTranslationMultimodalToggle.addEventListener('change', () => {
   pdfDocumentTranslationMessage = undefined;
   syncPdfDocumentTranslationUi();
 });
+function showSourceRegionHoverPreview(block: PdfDocumentTranslationRuntimeBlock): void {
+  clearSourceRegionHoverPreview();
+  if (
+    !pdfDocument ||
+    documentTranslationPanel.hidden ||
+    pdfDocumentTranslationViewMode !== 'compare' ||
+    sourceRegionHighlights.length > 0
+  ) return;
+  const references = pdfDocumentTranslationSourceLocations(block);
+  for (const reference of references) {
+    const pageElement = viewer.querySelector<HTMLElement>(
+      `.pdf-page[data-page-number="${reference.pageNumber}"]`,
+    );
+    if (!pageElement || pageElement.clientWidth <= 0 || pageElement.clientHeight <= 0) continue;
+    const region = regionFromSourceLocation(reference, pageElement);
+    const preview = document.createElement('div');
+    preview.className = 'region-source-hover-preview';
+    preview.style.left = `${region.left}px`;
+    preview.style.top = `${region.top}px`;
+    preview.style.width = `${region.width}px`;
+    preview.style.height = `${region.height}px`;
+    preview.setAttribute('aria-hidden', 'true');
+    pageElement.append(preview);
+    sourceRegionHoverPreviews.push(preview);
+  }
+}
+
+documentTranslationPages.addEventListener('pointerover', (event) => {
+  const card = event.target instanceof Element
+    ? event.target.closest<HTMLElement>('.pdf-document-translation-block[data-source-anchor]')
+    : null;
+  if (!card) {
+    clearSourceRegionHoverPreview();
+    return;
+  }
+  const block = pdfDocumentTranslationBlocksState.find((item) => item.id === card.dataset.translationBlock);
+  if (block) showSourceRegionHoverPreview(block);
+});
+documentTranslationPages.addEventListener('pointerleave', clearSourceRegionHoverPreview);
+documentTranslationPages.addEventListener('focusin', (event) => {
+  const card = event.target instanceof Element
+    ? event.target.closest<HTMLElement>('.pdf-document-translation-block[data-source-anchor]')
+    : null;
+  const block = card
+    ? pdfDocumentTranslationBlocksState.find((item) => item.id === card.dataset.translationBlock)
+    : undefined;
+  if (block) showSourceRegionHoverPreview(block);
+});
+documentTranslationPages.addEventListener('focusout', clearSourceRegionHoverPreview);
+
+viewer.addEventListener('click', (event) => {
+  if (
+    !event.altKey ||
+    event.ctrlKey ||
+    event.metaKey ||
+    event.shiftKey ||
+    isRegionModeActive() ||
+    documentTranslationPanel.hidden ||
+    !pdfDocument
+  ) return;
+  const selection = window.getSelection();
+  if (selection && !selection.isCollapsed) return;
+  const pageElement = event.target instanceof Element
+    ? event.target.closest<HTMLElement>('.pdf-page[data-page-number]')
+    : null;
+  if (!pageElement) return;
+  const rect = pageElement.getBoundingClientRect();
+  if (rect.width <= 0 || rect.height <= 0) return;
+  const pageNumber = Number(pageElement.dataset.pageNumber);
+  const xRatio = clamp((event.clientX - rect.left) / rect.width, 0, 1);
+  const yRatio = clamp((event.clientY - rect.top) / rect.height, 0, 1);
+  const candidates = pdfDocumentTranslationBlocksState.filter(
+    (block) => block.included && block.status !== 'idle',
+  );
+  let bestBlock: PdfDocumentTranslationRuntimeBlock | undefined;
+  let bestScore = Number.POSITIVE_INFINITY;
+  for (const block of candidates) {
+    for (const loc of pdfDocumentTranslationSourceLocations(block)) {
+      if (loc.pageNumber !== pageNumber) continue;
+      const rotated = rotatePdfViewRect(loc, viewRotation);
+      const right = rotated.leftRatio + rotated.widthRatio;
+      const bottom = rotated.topRatio + rotated.heightRatio;
+      const dx = xRatio < rotated.leftRatio
+        ? rotated.leftRatio - xRatio
+        : xRatio > right ? xRatio - right : 0;
+      const dy = yRatio < rotated.topRatio
+        ? rotated.topRatio - yRatio
+        : yRatio > bottom ? yRatio - bottom : 0;
+      const inside = dx <= 0.015 && dy <= 0.015;
+      const score = inside ? dx + dy : 1 + dy * 4 + dx;
+      if (score < bestScore && (inside || dy <= 0.06)) {
+        bestScore = score;
+        bestBlock = block;
+      }
+    }
+  }
+  if (!bestBlock) return;
+  const targetCard = documentTranslationPages.querySelector<HTMLElement>(
+    `[data-translation-block="${bestBlock.id}"]`,
+  );
+  if (!targetCard) return;
+  event.preventDefault();
+  documentTranslationPages.scrollTop +=
+    targetCard.getBoundingClientRect().top - documentTranslationPages.getBoundingClientRect().top - 18;
+  targetCard.classList.add('pdf-research-destination');
+  window.setTimeout(() => targetCard.classList.remove('pdf-research-destination'), 1600);
+  syncPdfDocumentTranslationCurrentPage(bestBlock.pageNumber);
+});
+
+documentTranslationTargetLanguage.addEventListener('change', () => {
+  const requestedLanguage = documentTranslationTargetLanguage.value;
+  if (
+    !isSupportedTargetLanguage(requestedLanguage) ||
+    requestedLanguage === pdfDocumentTranslationSettings.targetLanguage
+  ) {
+    syncPdfDocumentTranslationUi();
+    return;
+  }
+  const previousLanguage = pdfDocumentTranslationSettings.targetLanguage;
+  documentTranslationTargetLanguage.disabled = true;
+  void mutateSettings((settings) => ({
+    nextSettings: { ...settings, targetLanguage: requestedLanguage },
+    value: undefined,
+  })).then(() => {
+    if (pdfDocumentTranslationSettings.targetLanguage !== requestedLanguage) {
+      const previousSessionContext = pdfDocumentTranslationSessionContext;
+      pdfDocumentTranslationSettings = {
+        ...pdfDocumentTranslationSettings,
+        targetLanguage: requestedLanguage,
+      };
+      if (
+        previousSessionContext &&
+        !samePdfDocumentTranslationSessionContext(
+          previousSessionContext,
+          currentPdfDocumentTranslationSessionContext(),
+        )
+      ) {
+        const reopen = !documentTranslationPanel.hidden;
+        resetPdfDocumentTranslation(false);
+        if (reopen) void preparePdfDocumentTranslation();
+      }
+    }
+    syncPdfDocumentTranslationUi();
+  }).catch(() => {
+    documentTranslationTargetLanguage.value = previousLanguage;
+    showNotice(t('目标语言更新失败，已保留原设置。'), { transient: true, tone: 'error' });
+    syncPdfDocumentTranslationUi();
+  });
+});
+
 documentTranslationRange.addEventListener('change', () => {
   pdfDocumentTranslationRangeError = undefined;
   if (documentTranslationRange.value === 'all') {
@@ -9673,6 +9604,74 @@ const initialLibraryId=new URL(location.href).searchParams.get('library');
 if(initialLibraryId)void openCachedLibraryReading(initialLibraryId);
 void excerptSource.prepare();
 void recentReading.prepare();
+const startupSearchParams = new URLSearchParams(location.search);
+const isPlainEmptyLaunchpad =
+  !libraryRestoreId &&
+  !initialSource &&
+  !initialLibraryId &&
+  !startupSearchParams.has('recent') &&
+  !startupSearchParams.has('excerpt');
+const pdfUrlOpenForm = element<HTMLFormElement>('pdf-url-open-form');
+const pdfUrlOpenInput = element<HTMLInputElement>('pdf-url-open-input');
+const pdfEmptyRecent = element<HTMLElement>('pdf-empty-recent');
+const pdfEmptyRecentList = element<HTMLElement>('pdf-empty-recent-list');
+if (isPlainEmptyLaunchpad) {
+  pdfUrlOpenForm.hidden = false;
+  pdfUrlOpenForm.addEventListener('submit', (event) => {
+    event.preventDefault();
+    const resolved = resolveAcademicPdfInput(pdfUrlOpenInput.value);
+    if (!resolved) {
+      showNotice(t('请输入有效的在线 PDF 链接或 arXiv 编号（如 2312.00752）。'), { tone: 'error' });
+      pdfUrlOpenInput.focus();
+      return;
+    }
+    void (async () => {
+      const permission = pdfPermissionPattern(resolved.href);
+      if (permission && !(await browser.permissions.contains({ origins: [permission] }))) {
+        await browser.permissions.request({ origins: [permission] }).catch(() => false);
+      }
+      await openPdfSource(resolved, pdfInitialPage(resolved.href));
+    })();
+  });
+  void listRecentPdfReadings().then((items) => {
+    const visibleItems = items.filter((item) => !item.hidden).slice(0, 4);
+    if (!visibleItems.length || emptyState.hidden) return;
+    pdfEmptyRecentList.replaceChildren();
+    for (const item of visibleItems) {
+      const card = document.createElement('a');
+      card.className = 'pdf-empty-recent-card';
+      card.href = browser.runtime.getURL(`/pdf.html?recent=${encodeURIComponent(item.id)}`);
+      const copy = document.createElement('span');
+      copy.className = 'pdf-empty-recent-copy';
+      const title = document.createElement('strong');
+      title.className = 'pdf-empty-recent-title';
+      title.textContent = item.name;
+      const meta = document.createElement('span');
+      meta.className = 'pdf-empty-recent-meta';
+      meta.textContent = [
+        item.state ? msg`上次第 ${item.state.pageNumber} 页` : t('阅读记录'),
+        item.noteCount ? msg`${item.noteCount} 条批注` : '',
+        item.hasLocalCopy ? t('本机副本直开') : t('需核验原文件'),
+      ].filter(Boolean).join(' · ');
+      copy.append(title, meta);
+      const action = document.createElement('span');
+      action.className = 'pdf-empty-recent-action';
+      action.textContent = t('继续阅读');
+      card.append(copy, action);
+      if (item.hasLocalCopy) {
+        card.addEventListener('click', (event) => {
+          if (event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+          event.preventDefault();
+          void originalCopy.open(item.id).then((opened) => {
+            if (!opened) location.href = card.href;
+          });
+        });
+      }
+      pdfEmptyRecentList.append(card);
+    }
+    pdfEmptyRecent.hidden = false;
+  }).catch(() => undefined);
+}
 // The user may have selected a file while UI language initialization was waiting.
 // Start it only after the reader and its annotation controls are fully bound.
 chooseFile.disabled=emptyOpen.disabled=false;

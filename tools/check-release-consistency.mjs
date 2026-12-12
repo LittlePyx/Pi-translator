@@ -5,7 +5,14 @@ import { inflateRawSync } from 'node:zlib';
 
 const ROOT = process.cwd();
 const OUTPUT_DIRECTORY = path.join(ROOT, '.output');
-const BUILD_DIRECTORY = path.join(OUTPUT_DIRECTORY, 'edge-mv3');
+const TARGET_ARG = process.argv.find((arg) => arg.startsWith('--browser='));
+const TARGET_BROWSER = TARGET_ARG ? TARGET_ARG.slice('--browser='.length).trim().toLowerCase() : 'edge';
+if (TARGET_BROWSER !== 'edge' && TARGET_BROWSER !== 'chrome') {
+  throw new Error(`Unsupported --browser target: ${TARGET_BROWSER} (expected edge or chrome).`);
+}
+const TARGET_LABEL = TARGET_BROWSER === 'chrome' ? 'Chrome' : 'Edge';
+const BUILD_DIRECTORY = path.join(OUTPUT_DIRECTORY, `${TARGET_BROWSER}-mv3`);
+const CWS_DESCRIPTION_LIMIT = 132;
 const FORBIDDEN_PATH_SEGMENTS = new Set([
   '.git',
   '.github',
@@ -121,7 +128,7 @@ function compareFileLists(buildFiles, packageFiles) {
       ...missing.map((name) => `missing from ZIP: ${name}`),
       ...unexpected.map((name) => `unexpected in ZIP: ${name}`),
     ];
-    fail(`The ZIP does not match the current Edge build:\n${details.map((item) => `- ${item}`).join('\n')}`);
+    fail(`The ZIP does not match the current ${TARGET_LABEL} build:\n${details.map((item) => `- ${item}`).join('\n')}`);
   }
 }
 
@@ -129,7 +136,24 @@ async function compareFileContents(packageBuffer, entries, packageFiles) {
   for (const name of packageFiles) {
     const packaged = extractZipEntry(packageBuffer, entries.get(name));
     const built = await readFile(path.join(BUILD_DIRECTORY, ...name.split('/')));
-    if (!packaged.equals(built)) fail(`Packaged file does not match the current Edge build: ${name}`);
+    if (!packaged.equals(built)) fail(`Packaged file does not match the current ${TARGET_LABEL} build: ${name}`);
+  }
+}
+
+async function validateLocaleDescriptions() {
+  const localesDir = path.join(BUILD_DIRECTORY, '_locales');
+  const locales = await readdir(localesDir, { withFileTypes: true }).catch(() => []);
+  for (const locale of locales) {
+    if (!locale.isDirectory()) continue;
+    const messagesPath = path.join(localesDir, locale.name, 'messages.json');
+    const messages = await readJson(messagesPath);
+    const description = messages?.extensionDescription?.message;
+    if (typeof description !== 'string' || !description.trim()) {
+      fail(`Missing extensionDescription in _locales/${locale.name}/messages.json.`);
+    }
+    if ([...description].length > CWS_DESCRIPTION_LIMIT) {
+      fail(`_locales/${locale.name}/messages.json extensionDescription exceeds ${CWS_DESCRIPTION_LIMIT} characters (${[...description].length}).`);
+    }
   }
 }
 
@@ -151,19 +175,22 @@ async function validateSourceMetadata() {
   const releaseNotes = await readFile(releaseNotesPath, 'utf8').catch(() => fail(`Missing ${path.relative(ROOT, releaseNotesPath)}.`));
   if (!releaseNotes.startsWith(`# Pi Translator v${version}`)) fail(`Release notes title does not match v${version}.`);
 
-  const certificationPath = path.join(ROOT, 'docs', `edge-certification-notes-v${version}.txt`);
-  await stat(certificationPath).catch(() => fail(`Missing ${path.relative(ROOT, certificationPath)}.`));
+  if (TARGET_BROWSER === 'edge') {
+    const certificationPath = path.join(ROOT, 'docs', `edge-certification-notes-v${version}.txt`);
+    await stat(certificationPath).catch(() => fail(`Missing ${path.relative(ROOT, certificationPath)}.`));
+  }
   return { name: packageJson.name, version };
 }
 
 async function main() {
   const metadata = await validateSourceMetadata();
   const buildManifestPath = path.join(BUILD_DIRECTORY, 'manifest.json');
-  const buildManifest = await readJson(buildManifestPath).catch(() => fail('Missing Edge build. Run npm run zip:edge first.'));
-  if (buildManifest.manifest_version !== 3) fail('The Edge build is not Manifest V3.');
-  if (buildManifest.version !== metadata.version) fail('The Edge build manifest version does not match package.json.');
+  const buildManifest = await readJson(buildManifestPath).catch(() => fail(`Missing ${TARGET_LABEL} build. Run npm run zip:${TARGET_BROWSER} first.`));
+  if (buildManifest.manifest_version !== 3) fail(`The ${TARGET_LABEL} build is not Manifest V3.`);
+  if (buildManifest.version !== metadata.version) fail(`The ${TARGET_LABEL} build manifest version does not match package.json.`);
+  await validateLocaleDescriptions();
 
-  const packagePath = path.join(OUTPUT_DIRECTORY, `${metadata.name}-${metadata.version}-edge.zip`);
+  const packagePath = path.join(OUTPUT_DIRECTORY, `${metadata.name}-${metadata.version}-${TARGET_BROWSER}.zip`);
   const packageBuffer = await readFile(packagePath).catch(() => fail(`Missing ${path.relative(ROOT, packagePath)}.`));
   const entries = readZipEntries(packageBuffer);
   const packageFiles = [...entries.keys()].filter((name) => !name.endsWith('/')).sort();

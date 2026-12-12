@@ -98,6 +98,13 @@ button, input, select, textarea { font-family: inherit; }
 [data-pi-icon="arrow-left"]::after, [data-pi-icon="arrow-up"]::after, [data-pi-icon="arrow-down"]::after { content: ""; position: absolute; box-sizing: border-box; left: calc(50% - 6px); top: calc(50% - 4px); width: 8px; height: 8px; border-left: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor; transform: rotate(45deg); }
 [data-pi-icon="arrow-up"]::before, [data-pi-icon="arrow-down"]::before { background-size: 1.5px 14px; }
 [data-pi-icon="arrow-up"]::after { left: calc(50% - 4px); top: calc(50% - 6px); transform: rotate(135deg); }
+.pi-math[data-pi-tex] { border-radius: 3px; transition: background-color .12s ease; }
+.pi-math[data-pi-formula-hover="true"] { background: color-mix(in srgb, var(--pi-focus) 8%, transparent); }
+.pi-formula-copy-bar { position: fixed; z-index: 2147483646; display: inline-flex; align-items: center; gap: 4px; padding: 3px; border: 1px solid var(--pi-line); border-radius: var(--pi-radius); background: var(--pi-surface); color: var(--pi-text); box-shadow: var(--pi-shadow); font-family: var(--pi-font); }
+.pi-formula-copy-btn { min-height: 24px; padding: 2px 8px; border: 1px solid transparent; border-radius: calc(var(--pi-radius) - 2px); background: transparent; color: var(--pi-text); font: 500 11.5px/1.3 var(--pi-font); white-space: nowrap; cursor: pointer; }
+.pi-formula-copy-btn[hidden] { display: none; }
+.pi-formula-copy-btn:hover { background: var(--pi-subtle); border-color: var(--pi-line); }
+.pi-formula-copy-btn[data-copied="true"] { color: var(--pi-success); background: var(--pi-subtle); }
 [data-pi-icon="arrow-down"]::after { left: calc(50% - 4px); top: calc(50% - 2px); transform: rotate(-45deg); }
 [data-pi-icon="copy"][data-state="success"]::before { width: 7px; height: 13px; margin: -3px 0 0; border: 0; border-right: 2px solid currentColor; border-bottom: 2px solid currentColor; border-radius: 0; transform: rotate(45deg); }
 [data-pi-icon="copy"][data-state="error"]::before { content: "!"; width: 18px; height: 18px; margin: 0; border: 0; font: 600 18px/18px var(--pi-font); }

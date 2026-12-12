@@ -27,9 +27,18 @@ export type BilingualPageAction =
   | 'toggle-translations'
   | 'display-bilingual'
   | 'display-translation'
-  | 'display-source';
+  | 'display-source'
+  | 'style-standard'
+  | 'style-quote'
+  | 'style-blur';
 
 export type BilingualPageDisplayMode = 'bilingual' | 'translation' | 'source';
+export type BilingualPageTranslationStyle = 'standard' | 'quote' | 'blur';
+export const BILINGUAL_PAGE_STYLE_STORAGE_KEY = 'piBilingualPageStyle';
+
+export function normalizeBilingualPageStyle(value: unknown): BilingualPageTranslationStyle {
+  return value === 'quote' || value === 'blur' ? value : 'standard';
+}
 
 export interface BilingualPageState {
   phase: BilingualPagePhase;
@@ -48,6 +57,8 @@ export interface BilingualPageState {
   retentionError?: boolean;
   /** Explicit reading layout; omitted states from older content scripts remain bilingual/source. */
   displayMode?: BilingualPageDisplayMode;
+  /** Optional bilingual visual preset; omitted when 'standard' to preserve default state shape. */
+  translationStyle?: BilingualPageTranslationStyle;
   translationsHidden: boolean;
   targetLanguage?: string;
   message?: string;

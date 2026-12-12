@@ -203,6 +203,8 @@ export interface TranslateResult {
   style?: TranslationStyle;
   completedAt?: number;
   cached?: boolean;
+  /** Pure-local high-frequency dictionary fallback when no API key is configured. */
+  offlineFallback?: boolean;
   latencyMs?: number;
   contextUsed?: boolean;
   chunkCount?: number;

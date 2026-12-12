@@ -76,6 +76,24 @@ function likelyVisionModel(model: string): boolean {
     /qwen(?:2(?:\.5)?|3(?:\.\d+)?)?(?:[-/:._].*)?(?:plus|max|pro)/iu.test(model);
 }
 
+export function isLikelyVisionCapableModel(model: string): boolean {
+  return likelyVisionModel(model.trim());
+}
+
+export function onboardingVisionPairingSuggestion(
+  availableModels: string[],
+  selectedTextModel: string,
+): { model: string; sameAsText: boolean } | undefined {
+  const textModel = selectedTextModel.trim();
+  if (!textModel) return undefined;
+  if (likelyVisionModel(textModel)) {
+    return { model: textModel, sameAsText: true };
+  }
+  const available = normalizeModels(availableModels);
+  const candidate = available.find(likelyVisionModel);
+  return candidate ? { model: candidate, sameAsText: false } : undefined;
+}
+
 export function recommendedVisionModelCandidates(
   models: string[],
   textModel: string,

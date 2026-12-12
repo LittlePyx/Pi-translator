@@ -20,6 +20,7 @@ import type {
 import { citationUrl, normalizeExcerptCitation, type ExcerptCitation } from './excerpt-citation';
 import {webExcerptPageUrl,type WebExcerpt} from './web-excerpt-repository';
 import { applyPublicUiLanguage, t } from '../i18n/ui-language';
+import { browserBrandCopy } from '../platform/browser-brand';
 import {
   runtimeConnectionErrorMessage,
   type SettingsFocus,
@@ -1374,7 +1375,7 @@ async function startSelectionTranslatorInstance(
       } satisfies RuntimeMessage)) as PublicSettingsResponse;
       if (response.ok) {
         settings = response.data;
-        applyPublicUiLanguage(settings.uiLanguage);
+        applyPublicUiLanguage(settings.uiLanguage, settings.englishUi);
         options.onPublicSettingsChange?.(settings);
         if (!hasTemporaryTargetLanguage) {
           temporaryTargetLanguage = surface === 'pdf' ? settings.targetLanguage : settings.siteTargetLanguage ?? settings.targetLanguage;
@@ -1387,6 +1388,7 @@ async function startSelectionTranslatorInstance(
           sidebarSide: settings.sidebarSide,
           sidebarWidth: settings.sidebarWidth,
           autoRenderLatex: settings.autoRenderLatex,
+          ...(settings.quickTranslateKeyEnabled === false ? { quickTranslateKeyEnabled: false } : {}),
         });
       }
     } catch {
@@ -1467,7 +1469,7 @@ async function startSelectionTranslatorInstance(
       }
       overlay.showError({
         message: permissionFailure
-          ? 'Edge 还没有获得网页截图权限。完成一次授权后，Pi Translator 会自动恢复刚才的框选区域。'
+          ? browserBrandCopy().overlayCapturePermissionMissing
           : error instanceof WebRegionCaptureError
             ? error.message
           : runtimeConnectionErrorMessage(error),
@@ -1838,6 +1840,7 @@ async function startSelectionTranslatorInstance(
       sidebarSide: settings.sidebarSide,
       sidebarWidth: settings.sidebarWidth,
       autoRenderLatex: settings.autoRenderLatex,
+      ...(settings.quickTranslateKeyEnabled === false ? { quickTranslateKeyEnabled: false } : {}),
     });
     if (result) {
       await retryTranslation({ kind: 'result', result, intent: 'language-change' });
@@ -2619,6 +2622,7 @@ async function startSelectionTranslatorInstance(
         sidebarSide: settings.sidebarSide,
         sidebarWidth: settings.sidebarWidth,
         autoRenderLatex: settings.autoRenderLatex,
+        ...(settings.quickTranslateKeyEnabled === false ? { quickTranslateKeyEnabled: false } : {}),
       });
       const requiresConfirmation = pending.context.kind === 'image' || payload.hadPartialOutput ||
         !payload.autoResume ||
@@ -2683,7 +2687,7 @@ async function startSelectionTranslatorInstance(
     if (typed.type === 'PUBLIC_SETTINGS_UPDATED') {
       overlay.refreshDocumentGlossary();
       settings = typed.payload;
-      applyPublicUiLanguage(settings.uiLanguage);
+      applyPublicUiLanguage(settings.uiLanguage, settings.englishUi);
       if (settings.sidebarMode === 'floating') browserSidebarActive = false;
       options.onPublicSettingsChange?.(settings);
       if (!hasTemporaryTargetLanguage) {
@@ -2697,6 +2701,7 @@ async function startSelectionTranslatorInstance(
         sidebarSide: settings.sidebarSide,
         sidebarWidth: settings.sidebarWidth,
         autoRenderLatex: settings.autoRenderLatex,
+        ...(settings.quickTranslateKeyEnabled === false ? { quickTranslateKeyEnabled: false } : {}),
       });
       bilingualPageTranslator?.refreshDiscovery();
       refreshSelection(false);
@@ -2751,7 +2756,7 @@ async function startSelectionTranslatorInstance(
       } else {
         cancelActiveTranslation();
         overlay.hide();
-        void openSettingsPage().then((opened)=>{if(!opened)overlay.showError({message:'无法打开完整设置，请从 Edge 扩展菜单进入 Pi Translator 设置。',showSettings:false,retryable:false})});
+        void openSettingsPage().then((opened)=>{if(!opened)overlay.showError({message:browserBrandCopy().openSettingsFromMenuError,showSettings:false,retryable:false})});
       }
     }
     if (typed.type === 'CONTEXT_MENU_TRANSLATE') {

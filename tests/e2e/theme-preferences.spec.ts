@@ -116,3 +116,4 @@ test('applies all reading palettes in both modes with readable text and no setti
   await worker.evaluate(async previous=>{const s=(globalThis as any).chrome.storage.local;for(const key of ['piThemePreference','piPalettePreference'])if(key in previous)await s.set({[key]:previous[key]});else await s.remove(key)},before);
  }
 });
+

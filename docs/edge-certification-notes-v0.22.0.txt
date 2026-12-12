@@ -1,0 +1,7 @@
+Pi Translator v0.22.0 enhances everyday lookup and academic reading across Microsoft Edge and Google Chrome while keeping existing permissions unchanged:
+
+- Added an active quick lookup & auto-reverse translation bar in the popup and side panel with instant local offline English lexicon preview, plus a local vocabulary book with 1-click Anki (.tsv) and Markdown export.
+- Enhanced Pi PDF with an empty-state launchpad (direct arXiv/OpenReview/PDF URL open + recent readings), in-reader 8-language selector, night eye-care page filter, bidirectional compare paragraph location, and 1-click formula copy as LaTeX or Word-compatible MathML.
+- Added 1-click citation copy, APA and GB/T 7714 formats, optional user-authorized DataCite arXiv metadata lookup, 4-angle passage explanation chips, webpage bilingual blind-reading blur preset, and >41% smaller content scripts.
+
+The optional default PDF reader remains off on installation. No translation or metadata request is sent automatically without explicit user action, and users bring their own OpenAI-compatible API key.

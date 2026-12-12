@@ -99,6 +99,8 @@ export interface PublicSettings {
   palettePreference?: 'neutral' | 'blue' | 'graphite' | 'paper' | 'sage' | 'teal' | 'violet' | 'rose';
   /** Display only; independent of translation configuration and saved content. */
   uiLanguage?: 'zh-CN' | 'en';
+  /** Sent only when uiLanguage === 'en' so content scripts omit the 430 KB dictionary bundle. */
+  englishUi?: Readonly<Record<string, string>>;
   modelPrices?: import('../translation/cost-estimate').ModelTokenPrice[];
   costTextSource?: import('../translation/cost-estimate').UsageSource;
   sourceLanguage: 'auto' | string;
@@ -120,6 +122,7 @@ export interface PublicSettings {
   sidebarWidth: number;
   contextMode: ContextMode;
   paragraphShortcut?: 'off'|'alt'|'shift';
+  quickTranslateKeyEnabled?: boolean;
   enableStreaming: boolean;
   protectSensitiveFields: boolean;
   pdfKeyboardShortcutsEnabled: boolean;
@@ -288,7 +291,10 @@ export type RuntimeMessage =
     }
   | { type: 'SETTINGS_RECOVERY_READY'; payload: SettingsRecoveryReadyPayload }
   | { type: 'GET_ACTIVE_PDF_SOURCE' }
-  | { type: 'OPEN_PDF_VIEWER'; payload?: { url?: string; page?: number } }
+  | {
+      type: 'OPEN_PDF_VIEWER';
+      payload?: { url?: string; page?: number; allowViewerPermissionPrompt?: boolean };
+    }
   | { type: 'GET_PDF_SIDE_PANEL_SESSION'; payload: { tabId: number } }
   | {
       type: 'RETRY_PDF_SIDE_PANEL_TRANSLATION';
@@ -442,7 +448,17 @@ export type RuntimeMessage =
       payload: { apiKey?: string; apiBaseUrl: string; model: string; profileId?: string };
     }
   | { type: 'RECORD_LOCAL_PERFORMANCE'; payload: LocalRenderPerformancePayload }
-  | { type: 'GET_LOCAL_DIAGNOSTIC_REPORT' };
+  | { type: 'GET_LOCAL_DIAGNOSTIC_REPORT' }
+  | {
+      type: 'QUICK_TRANSLATE_TEXT';
+      payload: { requestId: string; text: string; targetLanguage: SupportedTargetLanguage };
+    };
+
+export type QuickTranslateTextResponse = RuntimeResponse<{
+  result: TranslateResult;
+  effectiveTargetLanguage: SupportedTargetLanguage;
+  autoReversed: boolean;
+}>;
 
 export type RuntimeResponse<T> =
   | { ok: true; data: T }
@@ -731,7 +747,10 @@ function validBilingualPageAction(value: unknown): value is BilingualPageAction 
     value === 'toggle-translations' ||
     value === 'display-bilingual' ||
     value === 'display-translation' ||
-    value === 'display-source';
+    value === 'display-source' ||
+    value === 'style-standard' ||
+    value === 'style-quote' ||
+    value === 'style-blur';
 }
 
 function hasOnlyKeys(value: UnknownRecord, allowed: readonly string[]): boolean {
@@ -816,6 +835,10 @@ export function isRuntimeMessage(value: unknown): value is RuntimeMessage {
   if(type==='OPEN_READING_SOURCE'||type==='REUSE_READING_SOURCE'){
     const payload=record(message.payload);
     return Boolean(payload&&typeof payload.url==='string'&&payload.url.length>0&&payload.url.length<=4000&&hasOnlyKeys(payload,type==='REUSE_READING_SOURCE'?['url','tabId']:['url'])&&(type!=='REUSE_READING_SOURCE'||Number.isSafeInteger(payload.tabId)&&Number(payload.tabId)>=0));
+  }
+  if(type==='QUICK_TRANSLATE_TEXT'){
+    const payload=record(message.payload);
+    return Boolean(payload&&hasOnlyKeys(payload,['requestId','text','targetLanguage'])&&nonEmptyString(payload.requestId,240)&&typeof payload.text==='string'&&payload.text.trim().length>0&&payload.text.length<=4000&&isSupportedTargetLanguage(payload.targetLanguage));
   }
   if (type === 'SAVE_PDF_READING_STATE') {
     const payload = record(message.payload);

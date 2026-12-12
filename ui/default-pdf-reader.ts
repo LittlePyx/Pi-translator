@@ -1,5 +1,6 @@
 import { DEFAULT_PDF_READER_KEY, PDF_READER_ORIGINS, PDF_READER_PERMISSIONS, type DefaultPdfReaderStatus } from '../core/pdf/default-reader';
 import { t } from '../core/i18n/ui-language';
+import { browserBrandCopy, browserExtensionDetailsUrl } from '../core/platform/browser-brand';
 
 export function bindDefaultPdfReader(): void {
   const toggle = document.querySelector<HTMLInputElement>('#default-pdf-reader')!;
@@ -56,8 +57,8 @@ export function bindDefaultPdfReader(): void {
     })();
   });
   localButton.addEventListener('click', () => {
-    void browser.tabs.create({ url: `edge://extensions/?id=${browser.runtime.id}` }).catch(() => {
-      status.textContent = t('请在 Edge 扩展详情中开启“允许访问文件 URL”。'); status.hidden = false;
+    void browser.tabs.create({ url: browserExtensionDetailsUrl(browser.runtime.id) }).catch(() => {
+      status.textContent = t(browserBrandCopy().enableFileUrlShort); status.hidden = false;
     });
   });
   browser.storage.onChanged.addListener((changes, area) => {

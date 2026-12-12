@@ -683,7 +683,7 @@ test('makes the PDF side-panel empty state contextual and directly actionable', 
     const webRegionAction = sidePanel.locator('#start-web-region');
     await expect(emptyState).toHaveAttribute('data-context', 'other');
     await expect(webRegionAction).toBeHidden();
-    await expect(sidePanel.locator('#empty-title')).toHaveText('当前没有可翻译的 PDF');
+    await expect(sidePanel.locator('#empty-title')).toHaveText('切换到网页或打开 PDF');
     await expect(emptyAction).toHaveText('打开 Pi PDF 阅读器');
     await expect(emptyAction).toBeVisible();
     expect(await emptyAction.evaluate((element) => element.getBoundingClientRect().height))
@@ -2685,4 +2685,73 @@ test('routes confirmed webpage regions through multimodal capture without text f
   await expect(sensitiveRegion.locator('.confirm')).toBeDisabled();
   await sensitiveRegion.locator('.cancel').click();
   await expect(sensitiveRegion).toHaveCount(0);
+});
+
+test('supports single-key T quick translate on trigger and zero-key offline lexicon lookup on single English words', async () => {
+  const popup = await context.newPage();
+  try {
+    await popup.goto(`chrome-extension://${extensionId}/popup.html`);
+    const targetLanguage = popup.locator('#target-language');
+    await expect(targetLanguage.locator('option[value="zh-TW"]')).toHaveCount(1);
+    await expect(targetLanguage.locator('option[value="ko"]')).toHaveCount(1);
+    await expect(targetLanguage.locator('option[value="es"]')).toHaveCount(1);
+    if ((await targetLanguage.inputValue()) !== 'zh-CN') {
+      await targetLanguage.selectOption('zh-CN');
+      await expect(popup.locator('#status')).toContainText('目标语言已更新');
+    }
+  } finally {
+    await popup.close();
+  }
+
+  await page.goto(OVERLEAF_FIXTURE_URL);
+  await page.evaluate(() => {
+    const word = document.createElement('p');
+    word.id = 'offline-lexicon-word';
+    word.textContent = 'Convergence';
+    const input = document.createElement('input');
+    input.id = 'safe-typing-field';
+    document.body.append(word, input);
+  });
+
+  const overlay = page.locator('#tex-selection-translator-root');
+  await selectSourceText();
+  await expect(overlay).toHaveAttribute('data-pi-view', 'trigger');
+
+  // Typing 't' inside an input must never trigger translation.
+  const beforeInputTyping = textRequests.length;
+  await page.locator('#safe-typing-field').focus();
+  await page.keyboard.type('t');
+  await expect(page.locator('#safe-typing-field')).toHaveValue('t');
+  expect(textRequests.length).toBe(beforeInputTyping);
+
+  // Re-selecting outside editable controls allows single-key 't' quick translate.
+  await page.locator('#safe-typing-field').evaluate((el: HTMLInputElement) => el.blur());
+  await clearBrowserSelection();
+  await selectSourceText();
+  await expect(overlay).toHaveAttribute('data-pi-view', 'trigger');
+  await page.keyboard.press('t');
+  await expect.poll(() => textRequests.length).toBe(beforeInputTyping + 1);
+  await expect(overlay).toHaveAttribute('data-pi-view', 'card');
+  await closeVisibleTranslationSurfaceForCleanup();
+  await clearBrowserSelection();
+
+  // Without any text API key configured, single-word English lookup still succeeds instantaneously via local lexicon.
+  await replaceStoredApiKeys({ 'vision-e2e': 'e2e-vision-key' });
+  try {
+    const requestsBeforeOffline = textRequests.length;
+    await selectElementText('#offline-lexicon-word');
+    await expect(overlay).toHaveAttribute('data-pi-view', 'trigger');
+    await page.keyboard.press('t');
+    await expect(overlay).toHaveAttribute('data-pi-view', 'card');
+    await expect(overlay.locator('.lexical-lookup')).toContainText('/kənˈvɜːdʒəns/');
+    await expect(overlay.locator('.lexical-lookup')).toContainText('收敛');
+    await expect(overlay.locator('.menu-result-info')).toContainText('本地词表');
+    await expect(overlay.locator('.offline-setup-hint')).toContainText('本地词表');
+    await expect(overlay.locator('.offline-setup-hint')).toContainText('配置 API');
+    expect(textRequests.length).toBe(requestsBeforeOffline);
+  } finally {
+    await replaceStoredApiKeys({ default: 'e2e-key', 'vision-e2e': 'e2e-vision-key' });
+    await closeVisibleTranslationSurfaceForCleanup();
+    await clearBrowserSelection();
+  }
 });

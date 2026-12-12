@@ -1,6 +1,22 @@
 import { defineConfig } from 'wxt';
 
 export default defineConfig({
+  vite: () => ({
+    plugins: [
+      {
+        name: 'pi-ignore-local-archives',
+        config() {
+          return {
+            server: {
+              watch: {
+                ignored: ['**/output/**', '**/tmp/**', '**/store-assets/**'],
+              },
+            },
+          };
+        },
+      },
+    ],
+  }),
   manifest: {
     name: '__MSG_extensionName__',
     description: '__MSG_extensionDescription__',

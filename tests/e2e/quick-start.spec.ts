@@ -116,3 +116,40 @@ test('can save a manually entered model when model discovery is offline', async 
     await worker.evaluate(async settings => (globalThis as any).chrome.storage.local.set({extensionSettings: settings}), original);
   }
 });
+
+test('pairs formula and image region translation in one step for multimodal models without image probes', async () => {
+  const worker = context.serviceWorkers()[0]!;
+  const original = await worker.evaluate(async () => (await (globalThis as any).chrome.storage.local.get('extensionSettings')).extensionSettings);
+  const options = await context.newPage();
+  try {
+    await worker.evaluate(async settings => (globalThis as any).chrome.storage.local.set({extensionSettings: {...settings, onboardingCompleted: false, visionApiProfileId: '', visionModel: ''}}), original);
+    await options.addInitScript(() => {
+      const api = (globalThis as any).chrome, send = api.runtime.sendMessage.bind(api.runtime);
+      api.permissions.request = async () => true;
+      api.runtime.sendMessage = (message: any, ...args: any[]) => message.type === 'LIST_API_MODELS'
+        ? Promise.resolve({ok: true, data: {models: ['deepseek-v4-flash', 'qwen-vl-plus']}})
+        : send(message, ...args);
+    });
+    await options.goto(`chrome-extension://${extensionId}/options.html`);
+    await options.locator('#onboarding-next').click();
+    await options.locator('#onboarding-preset').selectOption('custom');
+    await options.locator('#onboarding-base-url').fill('https://www.overleaf.com/pi-translator-e2e-api');
+    await options.locator('#onboarding-api-key').fill('multimodal-pair-key');
+    await options.locator('#onboarding-next').click();
+    await expect(options.locator('#onboarding-vision-sync-row')).toBeVisible();
+    await expect(options.locator('#onboarding-sync-vision')).toBeChecked();
+    await expect(options.locator('#onboarding-sync-vision-label')).toContainText('qwen-vl-plus');
+    const textBefore = textRequests.length, visionBefore = visionRequests.length;
+    await options.locator('#onboarding-next').click();
+    await expect(options.locator('#onboarding-success')).toBeVisible();
+    await expect(options.locator('#onboarding-enhancement')).toBeHidden();
+    expect(textRequests.length).toBe(textBefore);
+    expect(visionRequests.length).toBe(visionBefore);
+    const saved = await worker.evaluate(async () => (await (globalThis as any).chrome.storage.local.get('extensionSettings')).extensionSettings);
+    expect(saved.visionApiProfileId).toBe(saved.activeApiProfileId);
+    expect(saved.visionModel).toBe('qwen-vl-plus');
+  } finally {
+    await options.close({runBeforeUnload: false});
+    await worker.evaluate(async settings => (globalThis as any).chrome.storage.local.set({extensionSettings: settings}), original);
+  }
+});

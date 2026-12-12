@@ -1,3 +1,4 @@
+import { browserBrandCopy } from '../platform/browser-brand';
 import {
   DEFAULT_PDF_READER_KEY, PDF_BYPASS_RULE_BASE, PDF_HEADER_PROBE_ID,
   PDF_REDIRECT_RULE_IDS, PDF_READER_ORIGINS, PDF_READER_PERMISSION, PDF_READER_PERMISSIONS,
@@ -56,7 +57,7 @@ export function installDefaultPdfReader(): void {
         await dnr().updateSessionRules({ removeRuleIds: [PDF_HEADER_PROBE_ID],
           addRules: [{ ...probe, condition: { ...probe.condition, responseHeaders: [] } }] });
       } catch { rejectedEmpty = true; }
-      if (!rejectedEmpty) throw new Error('请更新 Edge 后再开启默认 PDF 阅读器。');
+      if (!rejectedEmpty) throw new Error(browserBrandCopy().updateBrowserForDefaultPdfError);
     } finally {
       await dnr().updateSessionRules({ removeRuleIds: [PDF_HEADER_PROBE_ID] });
     }

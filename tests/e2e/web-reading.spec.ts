@@ -739,9 +739,13 @@ test('completes bilingual article translation without scrolling and keeps contro
       .toHaveAttribute('aria-valuenow', /^\d+$/);
     await expect(sidePanel.locator('#bilingual-page-retention')).toBeHidden();
     await openWebReadingMore(sidePanel);
+    const expectedSessionRetentionCopy =
+      process.env.PI_E2E_BROWSER === 'chrome'
+        ? '默认只保留在当前 Chrome 会话'
+        : '默认只保留在当前 Edge 会话';
     await expect(sidePanel.locator('#bilingual-page-retention')).toBeVisible();
     await expect(sidePanel.locator('#bilingual-page-retention-status'))
-      .toHaveText('默认只保留在当前 Edge 会话');
+      .toHaveText(expectedSessionRetentionCopy);
     await expect(sidePanel.locator('#bilingual-page-retention-manage')).toHaveText('管理');
     await expect(sidePanel.locator('#bilingual-page-retention-toggle')).not.toBeChecked();
     await sidePanel.setViewportSize({ width: 300, height: 720 });
@@ -786,7 +790,7 @@ test('completes bilingual article translation without scrolling and keeps contro
     await retentionToggle.uncheck();
     await expect(retentionToggle).not.toBeChecked();
     await expect(sidePanel.locator('#bilingual-page-retention-status'))
-      .toHaveText('默认只保留在当前 Edge 会话');
+      .toHaveText(expectedSessionRetentionCopy);
     await expect.poll(() => sidePanel.evaluate(async () => {
       const api = (globalThis as typeof globalThis & {
         chrome: { storage: { local: { get(key: string): Promise<Record<string, unknown>> } } };
