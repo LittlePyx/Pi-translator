@@ -64,7 +64,7 @@ export function bindVocabularyBookLibrary(): { refresh: () => Promise<void> } {
     const visible = filteredEntries();
     if (!allEntries.length) {
       const empty = document.createElement('div');
-      empty.className = 'web-excerpts-empty';
+      empty.className = 'vocabulary-book-empty';
       const title = document.createElement('p');
       title.textContent = t('还没有收藏生词。');
       const hint = document.createElement('p');
@@ -76,7 +76,7 @@ export function bindVocabularyBookLibrary(): { refresh: () => Promise<void> } {
 
     if (!visible.length) {
       const empty = document.createElement('div');
-      empty.className = 'web-excerpts-empty';
+      empty.className = 'vocabulary-book-empty';
       const title = document.createElement('p');
       title.textContent = t('没有匹配的生词。');
       empty.append(title);

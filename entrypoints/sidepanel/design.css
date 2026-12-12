@@ -225,3 +225,4 @@ html { --app-header-height:56px; }
 .bilingual-page-copy-feedback[data-tone="error"] { color:var(--pi-danger); }
 .continuous-translation-toggle:focus-visible, .continuous-translation-toggle.paused:focus-visible { color:var(--pi-text); background:var(--pi-subtle); }
 .reading-navigation button:focus-visible, .web-history-navigation button:focus-visible, .source-toggle:focus-visible { outline:2px solid var(--pi-focus); outline-offset:2px; }
+main:has(> #session:not([hidden])) > #quick-lookup-host { display:none; }
