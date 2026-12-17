@@ -5,7 +5,24 @@ html, body { color-scheme: light dark; color: var(--pi-text); background: var(--
 .lexical-details { margin-top: 10px; border-top: 1px solid var(--pi-line); }
 .lexical-details > summary { min-height: 32px; padding: 7px 0; color: var(--pi-muted); cursor: pointer; font-size: 12px; }
 .lexical-details > .lexical-senses { margin-top: 0; border-top: 0; }
-#lexical-lookup:not([hidden]) + .translation-text:not(.pending):not(.error):not(.correction-mode) { min-height: 0; }
+/* A word and its actions belong together. Keep the source disclosure for longer selections. */
+.lexical-head:has(#lexical-lookup[hidden]) .lexical-meta { display: none; }
+.source-section:has(#lexical-lookup:not([hidden])) { border: 0; padding: 0; }
+.source-section:has(#lexical-lookup:not([hidden])) .section-heading:has(#source-toggle[hidden]) { display: none; }
+.lexical-head:has(#lexical-lookup:not([hidden])) { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 10px; }
+.lexical-head:has(#lexical-lookup:not([hidden])) #source-text {
+  margin: 0; color: var(--pi-text); font-size: 20px; font-weight: 650; line-height: 1.4; overflow-wrap: anywhere;
+}
+.lookup-original { min-width: 0; max-width: 100%; }
+.lookup-original .lexical-meta { color: var(--pi-muted); line-height: 1.6; overflow-wrap: anywhere; }
+html:lang(en) .translation-title-group { flex-wrap: wrap; row-gap: 2px; }
+html:lang(en) .target-language-control { max-width: 100%; }
+html:lang(en) .target-language-control select { field-sizing: content; max-width: 100%; padding-inline-end: 4px; }
+@media (max-width: 440px) { html:lang(en) .target-language-control > span { display: none; } }
+.lexical-lookup button { min-height: 32px; color: var(--pi-muted); background: transparent; border-radius: var(--pi-radius); }
+.lexical-lookup button.active { color: var(--pi-primary); background: transparent; }
+.lexical-lookup button:hover:not(:disabled) { color: var(--pi-text); background: var(--pi-subtle); }
+.source-section:has(#lexical-lookup:not([hidden])) + .result-section .translation-text:not(.pending):not(.error):not(.correction-mode) { min-height: 0; }
 .app-header { padding: 14px 16px; border-color: var(--pi-line); color: var(--pi-text); background: var(--pi-surface); box-shadow: none; backdrop-filter: none; }
 .quick-lookup-host { margin: 0!important; padding: 8px 16px; border-bottom: 1px solid var(--pi-line); background: var(--pi-surface); }
 .brand img { filter: grayscale(1); }
@@ -22,6 +39,17 @@ button:hover:not(:disabled) { color: var(--pi-text); background: var(--pi-subtle
 .bilingual-page-mark img { filter: grayscale(1); }
 .bilingual-page-copy strong { color: var(--pi-text); font-size: 14px; font-weight: 600; }
 .bilingual-page-copy span, .bilingual-page-language > span { color: var(--pi-muted); font-size: 11px; }
+#bilingual-page-status:has(#bilingual-page-review) { display: block; overflow: visible; }
+#bilingual-page-review {
+  min-height: 24px; padding: 0 2px; border: 0; border-radius: 4px; background: transparent;
+  color: var(--pi-primary); font: inherit; font-weight: 550; white-space: nowrap; cursor: pointer;
+}
+#bilingual-page-review::after {
+  content: ''; display: inline-block; width: 5px; height: 5px; margin: 0 3px 1px 4px;
+  border-top: 1.25px solid; border-right: 1.25px solid; transform: rotate(45deg);
+}
+#bilingual-page-review:hover { background: var(--pi-subtle); }
+#bilingual-page-review:focus-visible { outline: 2px solid var(--pi-focus); outline-offset: 1px; }
 .bilingual-page-language select, .target-language-control select, .bilingual-page-display select { border-color: var(--pi-line); border-radius: var(--pi-radius); color: var(--pi-text); background: var(--pi-surface); font-size: 12px; }
 .bilingual-page-actions { gap: 8px; }
 .bilingual-page-actions button, .bilingual-page-copy-menu > summary { min-height: 34px; padding: 7px 10px; border-color: var(--pi-line); border-radius: var(--pi-radius); color: var(--pi-text); background: var(--pi-surface); font-size: 12px; }
@@ -225,4 +253,6 @@ html { --app-header-height:56px; }
 .bilingual-page-copy-feedback[data-tone="error"] { color:var(--pi-danger); }
 .continuous-translation-toggle:focus-visible, .continuous-translation-toggle.paused:focus-visible { color:var(--pi-text); background:var(--pi-subtle); }
 .reading-navigation button:focus-visible, .web-history-navigation button:focus-visible, .source-toggle:focus-visible { outline:2px solid var(--pi-focus); outline-offset:2px; }
-main:has(> #session:not([hidden])) > #quick-lookup-host { display:none; }
+main:has(> #session:not([hidden])) > :is(#quick-lookup-host, #empty-setup) { display:none; }
+#empty-setup { margin:14px 16px 4px; width:calc(100% - 32px); min-height:38px; font-size:13px; font-weight:550; }
+#lookup-setup { color:var(--pi-text); font-size:12px; font-weight:550; }

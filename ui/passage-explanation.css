@@ -1,0 +1,137 @@
+.pi-passage-explanation:not([open]) { display: none; }
+dialog.pi-passage-explanation {
+  box-sizing: border-box; overflow: hidden; scrollbar-gutter: auto;
+  max-width: calc(100vw - 24px); grid-template-columns: minmax(0,1fr);
+}
+dialog.pi-passage-explanation:has(.passage-references:not([hidden])) { width: min(796px, calc(100vw - 24px)); }
+.pi-passage-explanation .pi-task-body { min-width: 0; overscroll-behavior: contain; scrollbar-gutter:auto; }
+.pi-passage-explanation .passage-heading { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 12px; align-items: center; }
+.pi-passage-explanation .pi-task-heading { padding: 16px 20px 12px; border: none; }
+.pi-passage-explanation .pi-task-body { padding: 0 20px 12px; }
+.pi-passage-explanation .pi-task-footer {
+  display: flex; flex-wrap: wrap; align-items:center; gap: 10px; padding: 14px 20px;
+}
+.pi-passage-explanation .pi-task-footer > p[role="status"] { flex: 1 1 240px; min-width: 0; margin: 0; }
+.pi-passage-explanation .note-summary-actions { margin-inline-start: auto; }
+.pi-passage-explanation .pi-task-body > details { margin: 4px 0; padding: 0; border: none; }
+.pi-passage-explanation .pi-task-body > details > summary { color: var(--pi-muted,#666); }
+.pi-passage-explanation .pi-task-body > details[open] > summary { margin-bottom: 4px; }
+.pi-passage-explanation .pi-task-body article p { color: var(--pi-text,#222); font-size: 15px; line-height: 1.75; }
+.pi-passage-explanation .pi-task-footer [role="status"] { color: var(--pi-muted,#666); font-size: 12px; }
+/* The dialog body owns scrolling. Don't hide the end of each passage and
+   its formulas inside a separate, unlabelled scroll area. */
+.pi-passage-explanation .passage-preview {
+  white-space: pre-wrap; color: var(--pi-muted,#666); font-size: 13px; line-height: 1.7;
+}
+.pi-passage-explanation .passage-paper-title { margin-top: 14px; color: var(--pi-muted,#666); }
+.pi-passage-explanation .pi-task-body > details strong {
+  display: block; margin: 14px 0 4px; font-size: 13px; font-weight: 600;
+}
+.pi-passage-explanation .passage-angle-bar {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 3px;
+  width: fit-content; max-width: 100%; margin: 0; padding: 3px;
+  box-sizing: border-box; border-radius: 10px; background: var(--pi-subtle,#f3f4f6);
+}
+.pi-passage-explanation button.passage-angle-chip {
+  min-height: 28px; border: 0; background: transparent; color: var(--pi-muted,#666);
+  padding: 4px 10px; font-weight: 500; border-radius: 7px; font-size: 12px;
+}
+.pi-passage-explanation button.passage-angle-chip[aria-pressed="true"] {
+  color: var(--pi-text,#222); background: var(--pi-surface,#fff);
+  box-shadow: 0 1px 3px #0001, 0 0 0 1px var(--pi-line,#ddd);
+}
+.pi-passage-explanation button.passage-angle-chip:hover:not([aria-pressed="true"]):not(:disabled) { color: var(--pi-text,#222); background: var(--pi-hover,#eee); }
+.pi-passage-explanation .passage-reference-links,
+.pi-passage-explanation .passage-comparison-actions,
+.pi-passage-explanation .passage-picker {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 6px;
+  margin: 8px 0; font-size: 12px; color: var(--pi-muted,#666);
+}
+.pi-passage-explanation .passage-reference-links > span { margin-inline-end: 4px; }
+.pi-passage-explanation button.passage-reference {
+  display: inline-flex; gap: 6px; align-items: center; min-height: 30px;
+  font-size: 12px; padding: 4px 10px; border-radius: 16px;
+}
+.pi-passage-explanation button.passage-reference::after {
+  content: ""; width: 5px; height: 5px; border: solid currentColor; border-width: 0 1.5px 1.5px 0;
+  transform: translateY(-1px) rotate(45deg); opacity: .74; margin-inline: 2px;
+}
+.pi-passage-explanation button.passage-reference[data-included="true"]::before {
+  content: ""; width: 4px; height: 8px; border: solid var(--pi-primary,#242424);
+  border-width: 0 1.8px 1.8px 0; transform: translateY(-1px) rotate(45deg); margin-inline: 1px;
+}
+.pi-passage-explanation button.passage-reference[aria-expanded="true"] {
+  background: var(--pi-subtle,#eee); border-color: var(--pi-muted,#888);
+}
+.pi-passage-explanation button.passage-reference[aria-expanded="true"]::after {
+  transform: translateY(1px) rotate(225deg);
+}
+.pi-passage-explanation .passage-comparison {
+  display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+  background: var(--pi-subtle,#f4f5f5); border-radius: 10px; overflow: hidden;
+  border: 1px solid var(--pi-line,#ddd); margin-top: 12px;
+}
+.pi-passage-explanation .passage-original,
+.pi-passage-explanation p.passage-cited-text {
+  min-width: 0; box-sizing: border-box; padding: 12px 14px;
+  font-size: 13px; line-height: 1.65; margin: 0; overflow: auto; overflow-wrap: anywhere;
+  max-height: min(46dvh, 410px); overscroll-behavior: contain;
+}
+.pi-passage-explanation p.passage-cited-text {
+  contain: size; min-height: min(172px, 30dvh); line-height: 1.75; font-size: 14px; color: var(--pi-text,#222);
+}
+.pi-passage-explanation .passage-cited-text mark {
+  font: inherit; font-weight: 600; color: var(--pi-text,#222);
+  background: color-mix(in srgb, var(--pi-focus,#407dd4) 19%, transparent);
+  border-radius: 3px;
+}
+.pi-passage-explanation .passage-original { background: var(--pi-surface,#fff); }
+.pi-passage-explanation .passage-original:has(canvas) { background: #fff; display: flex; align-items: safe center; padding: 10px; }
+.pi-passage-explanation .passage-original canvas { display: block; width: 100%; height: auto; }
+.pi-passage-explanation .passage-original-region { width: 100%; position: relative; }
+.pi-passage-explanation .passage-equation-row {
+  position: absolute; pointer-events: none; border-radius: 3px;
+  background: color-mix(in srgb, var(--pi-focus,#365dc0) 13%, transparent);
+  box-shadow: -3px 0 0 var(--pi-focus,#365dc0); mix-blend-mode: multiply;
+}
+html[data-pdf-night-filter="true"] .pi-passage-explanation .passage-original:has(canvas) { filter: invert(.9) hue-rotate(180deg) contrast(.96); }
+.pi-passage-explanation .passage-comparison-actions { margin: 8px 0 4px; }
+.pi-passage-explanation .passage-comparison-actions button { font-size: 12px; min-height: 30px; padding: 4px 9px; }
+.pi-passage-explanation .passage-comparison-actions .passage-show-source {
+  border-color: transparent; color: var(--pi-muted,#555); margin-inline-end: auto;
+  display: inline-flex; gap: 6px; align-items:center;
+}
+.pi-passage-explanation .passage-show-source::after { content: '↗'; font-family: system-ui,sans-serif; }
+.pi-passage-explanation summary { font-size: 12px; font-weight: 500; overflow-wrap: anywhere; }
+.pi-passage-explanation .passage-scope { color: var(--pi-muted,#666); font-weight: 400; margin-inline-start: 12px; }
+.pi-passage-explanation .passage-picker { gap: 4px 16px; margin: 0 0 10px; }
+.pi-passage-explanation .pi-task-body .passage-picker label { display: inline-flex; align-items: center; gap: 6px; min-height: 28px; cursor: pointer; color: var(--pi-text,#222); margin: 0; }
+.pi-passage-explanation .passage-picker label:has(:disabled) { opacity: .6; cursor: default; }
+.pi-passage-explanation .passage-picker input { accent-color: var(--pi-primary,#222); width: 15px; height: 15px; margin: 0; }
+.pi-passage-explanation .passage-terms {
+  border-inline-start: 2px solid var(--pi-line,#ddd); padding-inline-start: 10px; font-size: 13px;
+}
+.pi-passage-explanation article:last-child { border-bottom: none; }
+.pi-passage-explanation .note-summary-sources button { color: var(--pi-muted,#666); font-size: 12px; padding: 4px 8px; min-height: 28px; }
+@media (max-width: 550px) {
+  .pi-passage-explanation .pi-task-heading { padding: 14px 14px 10px; }
+  .pi-passage-explanation .pi-task-body { padding: 0 14px 10px; }
+  .pi-passage-explanation .pi-task-footer { padding: 10px 14px; }
+  .pi-passage-explanation .passage-comparison { grid-template-columns: minmax(0, 1fr); }
+  .pi-passage-explanation p.passage-cited-text { height: 86px; min-height: 0; padding: 10px; font-size: 13px; }
+  .pi-passage-explanation .passage-original { max-height: min(32dvh,240px); }
+  .pi-passage-explanation .passage-angle-bar { display: grid; width: 100%; grid-template-columns: repeat(2,minmax(0,1fr)); }
+  .pi-passage-explanation .passage-angle-chip { white-space: normal; }
+  .pi-passage-explanation .passage-scope { margin-inline-start: 8px; }
+  .pi-passage-explanation .passage-reference-links { column-gap: 4px; }
+  .pi-passage-explanation .passage-reference-links > span { display: none; }
+  .pi-passage-explanation button.passage-reference { padding-inline: 8px; }
+}
+@media (max-width:550px) and (min-width:340px) {
+  .pi-passage-explanation:lang(zh) .passage-angle-bar { grid-template-columns: repeat(4,minmax(0,1fr)); }
+  .pi-passage-explanation:lang(zh) button.passage-angle-chip { padding-inline: 0; }
+}
+@media (max-height: 480px) {
+  .pi-passage-explanation .pi-task-footer, .pi-passage-explanation .pi-task-heading { padding: 6px 12px; }
+  .pi-passage-explanation .pi-task-footer [role="status"] { max-height: 42px; margin-bottom: 4px; }
+}

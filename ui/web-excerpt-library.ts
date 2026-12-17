@@ -1,3 +1,5 @@
+import {insertVocabularyNote,vocabularyNote} from '../core/dictionary/vocabulary-reading';
+import type {VocabularyEntry} from '../core/dictionary/vocabulary-repository';
 import {reuseReadingSource} from './reading-source-link';
 import {appendSearchAssistance} from './search-assistance';
 import {PDF_AREA_NOTES_KEY} from '../core/pdf/area-note-repository';
@@ -13,11 +15,14 @@ import {buildTranslationMarkerMarkdown} from '../core/content/session-translatio
 import {renderTranslationContent} from './translation-content';
 import {updateCompactFilter} from './compact-filter';
 import {citationExportAction} from './citation-export';
-export function bindWebExcerptLibrary():{openItem:(id:string,onClose?:()=>void)=>Promise<void>}{
+export function bindWebExcerptLibrary():{
+  openItem:(id:string,onClose?:()=>void)=>Promise<void>;
+  openWord:(entry:VocabularyEntry,onClose:()=>void)=>Promise<void>;
+}{
   const panel=document.querySelector<HTMLDetailsElement>('#web-excerpts-library')!,search=document.querySelector<HTMLInputElement>('#web-excerpts-search')!,status=document.querySelector<HTMLElement>('#web-excerpts-status')!,list=document.querySelector<HTMLElement>('#web-excerpts-list')!;
   const count=document.querySelector<HTMLElement>('#web-excerpts-count')!,matches=document.querySelector<HTMLElement>('#web-excerpts-matches')!,searchField=document.querySelector<HTMLElement>('#web-excerpts-search-field')!;
-  const drafts=new Map<string,{item:ResearchExcerpt;citation:ExcerptCitation;error?:string;saving?:boolean}>();
-  const editorReturns=new Map<string,()=>void>();
+  const drafts=new Map<string,{item:ResearchExcerpt;citation:ExcerptCitation;error?:string;saving?:boolean;fresh?:boolean}>();
+  const editorReturns=new Map<string,()=>Promise<void>>();
   const sourceFilter=document.querySelector<HTMLSelectElement>('#research-excerpts-kind')!;
   const expanded=new Set<string>();
   let revision=0;
@@ -32,7 +37,7 @@ export function bindWebExcerptLibrary():{openItem:(id:string,onClose?:()=>void)=
     try{
       const all=await listResearchExcerpts();if(current!==revision)return;
       const query=search.value.trim(),records=filterResearchExcerpts(all,query,sourceFilter.value);
-      for(const draft of drafts.values())if(!all.some(item=>item.id===draft.item.id)&&filterResearchExcerpts([draft.item],query,sourceFilter.value).length){draft.error=t('这条摘录已在其他窗口删除。编辑内容仍保留，请先复制笔记或取消编辑。');records.push(draft.item)}
+      for(const draft of drafts.values())if(!all.some(item=>item.id===draft.item.id)&&filterResearchExcerpts([draft.item],query,sourceFilter.value).length){if(!draft.fresh)draft.error=t('这条摘录已在其他窗口删除。编辑内容仍保留，请先复制笔记或取消编辑。');records.unshift(draft.item)}
       feedback('');count.hidden=false;count.textContent=String(all.length);count.title=count.ariaLabel=msg`${all.length} 条已保存`;
       searchField.hidden=!all.length&&!drafts.size;matches.hidden=(!query&&sourceFilter.value==='all')||!records.length;matches.textContent=String(records.length);matches.title=matches.ariaLabel=msg`${records.length} 条匹配`;list.replaceChildren();
       if(searchOrigin&&(searchOrigin.query!==search.value||sourceFilter.value!=='all'))searchOrigin=undefined;
@@ -62,6 +67,7 @@ export function bindWebExcerptLibrary():{openItem:(id:string,onClose?:()=>void)=
         remove.addEventListener('click',()=>{if(remove.dataset.confirm!=='true'){remove.dataset.confirm='true';remove.textContent=t('确认删除');return}remove.disabled=true;void removeResearchExcerptWithUndo(item).then(async undo=>{drafts.delete(item.id);await render();panel.querySelector<HTMLElement>(':scope > summary')?.focus({preventScroll:true});showUndoNotice(t('摘录已删除'),async()=>{await undo();await render()})}).catch(error=>{remove.disabled=false;feedback(error instanceof Error?error.message:t('删除失败。'),true)})});
         if(sourceUrl)menu.append(open);menu.append(researchExportAction([item]),citationExportAction({...item.content,...(sourceUrl?{sourceUrl}:{})}),remove);more.append(toggle,menu);actions.append(copy,more);heading.append(origin,actions);
         const draftKey=item.id;
+        if(drafts.get(draftKey)?.fresh) actions.hidden=true;
         const detail=document.createElement('details');detail.className='saved-web-excerpt-content';detail.open=Boolean(query)||drafts.has(draftKey)||expanded.has(draftKey);
         detail.addEventListener('toggle',()=>{if(detail.isConnected){if(detail.open)expanded.add(draftKey);else expanded.delete(draftKey)}});
         const displayText=item.content.translatedText??(item.content.originalText||t('区域笔记'));
@@ -96,12 +102,24 @@ export function bindWebExcerptLibrary():{openItem:(id:string,onClose?:()=>void)=
           const buttons=document.createElement('div');buttons.className='saved-web-excerpt-editor-actions';const save=document.createElement('button'),cancel=document.createElement('button');save.type='submit';save.textContent=active.saving?t('正在保存…'):t('保存');cancel.type='button';cancel.textContent=t('取消');save.disabled=cancel.disabled=Boolean(active.saving);buttons.append(save,cancel);
           form.append(message,buttons);
           const note=body.querySelector<HTMLElement>('.saved-web-excerpt-note');if(note)note.hidden=true;citations.hidden=true;body.append(form);
-          const focusEdit=()=>{const returnToSource=editorReturns.get(item.id);if(returnToSource){editorReturns.delete(item.id);returnToSource();return}for(const candidate of list.querySelectorAll<HTMLElement>('.saved-web-excerpt'))if(candidate.dataset.researchExcerptId===item.id)candidate.querySelector<HTMLButtonElement>('.saved-web-excerpt-edit')?.focus({preventScroll:true})};
-          cancel.addEventListener('click',()=>{drafts.delete(draftKey);void render().then(focusEdit)});
+          const finishEditing=async()=>{
+            drafts.delete(draftKey);
+            const returnToSource=editorReturns.get(item.id);
+            if(returnToSource){
+              editorReturns.delete(item.id);
+              return returnToSource();
+            }
+            await render();
+            for(const candidate of list.querySelectorAll<HTMLElement>('.saved-web-excerpt')){
+              if(candidate.dataset.researchExcerptId===item.id)candidate.querySelector<HTMLButtonElement>('.saved-web-excerpt-edit')?.focus({preventScroll:true});
+            }
+          };
+          cancel.addEventListener('click',()=>{void finishEditing()});
           form.addEventListener('submit',event=>{
             event.preventDefault();if(active.saving)return;active.saving=true;save.disabled=cancel.disabled=true;save.textContent=t('正在保存…');
             for(const input of form.querySelectorAll<HTMLInputElement|HTMLTextAreaElement>('input,textarea'))input.readOnly=true;
-            void updateResearchExcerptCitation(active.item,active.citation).then(async()=>{drafts.delete(draftKey);await render();focusEdit();feedback(t('笔记与出处已保存。'))}).catch(error=>{
+            const write=active.fresh?insertVocabularyNote(active.item,active.citation):updateResearchExcerptCitation(active.item,active.citation);
+            void write.then(async()=>{await finishEditing();feedback(t('笔记与出处已保存。'))}).catch(error=>{
               active.error=error instanceof Error?error.message:t('保存失败，编辑内容仍保留。');const message=currentForm().querySelector<HTMLElement>('.saved-web-excerpt-editor-error')!;message.textContent=active.error;message.hidden=false;
             }).finally(()=>{active.saving=false;const current=currentForm();for(const input of current.querySelectorAll<HTMLInputElement|HTMLTextAreaElement>('input,textarea'))input.readOnly=false;for(const button of current.querySelectorAll<HTMLButtonElement>('button'))button.disabled=false;current.querySelector<HTMLButtonElement>('button[type="submit"]')!.textContent=t('保存')});
           });
@@ -128,14 +146,33 @@ export function bindWebExcerptLibrary():{openItem:(id:string,onClose?:()=>void)=
       panel.open=true;feedback(msg`已导出 ${records.length} 条已保存摘录${query.trim()?t('（按当前搜索条件）'):''}。`);
     })().catch(error=>{panel.open=true;feedback(error instanceof Error?error.message:t('导出失败。'),true)}).finally(()=>{exportButton.disabled=false});
   });
-  return {async openItem(id:string,onClose?:()=>void):Promise<void>{
+  async function openItem(id:string,onClose?:()=>void):Promise<void>{
     const wasOpen=panel.open,previousSearch=search.value,previousFilter=sourceFilter.value,wasExpanded=expanded.has(id);
+    const previousOrigin=searchOrigin;
     if(!panel.open)await new Promise<void>(resolve=>{panel.addEventListener('toggle',()=>resolve(),{once:true});panel.open=true});
     search.value='';sourceFilter.value='all';expanded.add(id);await render();
     const row=[...list.querySelectorAll<HTMLElement>('.saved-web-excerpt')].find(row=>row.dataset.researchExcerptId===id);
     if(!row){feedback(t('这条摘录已在其他窗口删除。编辑内容仍保留，请先复制笔记或取消编辑。'),true);return}
-    if(onClose&&!editorReturns.has(id))editorReturns.set(id,()=>{panel.open=wasOpen;search.value=previousSearch;sourceFilter.value=previousFilter;if(!wasExpanded)expanded.delete(id);onClose()});
+    if(onClose&&!editorReturns.has(id))editorReturns.set(id,async()=>{
+      // Restore the search before rendering so its rows, badge and filter agree.
+      panel.open=wasOpen;
+      if(!search.value&&sourceFilter.value==='all'){
+        search.value=previousSearch;
+        sourceFilter.value=previousFilter;
+        searchOrigin=previousOrigin;
+      }
+      if(!wasExpanded)expanded.delete(id);
+      await render();
+      onClose();
+    });
     row.querySelector<HTMLDetailsElement>('details.saved-web-excerpt-content')!.open=true;
-    row.querySelector<HTMLButtonElement>('.saved-web-excerpt-edit')?.click();row.scrollIntoView({block:'nearest'});
+    const editor=row.querySelector<HTMLTextAreaElement>('.saved-web-excerpt-editor textarea');
+    if(editor)editor.focus();else row.querySelector<HTMLButtonElement>('.saved-web-excerpt-edit')?.click();
+    row.scrollIntoView({block:'nearest'});
+  }
+  return {openItem,async openWord(entry,onClose){
+    const {item,fresh}=await vocabularyNote(entry);
+    if(fresh&&!drafts.has(item.id))drafts.set(item.id,{item,citation:normalizeExcerptCitation(item.content),fresh:true});
+    await openItem(item.id,onClose);
   }};
 }

@@ -105,6 +105,7 @@ header strong { white-space:nowrap; }
 .translation-controls select { flex:1; min-width:0; max-width:none; text-align:right; }
 .quick-actions { margin-top:12px; gap:3px; }
 .quick-actions .primary-action { margin:0; }
+.quick-actions[data-primary="setup"] + .translation-controls { margin-top:10px; }
 .popup-footer { margin-top:12px; padding-top:8px; }
 .library-link, .popup-more-actions > summary { min-height:34px; padding:7px 8px; border-radius:var(--pi-radius); color:var(--pi-muted); font-size:12px; }
 .library-link:hover, .popup-more-actions > summary:hover { color:var(--pi-text); background:var(--pi-subtle); }

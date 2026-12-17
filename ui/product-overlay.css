@@ -116,6 +116,45 @@
 .document-source, .document-review-source, .history-source { color: var(--pi-text); font-size: 12px; line-height: 1.7; }
 .document-target, .document-meta, .document-empty, .document-review-meta { color: var(--pi-muted); font-size: 11px; }
 .document-section-head strong { color: var(--pi-text); font-size: 12px; font-weight: 550; }
+.document-row-actions button { font-size: 11px; white-space: nowrap; }
+.document-edit {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 160px), 1fr));
+  gap: 8px;
+  min-width: 0;
+  padding: 8px 0;
+}
+.document-row .document-edit { padding: 0; }
+.document-edit input {
+  width: 100%;
+  min-width: 0;
+  min-height: 34px;
+  box-sizing: border-box;
+  padding: 6px 9px;
+  border: 1px solid var(--pi-line);
+  border-radius: var(--pi-radius);
+  color: var(--pi-text);
+  background: var(--pi-surface);
+  font: inherit;
+  font-size: 13px;
+  line-height: 1.5;
+}
+.document-edit input:focus-visible { outline: 2px solid var(--pi-focus); outline-offset: 1px; }
+.document-edit > :not(input), .document-candidate-edit input { grid-column: 1 / -1; min-width: 0; }
+.document-edit [data-term-save-error] { margin: 0; overflow-wrap: anywhere; }
+.document-term-conflict { color: var(--pi-muted); font-size: 12px; line-height: 1.6; }
+.document-edit-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; }
+.document-edit-actions button {
+  min-height: var(--compact-hit);
+  padding: 4px 10px;
+  border: 0;
+  border-radius: var(--pi-radius);
+  white-space: nowrap;
+  font-size: 12px;
+  line-height: 1.5;
+}
+.document-edit-actions button:not(.primary) { background: transparent; color: var(--pi-muted); }
+.document-edit-actions button:not(.primary):hover { color: var(--pi-text); background: var(--pi-subtle); }
 .collapsed-tab { color: var(--pi-text); border-color: var(--pi-line); background: var(--pi-surface); box-shadow: var(--pi-shadow); }
 .applied-terms > summary, .applied-term-pair { font-size: 11px; }
 .warning, .error { border-radius: var(--pi-radius); font-size: 12px; line-height: 1.65; }
@@ -171,7 +210,13 @@ button, .icon, .source-location, .history-search-field, .recognized-editor, .min
 .collapsed-tab:hover span { color:var(--pi-text); }
 .collapsed-tab:focus-visible { outline:2px solid var(--pi-focus); outline-offset:2px; }
 :host([data-pi-theme="dark"]) .collapsed-tab img { filter:grayscale(1) invert(.85); }
-.lexical-head { align-items:center; padding-bottom:0; border-bottom:0; }
+.lexical-head { display:flex; flex-wrap:wrap; gap:4px 8px; align-items:center; padding-bottom:0; border-bottom:0; }
+.lexical-head > :first-child { min-width:0; max-width:100%; }
+.lexical-head-actions { margin-inline-start:auto; max-width:100%; flex-wrap:wrap; }
+.sidebar:has(.lookup-view-switch) .title-wrap:has(.live-badge) .title {
+  position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); white-space:nowrap;
+}
+@media (max-width:340px) { .lexical-head .lexical-source { font-size:20px; } }
 .lexical-source { font-size:22px; font-weight:650; letter-spacing:-.02em; }
 .lexical-meta { color:var(--pi-muted); font-size:11px; }
 .lexical-primary[hidden] { display:none; }

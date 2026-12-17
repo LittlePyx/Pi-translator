@@ -13,6 +13,7 @@ import { t, msg, initializeUiLanguage, localizeUiDocument, currentUiLanguagePref
 import { bindAnchoredMenus } from '../../ui/anchored-menu';
 import {bindWebExcerptLibrary} from '../../ui/web-excerpt-library';
 import {bindVocabularyBookLibrary} from '../../ui/vocabulary-book';
+import {bindModelPicker} from '../../ui/model-picker';
 import {updateCompactFilter} from '../../ui/compact-filter';
 import {bindCompactHelp} from '../../ui/compact-help';
 import {appendLibrarySourceResults} from '../../ui/library-search-results';
@@ -30,6 +31,7 @@ import {DOCUMENT_MEMORY_STORAGE_KEY} from '../../core/document/document-memory-r
 import {WEB_EXCERPTS_KEY} from '../../core/content/web-excerpt-repository';
 import {PDF_TRANSLATION_MARKERS_KEY} from '../../core/pdf/translation-marker-repository';
 import {PDF_READING_ANNOTATIONS_KEY} from '../../core/pdf/reading-annotation-repository';
+import {isVocabularyTarget} from '../../core/messaging/messages';
 import type {
   ApiDiagnosticReport,
   ApiDiagnosticResponse,
@@ -125,7 +127,11 @@ async function startUi(): Promise<void> {
   ]);
 for(const trigger of document.querySelectorAll<HTMLElement>('.settings-nav > .pi-action-guide-trigger'))trigger.title=t('操作帮助');
   const excerptLibrary=bindWebExcerptLibrary();
-  bindVocabularyBookLibrary();
+  const vocabularyBook = bindVocabularyBookLibrary(excerptLibrary.openWord);
+  const optionsQuery = new URLSearchParams(location.search);
+  const requestedWord = optionsQuery.get('focus') === 'storage' ? optionsQuery.get('vocabulary') : null;
+  const vocabularyTarget = isVocabularyTarget(requestedWord)
+    ? requestedWord : undefined;
 
 
 function element<T extends HTMLElement>(id: string): T {
@@ -155,6 +161,7 @@ const persistKey=element<HTMLInputElement>('persist-key');
 const modelInput=element<HTMLInputElement>('model');
 const modelList=element<HTMLDataListElement>('model-list');
 const modelFamilySelect=element<HTMLSelectElement>('model-family');
+const loadModelsOnlyButton=element<HTMLButtonElement>('load-models-only');
 const modelCatalogStatus=element<HTMLElement>('model-catalog-status');
 const refreshModelsButton=element<HTMLButtonElement>('refresh-models');
 const connectionSummary=element<HTMLElement>('connection-summary');
@@ -318,6 +325,7 @@ let connectionProvider='';
 let connectionKeyOrigin:string|undefined;
 const wizardDrafts=new Map<string,ApiInputDraft>();
 const wizardTouchedProviders=new Set<string>();
+const wizardEditedModels = new Set<string>();
 let wizardProvider='';
 let wizardKeyOrigin:string|undefined;
 let wizardInputDirty=false;
@@ -372,7 +380,7 @@ function assertConnectionCurrent(snapshot:ConnectionSnapshot):void{
 function wizardSnapshot():ApiInputDraft{return {key:onboardingApiKey.value,base:onboardingBaseUrl.value,model:onboardingModel.value,...(wizardKeyOrigin?{keyOrigin:wizardKeyOrigin}:{})}}
 function rememberWizardDraft():void{if(wizardProvider)wizardDrafts.set(wizardProvider,wizardSnapshot())}
 function resetWizardSkipConfirmation():void{delete onboardingSkip.dataset.confirm;onboardingSkip.textContent=t('进入完整设置')}
-function beginWizardProvider():void{wizardDrafts.clear();wizardTouchedProviders.clear();wizardInputDirty=false;wizardRevision++;wizardProvider=onboardingPreset.value;wizardKeyOrigin=undefined;resetWizardSkipConfirmation();applyOnboardingPreset();refreshKeyOriginNotice(true)}
+function beginWizardProvider():void{wizardDrafts.clear();wizardTouchedProviders.clear();wizardEditedModels.clear();wizardInputDirty=false;wizardRevision++;wizardProvider=onboardingPreset.value;wizardKeyOrigin=undefined;resetWizardSkipConfirmation();applyOnboardingPreset();refreshKeyOriginNotice(true)}
 function changeWizardProvider():void{
   if(onboardingStatus.classList.contains('error'))setOnboardingStatus('');
   rememberWizardDraft();wizardProvider=onboardingPreset.value;wizardRevision++;resetWizardSkipConfirmation();
@@ -450,8 +458,8 @@ function setStatus(message:string,error=false,pending=false):void{
 function setOnboardingStatus(message:string,error=false):void{
   onboardingStatus.textContent=localizeErrorMessage(message);onboardingStatus.classList.toggle('error',error);
   const keyError=element<HTMLElement>('onboarding-key-error'),modelError=element<HTMLElement>('onboarding-model-error');
-  const keyProblem=error&&onboardingStep===2&&/Key 无效|账号没有访问权限|请填写 API Key|invalid API Key|enter the API Key/iu.test(message);
-  const modelProblem=error&&onboardingStep===3&&/请填写模型名称|模型不存在|enter the model name|model does not exist/iu.test(message);
+  const keyProblem=error&&onboardingStep===1&&/Key 无效|账号没有访问权限|请填写 API Key|invalid API Key|enter the API Key/iu.test(message);
+  const modelProblem=error&&onboardingStep===2&&/请填写模型名称|模型不存在|enter the model name|model does not exist/iu.test(message);
   keyError.hidden=!keyProblem;keyError.textContent=keyProblem?t('请检查 Key 和签发它的服务商。'):'';
   modelError.hidden=!modelProblem;modelError.textContent=modelProblem?t('请填写服务商支持的文字模型。'):'';
   if(keyProblem)onboardingApiKey.setAttribute('aria-invalid','true');else onboardingApiKey.removeAttribute('aria-invalid');
@@ -743,7 +751,8 @@ function renderRetainedLibrary():void{
     const meta=document.createElement('span');meta.className='library-meta';meta.textContent=`${entry.pinned?t('已固定 · '):''}${languages[entry.targetLanguage]??entry.targetLanguage} · ${coverage} · ${task}${entry.reviewCount?msg` · ${entry.reviewCount} 段待核对`:''}${entry.confirmedCount?msg` · ${entry.confirmedCount} 段已核对`:''}`;meta.title=msg`更新于 ${new Date(entry.updatedAt).toLocaleString()}${entry.preservedCount?msg`；${entry.preservedCount} 段参考文献保留原文`:''}`;
     description.append(title,meta);summary.append(kind,description);
     const lastReading=recent?.state??entry.reading;
-    const access=document.createElement('span');access.className='library-access';access.textContent=[t('可直接阅读译文'),entry.kind==='pdf'&&lastReading?msg`上次第 ${lastReading.pageNumber} 页`:'',recent?.noteCount?msg`${recent.noteCount} 条批注`:''].filter(Boolean).join(' · ');description.append(access);
+    const lastPage = lastReading?.translation?.mode === 'reading' ? lastReading.translation.pageNumber : lastReading?.pageNumber;
+    const access=document.createElement('span');access.className='library-access';access.textContent=[t('可直接阅读译文'),entry.kind==='pdf'&&lastPage?msg`上次第 ${lastPage} 页`:'',recent?.noteCount?msg`${recent.noteCount} 条批注`:''].filter(Boolean).join(' · ');description.append(access);
     const hit=matchQuery?entry.blocks.find(block=>block.text.toLocaleLowerCase().includes(matchQuery)):undefined;
     if(hit){const index=hit.text.toLocaleLowerCase().indexOf(matchQuery),start=Math.max(0,index-30),end=Math.min(hit.text.length,index+matchQuery.length+65);const snippet=document.createElement('span');snippet.className='library-match-snippet';appendLibraryMatch(snippet,`${start?'…':''}${hit.text.slice(start,end)}${end<hit.text.length?'…':''}`,matchQuery);description.append(snippet)}
     const readLabel=document.createElement('span');readLabel.className='library-continue';readLabel.textContent=hit?t('阅读匹配段落'):t('继续阅读');description.append(readLabel);
@@ -887,11 +896,28 @@ function refreshProviderHint():void{
   apiProviderHint.textContent=providerHint(apiPreset.value);
   renderProviderKeyAction(openProviderKeyPageButton,preset);
 }
+const settingsModelPicker=bindModelPicker({
+  root:element<HTMLElement>('model-picker'),
+  input:modelInput,
+  toggle:element<HTMLButtonElement>('model-picker-toggle'),
+  panel:element<HTMLElement>('model-picker-panel'),
+  familySelect:modelFamilySelect,
+  onFamilyChange:()=>renderModelCatalog(false),
+});
+const onboardingModelPicker=bindModelPicker({
+  root:element<HTMLElement>('onboarding-model-picker'),
+  input:onboardingModel,
+  toggle:element<HTMLButtonElement>('onboarding-model-toggle'),
+  panel:element<HTMLElement>('onboarding-model-panel'),
+  familySelect:onboardingModelFamily,
+  onFamilyChange:()=>renderModelCatalog(true),
+});
 function renderModelCatalog(onboarding=false):void{
   const models=onboarding?onboardingAvailableModels:availableTextModels;
   const select=onboarding?onboardingModelFamily:modelFamilySelect;
   const list=onboarding?onboardingModelList:modelList;
   const status=onboarding?onboardingModelCatalogStatus:modelCatalogStatus;
+  const picker=onboarding?onboardingModelPicker:settingsModelPicker;
   const all=translationModelChoices(models);
   const families=new Set(all.map(modelFamily));
   const previous=select.value||'all';
@@ -903,14 +929,19 @@ function renderModelCatalog(onboarding=false):void{
   const shown=translationModelChoices(models,select.value);
   list.replaceChildren(...shown.map(model=>{const option=document.createElement('option');option.value=model;return option}));
   status.textContent=models.length ? '' : t('输入服务商提供的模型 ID，或连接后选择。');
+  if(!onboarding){
+    loadModelsOnlyButton.textContent=all.length?t('刷新列表'):t('读取列表');
+  }
+  picker.render(models);
 }
 function setModelCatalog(models:string[],onboarding=false):void{
   if(onboarding)onboardingAvailableModels=[...models];else availableTextModels=[...models];
   (onboarding?onboardingModelFamily:modelFamilySelect).value='all';
+  (onboarding?onboardingModelPicker:settingsModelPicker).close();
   renderModelCatalog(onboarding);
 }
-modelFamilySelect.addEventListener('change',()=>renderModelCatalog());
-onboardingModelFamily.addEventListener('change',()=>renderModelCatalog(true));
+modelFamilySelect.addEventListener('change',()=>{renderModelCatalog();settingsModelPicker.open()});
+onboardingModelFamily.addEventListener('change',()=>{renderModelCatalog(true);onboardingModelPicker.open()});
 const onboardingVisionSyncRow=element<HTMLElement>('onboarding-vision-sync-row');
 const onboardingSyncVision=element<HTMLInputElement>('onboarding-sync-vision');
 const onboardingSyncVisionLabel=element<HTMLElement>('onboarding-sync-vision-label');
@@ -931,7 +962,7 @@ function refreshOnboardingVisionSync():void{
     ? t('同时用于公式与图像框选')
     : msg`同时启用公式与图像框选（${suggestion.model}）`;
 }
-onboardingSyncVision.addEventListener('change',()=>{onboardingVisionSyncTouched=true});
+onboardingSyncVision.addEventListener('change',()=>{onboardingVisionSyncTouched=true;wizardRevision++});
 function applyOnboardingPreset():void{
   onboardingAvailableModels=[];
   onboardingVisionSyncTouched=false;
@@ -940,6 +971,7 @@ function applyOnboardingPreset():void{
   const preset=activeOnboardingPreset();
   renderProviderKeyAction(onboardingOpenKeyPageButton,preset);
   onboardingBaseUrlField.hidden=Boolean(preset&&preset.id!=='qwen');
+  onboardingKeyHint.hidden=Boolean(preset && preset.id!=='qwen' && preset.id!=='ollama');
   if(!preset){
     onboardingBaseUrl.value='';
     onboardingModel.value='';
@@ -948,18 +980,21 @@ function applyOnboardingPreset():void{
   }
   onboardingBaseUrl.value=preset.apiBaseUrl;
   onboardingModel.value=preset.model;
-  onboardingKeyHint.textContent=t(preset.keyHint??t('Key 不会发送给 P&I Lab，也不会写入配置导出文件。'));
+  onboardingKeyHint.textContent = preset.id === 'qwen'
+    ? t('Key 与接口地域需一致，默认北京。')
+    : t(preset.keyHint ?? '');
   if(preset.id==='ollama'&&!onboardingApiKey.value)onboardingApiKey.value='ollama';
 }
 function showOnboardingStep(step:number,focusStep=false):void{
   onboardingComplete=false;
   onboardingDialog.classList.remove('complete');
-  onboardingTitle.textContent=t('三步开始使用 Pi Translator');
+  onboardingTitle.textContent=t('配置翻译 API');
   onboardingSuccess.hidden=true;
   onboardingSkip.hidden=false;
   onboardingLater.hidden=false;
   element<HTMLElement>('onboarding-later-panel').hidden=true;
-  onboardingStep=Math.min(3,Math.max(1,step));
+  onboardingStep=Math.min(2,Math.max(1,step));
+  onboardingDialog.querySelector<HTMLElement>('.onboarding-body')?.scrollTo(0, 0);
   onboardingWebAccess.hidden=true;
   for(const section of document.querySelectorAll<HTMLElement>('[data-onboarding-step]'))section.hidden=Number(section.dataset.onboardingStep)!==onboardingStep;
   for(const dot of document.querySelectorAll<HTMLElement>('[data-onboarding-dot]')){
@@ -969,15 +1004,16 @@ function showOnboardingStep(step:number,focusStep=false):void{
     dot.classList.toggle('complete',index<onboardingStep);
   }
   onboardingBack.hidden=onboardingStep===1;
-  onboardingNext.textContent=onboardingStep===1?t('下一步'):onboardingStep===2?t('连接并读取模型'):t('保存并开始');
-  onboardingTest.hidden=onboardingStep!==3||Boolean(activeSettingsRecovery);
+  onboardingNext.textContent=onboardingStep===1?t('连接并读取模型'):t('保存并开始');
+  onboardingTest.hidden=onboardingStep!==2||Boolean(activeSettingsRecovery);
   const testRow=onboardingTest.closest<HTMLElement>('.onboarding-test-row');
   if(testRow)testRow.hidden=onboardingTest.hidden;
-  if(onboardingStep===3)refreshOnboardingVisionSync();
-  if(onboardingStep===3&&activeSettingsRecovery)onboardingNext.textContent=t('测试翻译并保存');
+  onboardingModelPicker.close();
+  if(onboardingStep===2)refreshOnboardingVisionSync();
+  if(onboardingStep===2&&activeSettingsRecovery)onboardingNext.textContent=t('测试翻译并保存');
   setOnboardingStatus('');
   if(focusStep)queueMicrotask(()=>{
-    const target=onboardingStep===1?onboardingPurposeChecks[0]!:onboardingStep===2?onboardingPreset:onboardingModel;
+    const target=onboardingStep===1?onboardingPreset:onboardingModel;
     target.focus();
   });
 }
@@ -1052,7 +1088,7 @@ function initOnboardingPurpose():void{
   onboardingResearchField.value=onboardingPurposeBaseline?.researchField??'';
   onboardingFieldTranslation.checked=Boolean(onboardingPurposeBaseline?.useFieldInTranslation);
   onboardingResearch.hidden=!onboardingPurposeChecks.find(check=>check.value==='research')?.checked;
-  element<HTMLDetailsElement>('onboarding-purpose').open=true;
+  element<HTMLDetailsElement>('onboarding-purpose').open=false;
   refreshWizardProgressChoices();
 }
 function onboardingPurposeToken():string{return JSON.stringify([onboardingPurposeDirty,onboardingPurposeChecks.map(check=>check.checked),onboardingResearchField.value,onboardingFieldTranslation.checked])}
@@ -1064,9 +1100,9 @@ function onboardingPurposePatch(latest:ExtensionSettings,submission:string):Part
   const purposes=PURPOSE_IDS.filter(id=>onboardingPurposeChecks.some(check=>check.value===id&&check.checked));
   return {purposePreferences:normalizePurposePreferences({purposes,researchField:onboardingResearchField.value,...(onboardingFieldTranslation.checked?{useFieldInTranslation:true}:{})})!};
 }
-for(const check of onboardingPurposeChecks)check.addEventListener('change',()=>{onboardingPurposeDirty=true;resetWizardSkipConfirmation();onboardingResearch.hidden=!onboardingPurposeChecks.find(item=>item.value==='research')?.checked});
-onboardingResearchField.addEventListener('input',()=>{onboardingPurposeDirty=true;resetWizardSkipConfirmation()});
-onboardingFieldTranslation.addEventListener('change',()=>{onboardingPurposeDirty=true;resetWizardSkipConfirmation()});
+for(const check of onboardingPurposeChecks)check.addEventListener('change',()=>{onboardingPurposeDirty=true;wizardRevision++;resetWizardSkipConfirmation();onboardingResearch.hidden=!onboardingPurposeChecks.find(item=>item.value==='research')?.checked});
+onboardingResearchField.addEventListener('input',()=>{onboardingPurposeDirty=true;wizardRevision++;resetWizardSkipConfirmation()});
+onboardingFieldTranslation.addEventListener('change',()=>{onboardingPurposeDirty=true;wizardRevision++;resetWizardSkipConfirmation()});
 onboardingLater.addEventListener('click',()=>{element<HTMLElement>('onboarding-later-panel').hidden=false;element<HTMLButtonElement>('onboarding-later-cancel').focus()});
 element<HTMLButtonElement>('onboarding-later-cancel').addEventListener('click',()=>{element<HTMLElement>('onboarding-later-panel').hidden=true;onboardingLater.focus({preventScroll:true})});
 element<HTMLButtonElement>('onboarding-later-confirm').addEventListener('click',()=>{
@@ -1091,7 +1127,8 @@ element<HTMLButtonElement>('onboarding-resume-button').addEventListener('click',
   for(const check of onboardingPurposeChecks)check.checked=progress.purposes.includes(check.value);
   onboardingResearchField.value=progress.field;onboardingFieldTranslation.checked=progress.fieldEnabled;
   onboardingResearch.hidden=!progress.purposes.includes('research');onboardingPurposeDirty=true;
-  onboardingPreset.value=progress.provider;changeWizardProvider();wizardRevision++;showOnboardingStep(2,true);
+  onboardingPreset.value=progress.provider;changeWizardProvider();wizardRevision++;showOnboardingStep(1,true);
+  element<HTMLDetailsElement>('onboarding-purpose').open=Boolean(progress.purposes.length||progress.field);
   setOnboardingStatus(t('已恢复用途、领域和服务商；请重新填写接口输入。'));
 });
 element<HTMLButtonElement>('onboarding-resume-remove').addEventListener('click',()=>{
@@ -1102,7 +1139,7 @@ element<HTMLButtonElement>('onboarding-resume-remove').addEventListener('click',
 
 async function finishOnboarding(testTranslation:boolean):Promise<void>{
   const purposeSubmission=onboardingPurposeToken();
-  const revision=wizardRevision;assertWizardCurrent(revision,3);
+  const revision=wizardRevision;assertWizardCurrent(revision,2);
   const base=normalizeApiBaseUrl(onboardingBaseUrl.value);
   const apiKey=onboardingApiKey.value.trim();
   assertKeyOrigin(apiKey,wizardKeyOrigin,base);
@@ -1113,7 +1150,7 @@ async function finishOnboarding(testTranslation:boolean):Promise<void>{
   if(testTranslation){
     setOnboardingStatus(t('正在完成文字示例翻译…'));
     const response=await browser.runtime.sendMessage({type:'TEST_API_CONNECTION',payload:{apiKey,apiBaseUrl:base,model}} satisfies RuntimeMessage) as ConnectionTestResponse;
-    assertWizardCurrent(revision,3);
+    assertWizardCurrent(revision,2);
     if(!response.ok)throw new Error(apiSetupError(response.error.code,response.error.message,base));
     sample=response.data;
   }
@@ -1128,7 +1165,7 @@ async function finishOnboarding(testTranslation:boolean):Promise<void>{
     : pairedSuggestion
       ? {model:pairedSuggestion.model}
       : {};
-  assertWizardCurrent(revision,3);
+  assertWizardCurrent(revision,2);
   const visionSupported=Boolean(visionDetection.model);
   const mode:ApiKeyStorageMode=onboardingPersistKey.checked?'local':'session';
   const transaction=await mutateApiConfiguration(async(latest)=>{
@@ -1141,17 +1178,17 @@ async function finishOnboarding(testTranslation:boolean):Promise<void>{
       value:undefined,
     };
   });
-  if(!onboardingDialog.open||onboardingStep!==3||wizardRevision!==revision||onboardingPurposeToken()!==purposeSubmission){
+  if(!onboardingDialog.open||onboardingStep!==2||wizardRevision!==revision||onboardingPurposeToken()!==purposeSubmission){
     if(onboardingDialog.open)setOnboardingStatus(t('已保存提交时的接口配置，后续输入仍保留。'));
     return;
   }
   const carriedWizardDrafts=[...wizardDrafts].filter(([provider,draft])=>{const preset=API_PRESETS.find(item=>item.id===provider);return provider!==wizardProvider&&wizardTouchedProviders.has(provider)&&(Boolean(draft.key.trim())||draft.base!==(preset?.apiBaseUrl??'')||draft.model!==(preset?.model??''))});
-  onboardingApiKey.value='';wizardKeyOrigin=undefined;wizardDrafts.clear();wizardTouchedProviders.clear();wizardInputDirty=false;wizardRevision++;
+  onboardingApiKey.value='';wizardKeyOrigin=undefined;wizardDrafts.clear();wizardTouchedProviders.clear();wizardEditedModels.clear();wizardInputDirty=false;wizardRevision++;
   const completionRevision=wizardRevision;
   await load();
   for(const [provider,draft] of carriedWizardDrafts){const id=draftId(profile.id,provider);connectionDrafts.set(id,draft);protectedConnectionDrafts.add(id)}
   if(carriedWizardDrafts.length)setDirty();
-  if(!onboardingDialog.open||onboardingStep!==3||wizardRevision!==completionRevision){
+  if(!onboardingDialog.open||onboardingStep!==2||wizardRevision!==completionRevision){
     if(onboardingDialog.open)setOnboardingStatus(t('已保存提交时的接口配置，后续输入仍保留。'));
     return;
   }
@@ -1359,7 +1396,7 @@ async function removeUnusedApiAccess(previous:ApiProfile[],next:ApiProfile[],act
 async function load():Promise<void>{
   if(!formDirty&&!apiKeyInput.value.trim()&&!hasOtherConnectionKeyDrafts()){connectionDrafts.clear();protectedConnectionDrafts.clear();connectionProvider=''}
   modelPrices=normalizeModelPrices((await getSettings()).modelPrices);renderModelPrices();
-  const [settings]=await Promise.all([getSettings(),refreshTranslationShortcut()]);loadedSettingsBaseline=settings;profiles=settings.apiProfiles.map(profile=>({...profile}));activeTextProfileId=settings.activeApiProfileId;currentProfileId=activeTextProfileId;visionProfileId=settings.visionApiProfileId;visionSelectionTouched=false;visionSetupIntentProfileId='';visionModel.value=settings.visionModel;originalMode=settings.apiKeyStorage;persistKey.checked=settings.apiKeyStorage==='local';onboardingPersistKey.checked=settings.apiKeyStorage==='local';sourceLanguage.value=settings.sourceLanguage;targetLanguage.value=settings.targetLanguage;styleSelect.value=settings.style;contentMode.value=settings.contentMode;glossaryProfiles.load(settings);purposePreferences.load(settings);rememberHistory.checked=settings.rememberRecentTranslations;historyLimit.value=String(settings.historyLimit);sessionCache.checked=settings.enableSessionCache;alignmentDefault.checked=settings.sentenceAlignmentDefault;autoRenderLatex.checked=settings.autoRenderLatex;sidebarMode.value=settings.sidebarMode;sidebarSide.value=settings.sidebarSide;refreshSidebarSide();contextMode.value=settings.contextMode;element<HTMLSelectElement>('paragraph-shortcut').value=settings.paragraphShortcut??'off';enableStreaming.checked=settings.enableStreaming;protectSensitiveFields.checked=settings.protectSensitiveFields;pdfKeyboardShortcuts.checked=settings.pdfKeyboardShortcutsEnabled;pdfRegionShortcutKey.value=settings.pdfRegionShortcutKey.toUpperCase();refreshPdfShortcutField();generalPageMode.value=settings.generalPageMode;siteAllowlist.value=settings.siteAllowlist.join('\n');floatingButton.checked=settings.showFloatingButtonOnOverleaf;quickTranslateKey.checked=settings.quickTranslateKeyEnabled!==false;hideTargetLanguageTrigger.checked=settings.hideFloatingButtonForTargetLanguage;contextMenu.checked=settings.enableContextMenu;refreshPageModeFields();await loadProfile(currentProfileId);setSaved();if(!settings.onboardingCompleted&&!onboardingDialog.open){onboardingPreset.value=API_PRESETS[0]?.id??'';beginWizardProvider();initOnboardingPurpose();showOnboardingStep(1);onboardingDialog.showModal()}
+  const [settings]=await Promise.all([getSettings(),refreshTranslationShortcut()]);loadedSettingsBaseline=settings;profiles=settings.apiProfiles.map(profile=>({...profile}));activeTextProfileId=settings.activeApiProfileId;currentProfileId=activeTextProfileId;visionProfileId=settings.visionApiProfileId;visionSelectionTouched=false;visionSetupIntentProfileId='';visionModel.value=settings.visionModel;originalMode=settings.apiKeyStorage;persistKey.checked=settings.apiKeyStorage==='local';onboardingPersistKey.checked=settings.apiKeyStorage==='local';sourceLanguage.value=settings.sourceLanguage;targetLanguage.value=settings.targetLanguage;styleSelect.value=settings.style;contentMode.value=settings.contentMode;glossaryProfiles.load(settings);purposePreferences.load(settings);rememberHistory.checked=settings.rememberRecentTranslations;historyLimit.value=String(settings.historyLimit);sessionCache.checked=settings.enableSessionCache;alignmentDefault.checked=settings.sentenceAlignmentDefault;autoRenderLatex.checked=settings.autoRenderLatex;sidebarMode.value=settings.sidebarMode;sidebarSide.value=settings.sidebarSide;refreshSidebarSide();contextMode.value=settings.contextMode;element<HTMLSelectElement>('paragraph-shortcut').value=settings.paragraphShortcut??'off';enableStreaming.checked=settings.enableStreaming;protectSensitiveFields.checked=settings.protectSensitiveFields;pdfKeyboardShortcuts.checked=settings.pdfKeyboardShortcutsEnabled;pdfRegionShortcutKey.value=settings.pdfRegionShortcutKey.toUpperCase();refreshPdfShortcutField();generalPageMode.value=settings.generalPageMode;siteAllowlist.value=settings.siteAllowlist.join('\n');floatingButton.checked=settings.showFloatingButtonOnOverleaf;quickTranslateKey.checked=settings.quickTranslateKeyEnabled!==false;hideTargetLanguageTrigger.checked=settings.hideFloatingButtonForTargetLanguage;contextMenu.checked=settings.enableContextMenu;refreshPageModeFields();await loadProfile(currentProfileId);setSaved();if(!settings.onboardingCompleted&&!onboardingDialog.open&&!vocabularyTarget){onboardingPreset.value=API_PRESETS[0]?.id??'';beginWizardProvider();initOnboardingPurpose();showOnboardingStep(1);onboardingDialog.showModal()}
 }
 
 for(const [index,button] of settingsNavButtons.entries()){
@@ -1457,7 +1494,7 @@ function markFormDirty(event:Event):void{
   const target=event.target;
   if(target===academicGlossary||target===element<HTMLSelectElement>('glossary-profile'))purposePreferences.refreshSchemes();
   if(target instanceof Element){for(const [key,control] of Object.entries(purposeControls))if(target===control)purposePreferences.manual(key as PurposeSettingKey);if(target.id==='glossary-profile')purposePreferences.manual('activeGlossaryProfileId')}
-  if(target instanceof Element&&target.closest('.model-family-select, #ui-language, #import-settings-file, [data-theme-choice], [data-palette-choice]'))return;
+  if(target instanceof Element&&target.closest('.model-family-select, .model-picker-panel, .model-picker-toggle, #load-models-only, #ui-language, #import-settings-file, [data-theme-choice], [data-palette-choice]'))return;
   if(target instanceof Element&&target.closest('#settings-storage, #default-pdf-settings'))return;
   if(target instanceof Element&&!target.closest('#settings-connection'))nonConnectionDirty=true;
   setDirty();
@@ -1471,11 +1508,11 @@ for(const control of [apiPreset,apiBaseUrl,apiKeyInput,modelInput,profileSelect]
     if(!connectionFeedback.hidden)setStatus('');
   });
 }
-window.addEventListener('beforeunload',event=>{if(!formDirty&&!purposePreferences.hasUnconfirmed()&&!hasOtherConnectionKeyDrafts()&&!(onboardingDialog.open&&(wizardHasInput()||onboardingPurposeDirty)))return;event.preventDefault();event.returnValue=''});
+window.addEventListener('beforeunload',event=>{if(!formDirty&&!purposePreferences.hasUnconfirmed()&&!hasOtherConnectionKeyDrafts()&&!((onboardingDialog.open||pausedWizardStep!==undefined)&&(wizardHasInput()||onboardingPurposeDirty)))return;event.preventDefault();event.returnValue=''});
 
 onboardingPreset.addEventListener('change',changeWizardProvider);
 onboardingApiKey.addEventListener('input',()=>{wizardKeyOrigin=onboardingApiKey.value.trim()?apiInputOrigin(onboardingBaseUrl.value):undefined;refreshKeyOriginNotice(true);if(onboardingStatus.classList.contains('error'))setOnboardingStatus('')});
-onboardingModel.addEventListener('input',()=>{refreshOnboardingVisionSync();if(onboardingStatus.classList.contains('error'))setOnboardingStatus('')});
+onboardingModel.addEventListener('input',()=>{wizardEditedModels.add(wizardProvider);refreshOnboardingVisionSync();if(onboardingStatus.classList.contains('error'))setOnboardingStatus('')});
 onboardingBaseUrl.addEventListener('input',()=>{refreshKeyOriginNotice(true);if(onboardingStatus.classList.contains('error'))setOnboardingStatus('')});
 element<HTMLButtonElement>('onboarding-confirm-key-origin').addEventListener('click',()=>{const origin=apiInputOrigin(onboardingBaseUrl.value);if(!origin)return;wizardKeyOrigin=origin;wizardRevision++;refreshKeyOriginNotice(true);setOnboardingStatus(t('已确认用于当前地址；尚未保存。'))});
 apiKeyInput.addEventListener('input',()=>{connectionKeyOrigin=apiKeyInput.value.trim()?apiInputOrigin(apiBaseUrl.value):undefined;refreshKeyOriginNotice(false)});
@@ -1513,7 +1550,7 @@ element<HTMLButtonElement>('onboarding-enhancement-setup').addEventListener('cli
 });
 onboardingOpenKeyPageButton.addEventListener('click',()=>openProviderKeyPage(onboardingOpenKeyPageButton));
 openProviderKeyPageButton.addEventListener('click',()=>openProviderKeyPage(openProviderKeyPageButton));
-onboardingSkip.addEventListener('click',()=>{if(wizardHasInput()&&onboardingSkip.dataset.confirm!=='true'){wizardRevision++;onboardingSkip.dataset.confirm='true';onboardingSkip.textContent=t('放弃接口输入并进入设置');setOnboardingStatus(t('接口输入尚未保存；可返回继续，或再次点击放弃。'),true);return}void(async()=>{const purposeSubmission=onboardingPurposeToken(),revision=wizardRevision;await mutateSettings((settings)=>{if(wizardRevision!==revision)throw new Error('输入或步骤已变化，请核对后继续。');return {nextSettings:{...settings,...onboardingPurposePatch(settings,purposeSubmission),onboardingCompleted:true},value:undefined}});if(wizardRevision!==revision||onboardingPurposeToken()!==purposeSubmission){setOnboardingStatus(t('已保存提交时的设置，后续输入仍保留。'));return}wizardRevision++;wizardInputDirty=false;wizardDrafts.clear();wizardTouchedProviders.clear();onboardingApiKey.value='';wizardKeyOrigin=undefined;onboardingDialog.close();await load();if(requestedFocusDeferred)await applyRequestedSettingsFocus();setStatus(t('已进入完整设置，保存后即可开始翻译。'));status.classList.add('visually-hidden')})().catch((error:unknown)=>setOnboardingStatus(error instanceof Error?error.message:t('无法关闭首次设置，请重新加载页面。'),true))});
+onboardingSkip.addEventListener('click',()=>{if(wizardHasInput()&&onboardingSkip.dataset.confirm!=='true'){wizardRevision++;onboardingSkip.dataset.confirm='true';onboardingSkip.textContent=t('放弃接口输入并进入设置');setOnboardingStatus(t('接口输入尚未保存；可返回继续，或再次点击放弃。'),true);return}void(async()=>{const purposeSubmission=onboardingPurposeToken(),revision=wizardRevision;await mutateSettings((settings)=>{if(wizardRevision!==revision)throw new Error('输入或步骤已变化，请核对后继续。');return {nextSettings:{...settings,...onboardingPurposePatch(settings,purposeSubmission),onboardingCompleted:true},value:undefined}});if(wizardRevision!==revision||onboardingPurposeToken()!==purposeSubmission){setOnboardingStatus(t('已保存提交时的设置，后续输入仍保留。'));return}wizardRevision++;wizardInputDirty=false;wizardDrafts.clear();wizardTouchedProviders.clear();wizardEditedModels.clear();onboardingApiKey.value='';wizardKeyOrigin=undefined;onboardingDialog.close();await load();if(requestedFocusDeferred)await applyRequestedSettingsFocus();setStatus(t('已进入完整设置，保存后即可开始翻译。'));status.classList.add('visually-hidden')})().catch((error:unknown)=>setOnboardingStatus(error instanceof Error?error.message:t('无法关闭首次设置，请重新加载页面。'),true))});
 onboardingDialog.addEventListener('cancel',event=>{if(!onboardingComplete&&(onboardingPurposeDirty||wizardHasInput())){event.preventDefault();setOnboardingStatus(t('输入尚未保存，可继续填写、保存进度或进入完整设置。'),true);return}setTimeout(()=>{if(requestedFocusDeferred)void applyRequestedSettingsFocus()},0)});
 onboardingTest.addEventListener('click',()=>{void(async()=>{
   onboardingTest.disabled=true;onboardingNext.disabled=true;
@@ -1522,7 +1559,65 @@ onboardingTest.addEventListener('click',()=>{void(async()=>{
   if(error instanceof StaleWizardInputError){if(onboardingDialog.open)setOnboardingStatus(t('输入或步骤已变化，请核对后继续。'),true);return}
   setOnboardingStatus(error instanceof Error?error.message:t('首次设置失败。'),true);
 }).finally(()=>{onboardingTest.disabled=false;onboardingNext.disabled=false})});
-onboardingNext.addEventListener('click',()=>{void(async()=>{onboardingNext.disabled=true;onboardingTest.disabled=true;if(onboardingComplete){onboardingDialog.close();if(requestedFocusDeferred)await applyRequestedSettingsFocus();return}if(onboardingStep===1){showOnboardingStep(2,true);return}const base=normalizeApiBaseUrl(onboardingBaseUrl.value);const apiKey=onboardingApiKey.value.trim();if(!apiKey)throw new Error('请填写 API Key。');assertKeyOrigin(apiKey,wizardKeyOrigin,base);if(onboardingStep===2){const revision=wizardRevision;assertWizardCurrent(revision,2);const granted=await browser.permissions.request({origins:[apiOriginPattern(base)]});assertWizardCurrent(revision,2);if(!granted)throw new Error('需要 API 域名访问权限才能继续。');setOnboardingStatus(t('正在验证 Key 并读取可用模型…'));const response=await browser.runtime.sendMessage({type:'LIST_API_MODELS',payload:{apiKey,apiBaseUrl:base}} satisfies RuntimeMessage) as ModelListResponse;assertWizardCurrent(revision,2);let message:string;let error=false;if(response.ok){setModelCatalog(response.data.models,true);const suggested=recommendedTextModel(response.data.models,onboardingModel.value);if(suggested)onboardingModel.value=suggested;message=response.data.models.length?'':t('接口未返回模型列表，请手动填写模型 ID。')}else{setModelCatalog([],true);const detail=apiSetupError(response.error.code,response.error.message,base);if(!['API_ENDPOINT_INVALID','INVALID_RESPONSE','NETWORK_ERROR','REQUEST_TIMEOUT'].includes(response.error.code))throw new Error(detail);message=msg`未能读取模型列表。请核对接口地址；若服务商不提供模型列表，可手动填写模型 ID 后保存或测试。${detail}`;error=true}showOnboardingStep(3,true);setOnboardingStatus(message,error);return}await finishOnboarding(Boolean(activeSettingsRecovery))})().catch((error:unknown)=>{if(error instanceof StaleWizardInputError){if(onboardingDialog.open)setOnboardingStatus(t('输入或步骤已变化，请核对后继续。'),true);return}setOnboardingStatus(error instanceof Error?error.message:t('首次设置失败。'),true)}).finally(()=>{onboardingNext.disabled=false;onboardingTest.disabled=false})});
+async function readOnboardingModels(): Promise<void> {
+  const base = normalizeApiBaseUrl(onboardingBaseUrl.value);
+  const apiKey = onboardingApiKey.value.trim();
+  if (!apiKey) throw new Error('请填写 API Key。');
+  assertKeyOrigin(apiKey, wizardKeyOrigin, base);
+  const revision = wizardRevision;
+  assertWizardCurrent(revision, 1);
+  const granted = await browser.permissions.request({ origins: [apiOriginPattern(base)] });
+  assertWizardCurrent(revision, 1);
+  if (!granted) throw new Error('需要 API 域名访问权限才能继续。');
+  setOnboardingStatus(t('正在验证 Key 并读取可用模型…'));
+  const response = await browser.runtime.sendMessage({
+    type: 'LIST_API_MODELS', payload: { apiKey, apiBaseUrl: base },
+  } satisfies RuntimeMessage) as ModelListResponse;
+  assertWizardCurrent(revision, 1);
+  let message = '';
+  if (response.ok) {
+    setModelCatalog(response.data.models, true);
+    // Going back to edit a key must not replace a custom model ID with a suggestion.
+    if (!wizardEditedModels.has(wizardProvider) || !onboardingModel.value.trim()) {
+      const suggested = recommendedTextModel(response.data.models, onboardingModel.value);
+      if (suggested) onboardingModel.value = suggested;
+    }
+    if (!response.data.models.length) message = t('接口未返回模型列表，请手动填写模型 ID。');
+  } else {
+    setModelCatalog([], true);
+    const detail = apiSetupError(response.error.code, response.error.message, base);
+    if (!['API_ENDPOINT_INVALID', 'INVALID_RESPONSE', 'NETWORK_ERROR', 'REQUEST_TIMEOUT'].includes(response.error.code)) {
+      throw new Error(detail);
+    }
+    message = msg`未能读取模型列表。请核对接口地址；若服务商不提供模型列表，可手动填写模型 ID 后保存或测试。${detail}`;
+  }
+  showOnboardingStep(2, true);
+  setOnboardingStatus(message, !response.ok);
+}
+
+onboardingNext.addEventListener('click', async () => {
+  onboardingNext.disabled = true;
+  onboardingTest.disabled = true;
+  try {
+    if (onboardingComplete) {
+      onboardingDialog.close();
+      if (requestedFocusDeferred) await applyRequestedSettingsFocus();
+    } else if (onboardingStep === 1) {
+      await readOnboardingModels();
+    } else {
+      await finishOnboarding(Boolean(activeSettingsRecovery));
+    }
+  } catch (error) {
+    if (error instanceof StaleWizardInputError) {
+      if (onboardingDialog.open) setOnboardingStatus(t('输入或步骤已变化，请核对后继续。'), true);
+      return;
+    }
+    setOnboardingStatus(error instanceof Error ? error.message : t('首次设置失败。'), true);
+  } finally {
+    onboardingNext.disabled = false;
+    onboardingTest.disabled = false;
+  }
+});
 
 apiBaseUrl.addEventListener('beforeinput',()=>{if(connectionProvider!=='custom')rememberConnectionDraft()});
 apiBaseUrl.addEventListener('input',()=>{setModelCatalog([]);apiPreset.value='custom';connectionProvider='custom';refreshKeyOriginNotice(false);connectionSummary.hidden=true;refreshProviderHint();void refreshKeyState();void refreshApiPermissionState()});generalPageMode.addEventListener('change',refreshPageModeFields);
@@ -1823,23 +1918,65 @@ async function callModels():Promise<void>{
   const configuration=await persistConnectedApiConfiguration(savedMessage,submission);
   if(configuration.current){textConnectionState.textContent=t(diagnostic.data.chatCompletion?'本次测试通过':'未通过测试');await completeSettingsRecovery({text:true,vision:Boolean(vision.model)&&!vision.preserved},configuration.revision)}
 }
+async function loadModelsOnly():Promise<void>{
+  const submission=connectionSnapshot();
+  const apiKey=apiKeyInput.value.trim();
+  if(!apiKey&&!await hasApiKey(currentProfileId))throw new Error('请先填写 API Key，再读取可选模型。');
+  assertConnectionCurrent(submission);
+  const base=currentApiBaseUrl();
+  await requestApiAccess(base);
+  assertConnectionCurrent(submission);
+  setModelCatalog([]);
+  setStatus(t('正在读取可用模型…'),false,true);
+  const response=await browser.runtime.sendMessage({type:'LIST_API_MODELS',payload:{apiBaseUrl:base,profileId:currentProfileId,...(apiKey?{apiKey}:{})}} satisfies RuntimeMessage) as ModelListResponse;
+  assertConnectionCurrent(submission);
+  if(!response.ok){
+    setStatus(apiSetupError(response.error.code,response.error.message,base),true);
+    return;
+  }
+  setModelCatalog(response.data.models);
+  const choices=translationModelChoices(response.data.models);
+  if(!choices.length){
+    setStatus(t('接口未返回可选文字模型，可直接手动填写模型 ID。'));
+    modelInput.focus();
+    return;
+  }
+  if(!modelInput.value.trim()){
+    const suggested=recommendedTextModel(response.data.models);
+    if(suggested){modelInput.value=suggested;updateCurrentProfile();setDirty()}
+  }
+  const familyCount=new Set(choices.map(modelFamily)).size;
+  setStatus(
+    familyCount>=2
+      ? msg`已读取 ${choices.length} 个可选模型（含 ${familyCount} 个模型系列），请选择模型后测试并保存。`
+      : msg`已读取 ${choices.length} 个可选模型，请选择模型后测试并保存。`,
+  );
+  settingsModelPicker.open();
+}
+loadModelsOnlyButton.addEventListener('click',()=>{
+  if(loadModelsOnlyButton.disabled||refreshModelsButton.disabled||testButton.disabled)return;
+  loadModelsOnlyButton.disabled=true;refreshModelsButton.disabled=true;testButton.disabled=true;
+  void loadModelsOnly().catch((error:unknown)=>{
+    setStatus(error instanceof Error?error.message:runtimeConnectionErrorMessage(error),true);
+  }).finally(()=>{loadModelsOnlyButton.disabled=false;refreshModelsButton.disabled=false;testButton.disabled=false});
+});
 refreshModelsButton.addEventListener('click',()=>{
-  if(refreshModelsButton.disabled||testButton.disabled)return;
+  if(refreshModelsButton.disabled||testButton.disabled||loadModelsOnlyButton.disabled)return;
   const initial=connectionSnapshot();
-  refreshModelsButton.disabled=true;testButton.disabled=true;
+  refreshModelsButton.disabled=true;testButton.disabled=true;loadModelsOnlyButton.disabled=true;
   textConnectionState.textContent=t('正在测试');
   void callModels().catch((error:unknown)=>{
     textConnectionState.textContent=t(connectionMatches(initial)?'未通过测试':'有更改 · 未验证');
     setStatus(error instanceof Error?error.message:runtimeConnectionErrorMessage(error),true);
-  }).finally(()=>{refreshModelsButton.disabled=false;testButton.disabled=false});
+  }).finally(()=>{refreshModelsButton.disabled=false;testButton.disabled=false;loadModelsOnlyButton.disabled=false});
 });
 
 testButton.addEventListener('click',()=>{
-  if(testButton.disabled||refreshModelsButton.disabled)return;
+  if(testButton.disabled||refreshModelsButton.disabled||loadModelsOnlyButton.disabled)return;
   const model=modelInput.value.trim();
   if(!model){textConnectionState.textContent=t('待完善');setStatus(t('请先填写模型名称。'),true);return}
   const initial=connectionSnapshot();
-  testButton.disabled=true;refreshModelsButton.disabled=true;
+  testButton.disabled=true;refreshModelsButton.disabled=true;loadModelsOnlyButton.disabled=true;
   textConnectionState.textContent=t('正在测试');
   void(async()=>{
     const submission=connectionSnapshot();
@@ -1855,7 +1992,7 @@ testButton.addEventListener('click',()=>{
     if(!response.ok){textConnectionState.textContent=t('未通过测试');setStatus(apiSetupError(response.error.code,response.error.message,base),true);return}
     const configuration=await persistConnectedApiConfiguration(msg`连接成功并已保存；示例翻译：${response.data.sampleTranslation}`,submission);
     if(configuration.current){textConnectionState.textContent=t('本次测试通过');await completeSettingsRecovery({text:true,vision:false},configuration.revision)}
-  })().catch((error:unknown)=>{textConnectionState.textContent=t(connectionMatches(initial)?'未通过测试':'有更改 · 未验证');setStatus(error instanceof Error?error.message:runtimeConnectionErrorMessage(error),true)}).finally(()=>{testButton.disabled=false;refreshModelsButton.disabled=false});
+  })().catch((error:unknown)=>{textConnectionState.textContent=t(connectionMatches(initial)?'未通过测试':'有更改 · 未验证');setStatus(error instanceof Error?error.message:runtimeConnectionErrorMessage(error),true)}).finally(()=>{testButton.disabled=false;refreshModelsButton.disabled=false;loadModelsOnlyButton.disabled=false});
 });
 
 testVisionCapabilityButton.addEventListener('click',()=>{void(async()=>{
@@ -1951,6 +2088,10 @@ async function applyRequestedSettingsFocus():Promise<void>{
   if(focus==='storage'){
     showSettingsSection('storage');
     await refreshRetainedStorageSummary();
+    if (vocabularyTarget) {
+      await vocabularyBook.reveal(vocabularyTarget);
+      return;
+    }
     retainedStorageTitle.scrollIntoView({block:'start'});
     queueMicrotask(()=>retainedLibrarySearch.focus());
     return;

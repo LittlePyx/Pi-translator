@@ -34,29 +34,43 @@
       <div class="onboarding-shell">
         <header class="onboarding-header">
           <img src="/brand/pi_logo.png" alt="">
-          <div>
-            <span data-i18n-parts="[[0,&quot;首次设置&quot;]]">首次设置</span>
-            <h2 data-i18n-parts="[[0,&quot;三步开始使用 Pi Translator&quot;]]" id="onboarding-title">三步开始使用 Pi Translator</h2>
-          </div>
+          <h2 id="onboarding-title" data-i18n-parts='[[0,"配置翻译 API"]]'>配置翻译 API</h2>
         </header>
         <div data-i18n-aria-label="设置进度" class="onboarding-progress" aria-label="设置进度">
-          <span data-onboarding-dot="1" data-i18n-parts='[[0,"用途"]]'>用途</span>
-          <i></i>
-          <span data-onboarding-dot="2" data-i18n-parts='[[0,"接口"]]'>接口</span>
-          <i></i>
-          <span data-onboarding-dot="3" data-i18n-parts='[[0,"模型"]]'>模型</span>
+          <span data-onboarding-dot="1" data-i18n-parts='[[0,"连接翻译服务"]]'>连接翻译服务</span>
+          <span data-onboarding-dot="2" data-i18n-parts='[[0,"选择模型"]]'>选择模型</span>
         </div>
         <div class="onboarding-body">
         <section class="onboarding-step" data-onboarding-step="1">
-          <h3 data-i18n-parts='[[0,"你想怎样使用？"]]'>你想怎样使用？</h3>
-          <p data-i18n-parts='[[0,"可多选，也可直接下一步。"]]'>可多选，也可直接下一步。</p>
           <div id="onboarding-resume" class="onboarding-resume" hidden>
             <label><span data-i18n-parts='[[0,"上次保存的设置进度"]]'>上次保存的设置进度</span><select id="onboarding-resume-list"></select></label>
             <button id="onboarding-resume-button" type="button" data-i18n-parts='[[0,"继续填写"]]'>继续填写</button>
             <button id="onboarding-resume-remove" type="button" data-i18n-parts='[[0,"删除此进度"]]'>删除此进度</button>
           </div>
-          <details id="onboarding-purpose" class="onboarding-purpose" open>
-            <summary hidden data-i18n-parts='[[0,"用途与领域（可选）"]]'>用途与领域（可选）</summary>
+          <label><span data-i18n-parts="[[0,&quot;服务商&quot;]]">服务商</span><select id="onboarding-preset" autofocus></select></label>
+          <label id="onboarding-base-url-field" hidden>
+            <span>API Base URL</span>
+            <input id="onboarding-base-url" type="text" inputmode="url" spellcheck="false" aria-describedby="onboarding-key-hint" placeholder="https://example.com/v1">
+          </label>
+          <div class="onboarding-key-field">
+            <div class="field-heading">
+              <label for="onboarding-api-key">API Key</label>
+              <button data-i18n-parts='[[0,"获取 Key ↗"]]' id="onboarding-open-key-page" class="provider-key-link text-button" type="button" hidden>获取 Key ↗</button>
+            </div>
+            <span class="key-input-wrap">
+              <input data-i18n-placeholder="粘贴该服务商签发的 Key" id="onboarding-api-key" type="password" autocomplete="off" aria-describedby="onboarding-key-error onboarding-key-hint" placeholder="粘贴该服务商签发的 Key">
+              <button id="onboarding-toggle-key-visibility" class="key-visibility-toggle text-button" type="button" aria-pressed="false" aria-label="显示 API Key" data-i18n-aria-label="显示 API Key" data-i18n-parts='[[0,"显示"]]'>显示</button>
+            </span>
+            <p id="onboarding-key-error" class="inline-setup-error" role="alert" hidden></p>
+            <button id="onboarding-confirm-key-origin" class="text-button" type="button" hidden data-i18n-parts='[[0,"确认此 Key 用于当前地址"]]'>确认此 Key 用于当前地址</button>
+          </div>
+          <small id="onboarding-key-hint"></small>
+          <label class="check-row compact-check">
+            <input id="onboarding-persist-key" type="checkbox" checked>
+            <span data-i18n-parts='[[0,"关闭浏览器后仍保留 Key"]]'>关闭浏览器后仍保留 Key</span>
+          </label>
+          <details id="onboarding-purpose" class="onboarding-purpose">
+            <summary data-i18n-parts='[[0,"用途与领域（可选）"]]'>用途与领域（可选）</summary>
             <div class="onboarding-purpose-body">
               <div class="purpose-choices">
                 <label><input type="checkbox" name="onboarding-purpose-choice" value="daily"><span data-i18n-parts='[[0,"日常页面翻译"]]'>日常页面翻译</span></label>
@@ -72,35 +86,17 @@
           </details>
         </section>
         <section class="onboarding-step" data-onboarding-step="2" hidden>
-          <h3 data-i18n-parts='[[0,"连接翻译服务"]]'>连接翻译服务</h3>
-          <label><span data-i18n-parts="[[0,&quot;服务商&quot;]]">服务商</span><select id="onboarding-preset"></select></label>
-          <label>
-            <span>API Key</span>
-            <span class="key-input-wrap">
-              <input data-i18n-placeholder="只保存在浏览器扩展存储中" id="onboarding-api-key" type="password" autocomplete="off" aria-describedby="onboarding-key-error onboarding-key-hint" placeholder="只保存在浏览器扩展存储中">
-              <button id="onboarding-toggle-key-visibility" class="key-visibility-toggle text-button" type="button" aria-pressed="false" aria-label="显示 API Key" data-i18n-aria-label="显示 API Key" data-i18n-parts='[[0,"显示"]]'>显示</button>
-            </span>
-          </label>
-          <p id="onboarding-key-error" class="inline-setup-error" role="alert" hidden></p>
-          <button id="onboarding-confirm-key-origin" class="text-button" type="button" hidden data-i18n-parts='[[0,"确认此 Key 用于当前地址"]]'>确认此 Key 用于当前地址</button>
-          <button data-i18n-parts="[[0,&quot;前往官方页面获取 API Key ↗&quot;]]" id="onboarding-open-key-page" class="provider-key-link text-button" type="button" hidden>前往官方页面获取 API Key ↗</button>
-          <label id="onboarding-base-url-field" hidden>
-            <span>API Base URL</span>
-            <input id="onboarding-base-url" type="text" inputmode="url" spellcheck="false" aria-describedby="onboarding-key-hint" placeholder="https://example.com/v1">
-          </label>
-          <small id="onboarding-key-hint"></small>
-          <label class="check-row compact-check">
-            <input id="onboarding-persist-key" type="checkbox" checked>
-            <span data-i18n-parts='[[0,"关闭浏览器后仍保留 Key"]]'>关闭浏览器后仍保留 Key</span>
-          </label>
-        </section>
-        <section class="onboarding-step" data-onboarding-step="3" hidden>
-          <h3 data-i18n-parts="[[0,&quot;确认模型&quot;]]">确认模型</h3>
           <div class="field-heading">
             <label data-i18n-parts="[[0,&quot;模型名称&quot;]]" for="onboarding-model">模型名称</label>
             <select data-i18n-aria-label="筛选首次设置模型系列" id="onboarding-model-family" class="model-family-select" aria-label="筛选首次设置模型系列" hidden></select>
           </div>
-          <input data-i18n-placeholder="选择接口返回的模型，或输入模型 ID" id="onboarding-model" type="text" list="onboarding-model-list" spellcheck="false" aria-describedby="onboarding-model-error onboarding-model-catalog-status" placeholder="选择接口返回的模型，或输入模型 ID">
+          <div id="onboarding-model-picker" class="model-picker-wrap">
+            <div class="model-picker-input-row">
+              <input data-i18n-placeholder="选择接口返回的模型，或输入模型 ID" id="onboarding-model" type="text" autocomplete="off" spellcheck="false" aria-describedby="onboarding-model-error onboarding-model-catalog-status" placeholder="选择接口返回的模型，或输入模型 ID">
+              <button id="onboarding-model-toggle" class="model-picker-toggle" type="button" aria-expanded="false" hidden></button>
+            </div>
+            <div id="onboarding-model-panel" class="model-picker-panel" hidden></div>
+          </div>
           <p id="onboarding-model-error" class="inline-setup-error" role="alert" hidden></p>
           <datalist id="onboarding-model-list"></datalist>
           <small data-i18n-parts="[[0,&quot;输入服务商提供的模型 ID，或连接后选择。&quot;]]" id="onboarding-model-catalog-status">输入服务商提供的模型 ID，或连接后选择。</small>
@@ -109,8 +105,8 @@
             <span id="onboarding-sync-vision-label" data-i18n-parts='[[0,"同时用于公式与图像框选"]]'>同时用于公式与图像框选</span>
           </label>
           <div class="onboarding-test-row">
-            <button id="onboarding-test" type="button" data-i18n-parts='[[0,"测试翻译并保存"]]'>测试翻译并保存</button>
-            <small data-i18n-parts='[[0,"测试会发送一句短示例，可能产生少量费用。"]]' class="onboarding-vision-note">测试会发送一句短示例，可能产生少量费用。</small>
+            <button id="onboarding-test" type="button" aria-describedby="onboarding-test-usage" data-i18n-parts='[[0,"测试翻译并保存"]]'>测试翻译并保存</button>
+            <small id="onboarding-test-usage" data-i18n-parts='[[0,"发送一句示例，可能产生费用。"]]' class="onboarding-vision-note">发送一句示例，可能产生费用。</small>
           </div>
         </section>
         <section id="onboarding-success" class="onboarding-step onboarding-success" hidden>
@@ -150,7 +146,7 @@
           </div>
           <div class="onboarding-step-actions">
           <button data-i18n-parts="[[0,&quot;上一步&quot;]]" id="onboarding-back" type="button" hidden>上一步</button>
-          <button data-i18n-parts="[[0,&quot;下一步&quot;]]" id="onboarding-next" class="primary" type="button">下一步</button>
+          <button data-i18n-parts='[[0,"连接并读取模型"]]' id="onboarding-next" class="primary" type="button">连接并读取模型</button>
           </div>
         </footer>
       </div>
@@ -262,8 +258,14 @@
               <div class="connection-step">
                 <span class="connection-step-number">03</span>
                 <div class="connection-step-body">
-                  <div class="field-heading"><label data-i18n-parts="[[0,&quot;翻译模型&quot;]]" for="model">翻译模型</label><select data-i18n-aria-label="筛选模型系列" id="model-family" class="model-family-select" aria-label="筛选模型系列" hidden></select></div>
-                  <input data-i18n-placeholder="连接后选择，或手动填写模型 ID" id="model" type="text" list="model-list" spellcheck="false" placeholder="连接后选择，或手动填写模型 ID">
+                  <div class="field-heading"><label data-i18n-parts="[[0,&quot;翻译模型&quot;]]" for="model">翻译模型</label><div class="field-heading-actions"><select data-i18n-aria-label="筛选模型系列" id="model-family" class="model-family-select" aria-label="筛选模型系列" hidden></select><button data-i18n-parts="[[0,&quot;读取列表&quot;]]" id="load-models-only" class="text-button model-load-button" type="button">读取列表</button></div></div>
+                  <div id="model-picker" class="model-picker-wrap">
+                    <div class="model-picker-input-row">
+                      <input data-i18n-placeholder="连接后选择，或手动填写模型 ID" id="model" type="text" autocomplete="off" spellcheck="false" placeholder="连接后选择，或手动填写模型 ID">
+                      <button id="model-picker-toggle" class="model-picker-toggle" type="button" aria-expanded="false" hidden></button>
+                    </div>
+                    <div id="model-picker-panel" class="model-picker-panel" hidden></div>
+                  </div>
                   <datalist id="model-list"></datalist>
                   <small data-i18n-parts="[[0,&quot;输入服务商提供的模型 ID，或连接后选择。&quot;]]" id="model-catalog-status">输入服务商提供的模型 ID，或连接后选择。</small>
                   <button data-i18n-parts="[[0,&quot;测试并保存&quot;]]" id="refresh-models" class="connect-model-button" type="button">测试并保存</button>

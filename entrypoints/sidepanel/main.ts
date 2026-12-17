@@ -6,10 +6,12 @@ import {openPassageExplanation,resultPassageInput} from '../../ui/passage-explan
 import {bindActionHints} from '../../ui/action-feedback';
 import {bindActionGuide} from '../../ui/action-guide';
 import {bindQuickLookupBox} from '../../ui/quick-lookup-box';
-import {isVocabularyWordSaved,toggleVocabularyEntry} from '../../core/dictionary/vocabulary-repository';
+import {bindVocabularyButton, dismissVocabularyChoices, releaseVocabularyButton} from '../../ui/vocabulary-button';
+import {safeWordSourceUrl,type SaveVocabularyInput} from '../../core/dictionary/vocabulary-repository';
 import { bindAnchoredMenus } from '../../ui/anchored-menu';
 import {correctionTermSuggestions,deduplicateCorrectionTerms} from '../../core/translation/correction-term-suggestions';
 import {renderCorrectionTermSuggestions,renderCorrectionTermReadFailure,watchCorrectionTerms} from '../../ui/correction-term-suggestions';
+import {SIDEBAR_EDIT_PORT} from '../../core/messaging/messages';
 import type {
   OpenOptionsPageResponse,
   BilingualPageExportResponse,
@@ -43,7 +45,9 @@ import {
   createLatestRequestGate,
   isSamePdfSidePanelSession,
 } from '../../core/pdf/sidepanel-session';
-import { getSettings } from '../../core/settings/repository';
+import type { TextApiState } from '../../core/settings/text-api-state';
+import { readTextApiState } from '../../ui/text-api-state';
+import { API_KEYS_STORAGE_KEY, getSettings } from '../../core/settings/repository';
 import {
   isInjectableWebUrl,
   isOverleafProjectUrl,
@@ -65,7 +69,7 @@ import {
   type TranslationProgressStage,
 } from '../../ui/translation-progress-feedback';
 import { normalizeLatexForClipboard } from '../../ui/latex-copy';
-import { translationCompletionStatus } from '../../ui/translation-timing';
+import { translationCompletionStatus, lookupSourceLabel, isPersonalLookup } from '../../ui/translation-timing';
 import {
   applyManualCorrection,
   createManualCorrectionDraft,
@@ -73,7 +77,7 @@ import {
   ManualCorrectionError,
   type ManualCorrectionEdit,
 } from '../../core/translation/manual-correction';
-import { normalizedSpeechLanguage, selectLocalSpeechVoice } from '../../ui/local-speech';
+import { lookupSpeechLanguage, selectLocalSpeechVoice } from '../../ui/local-speech';
 import {
   getTranslationHistory,
   TRANSLATION_HISTORY_STORAGE_KEY,
@@ -123,6 +127,30 @@ const emptyState = element<HTMLElement>('empty-state');
 const emptyTitle = element<HTMLElement>('empty-title');
 const emptyDescription = element<HTMLElement>('empty-description');
 const emptyAction = element<HTMLButtonElement>('empty-action');
+const emptySetup = element<HTMLButtonElement>('empty-setup');
+let setupRevision = 0;
+let textApiState: TextApiState | undefined;
+
+function syncLookupSetup(session: PdfSidePanelSession | null | undefined) {
+  const ready = textApiState === 'ready';
+  lookupSetup.hidden = !session?.result?.offlineFallback || (ready && viewingWebHistory);
+  lookupSetup.disabled = ready && (targetLanguagePending || session?.status !== 'complete' ||
+    translationText.classList.contains('correction-mode'));
+  lookupSetup.textContent = ready ? t('用 API 翻译') : textApiState === 'api-permission' ? t('授权接口') : t('配置 API');
+}
+
+async function syncSetupActions() {
+  const revision = ++setupRevision;
+  const access = await readTextApiState();
+  if (revision !== setupRevision || !access) return;
+  textApiState = access;
+  emptySetup.hidden = access === 'ready';
+  emptySetup.textContent = access === 'api-permission' ? t('授权接口') : t('配置翻译 API');
+  syncLookupSetup(currentSession);
+  if (!currentSession && emptyContext.kind === 'web') {
+    emptyTitle.textContent = access !== 'ready' ? t('网页划词翻译') : t('浏览器侧栏已就绪');
+  }
+}
 const emptyStatus = element<HTMLElement>('empty-status');
 const appSubtitle = element<HTMLElement>('app-subtitle');
 const appHeader = document.querySelector<HTMLElement>('.app-header')!;
@@ -132,6 +160,10 @@ const startWebRegion = element<HTMLButtonElement>('start-web-region');
 const startWebRegionLabel = element<HTMLElement>('start-web-region-label');
 const bilingualPageControl = element<HTMLElement>('bilingual-page-control');
 const bilingualPageStatus = element<HTMLElement>('bilingual-page-status');
+const bilingualReview = document.createElement('button');
+bilingualReview.id = 'bilingual-page-review';
+bilingualReview.type = 'button';
+const translatedPrefix = document.createTextNode('');
 const bilingualPageProgress = element<HTMLElement>('bilingual-page-progress');
 const bilingualPageRetention = element<HTMLElement>('bilingual-page-retention');
 const bilingualPageRetentionStatus = element<HTMLElement>('bilingual-page-retention-status');
@@ -139,6 +171,7 @@ const bilingualPageRetentionManage = element<HTMLButtonElement>('bilingual-page-
 const bilingualPageRetentionToggle = element<HTMLInputElement>('bilingual-page-retention-toggle');
 const bilingualPagePrimary = element<HTMLButtonElement>('bilingual-page-primary');
 const bilingualPageScope = element<HTMLButtonElement>('bilingual-page-scope');
+const bilingualPageInspect = element<HTMLButtonElement>('bilingual-page-inspect');
 const bilingualPageDisplayControl = element<HTMLElement>('bilingual-page-display-control');
 const bilingualPageDisplay = element<HTMLSelectElement>('bilingual-page-display');
 const bilingualPageStyle = element<HTMLSelectElement>('bilingual-page-style');
@@ -218,6 +251,7 @@ const nativePdfReaderTip = element<HTMLElement>('native-pdf-reader-tip');
 const nativePdfReaderTipDismiss = element<HTMLButtonElement>('native-pdf-reader-tip-dismiss');
 const webSidebarSwitch = element<HTMLButtonElement>('web-sidebar-switch');
 const openSettings = element<HTMLButtonElement>('open-settings');
+const lookupSetup = element<HTMLButtonElement>('lookup-setup');
 const errorSettings = element<HTMLButtonElement>('error-settings');
 const pdfAccessAlert = element<HTMLElement>('pdf-access-alert');
 const pdfAccessTitle = element<HTMLElement>('pdf-access-title');
@@ -359,9 +393,9 @@ function historicalWebSession(entry: TranslationHistoryEntry): PdfSidePanelSessi
 function syncWebHistoryNavigation(session: PdfSidePanelSession | undefined): void {
   const history = webNavigationHistory();
   const index = session?.sourceKind === 'web' && session.status === 'complete'
-    ? history.findIndex((entry) => entry.requestId === session.requestId)
+    ? history.findIndex((entry) => entry.requestId === (session.result?.requestId ?? session.requestId))
     : -1;
-  const visible = index >= 0 && history.length > 1;
+  const visible = index >= 0 && history.length > 1 && !translationText.classList.contains('correction-mode');
   webHistoryNavigation.hidden = !visible;
   if (!visible) return;
   webHistoryIndex = index;
@@ -377,6 +411,7 @@ function syncWebHistoryNavigation(session: PdfSidePanelSession | undefined): voi
 }
 
 function showWebHistoryEntry(index: number): void {
+  if (translationText.classList.contains('correction-mode')) return;
   const history = webNavigationHistory();
   const entry = history[index];
   if (!entry || !latestWebSession) return;
@@ -389,11 +424,8 @@ function showWebHistoryEntry(index: number): void {
   render(session, 'restore');
 }
 
-async function refreshWebHistory(tabId: number): Promise<void> {
+async function refreshWebHistory(tabId: number, refreshView = false): Promise<void> {
   const revision = ++webHistoryLoadRevision;
-  const viewedRequestId = currentSession?.sourceKind === 'web'
-    ? currentSession.requestId
-    : undefined;
   const history = await getTranslationHistory(tabId);
   if (revision !== webHistoryLoadRevision || activeTabId !== tabId) return;
   webHistory = history.slice(0, webHistoryLimit);
@@ -404,13 +436,29 @@ async function refreshWebHistory(tabId: number): Promise<void> {
     return;
   }
   const navigation = webNavigationHistory();
+  // Read the visible result after the await. A correction or an undo gets a
+  // fresh result ID, but keeps the same selection and session ID.
+  const viewedRequestId = currentSession?.sourceKind === 'web'
+    ? currentSession.result?.requestId ?? currentSession.requestId
+    : undefined;
   const preservedIndex = viewedRequestId
     ? navigation.findIndex((entry) => entry.requestId === viewedRequestId)
     : -1;
+  if (!refreshView && preservedIndex >= 0 && viewingWebHistory === (preservedIndex > 0)) {
+    // Refreshing the counter must not replace the text while it is being read.
+    syncWebHistoryNavigation(currentSession);
+    return;
+  }
   showWebHistoryEntry(preservedIndex >= 0 ? preservedIndex : 0);
 }
 
 function renderIncomingSession(session: PdfSidePanelSession | null | undefined): void {
+  if (translationText.classList.contains('correction-mode')) {
+    // A result already in flight, or requested explicitly, can still arrive.
+    // Keep the editor bound to its original request until save or cancel.
+    if (session) deferredSession = session;
+    return;
+  }
   if (session?.sourceKind === 'web') {
     latestWebSession = session;
     webHistoryIndex = 0;
@@ -435,7 +483,8 @@ function stopSpeaking(): void {
 function renderLexicalLookup(session: PdfSidePanelSession): void {
   const result = session.result;
   const lookup = result?.lexicalLookup;
-  translationHeading.textContent = lookup ? t('当前语境') : t('译文');
+  translationHeading.textContent = result && (lookup || result.offlineFallback) ? lookupSourceLabel(result) : t('译文');
+  syncLookupSetup(session);
   lexicalLookup.hidden = !lookup;
   if (!lookup) {
     lexicalDetails.hidden = true;
@@ -453,15 +502,20 @@ function renderLexicalLookup(session: PdfSidePanelSession): void {
   lexicalPartOfSpeech.hidden = !lookup.partOfSpeech;
   speakSource.hidden = typeof window.speechSynthesis === 'undefined' ||
     typeof SpeechSynthesisUtterance === 'undefined';
-  const syncSidepanelVocab = (saved: boolean) => {
-    saveVocabularyWord.textContent = saved ? `★ ${t('已收藏')}` : `☆ ${t('生词本')}`;
-    saveVocabularyWord.classList.toggle('active', saved);
-    saveVocabularyWord.setAttribute('aria-pressed', String(saved));
-  };
-  syncSidepanelVocab(false);
-  void isVocabularyWordSaved(result.originalText).then((saved) => {
-    if (currentSession?.requestId === session.requestId) syncSidepanelVocab(saved);
-  }).catch(() => undefined);
+  bindVocabularyButton(saveVocabularyWord,{
+    word:result.originalText,meaning:result.translatedText,pronunciation:lookup.pronunciation,
+    partOfSpeech:lookup.partOfSpeech,sourceTitle:session.sourceLabel,sourceUrl:safeWordSourceUrl(session.pageUrl),
+    ...(result.documentId ? {documentId:result.documentId} : {}),
+    ...(isSupportedTargetLanguage(result.targetLanguage) ? {targetLanguage:result.targetLanguage} : {}),
+  },message=>setStatus(message),async()=>{
+    if(session.sourceKind!=='web'||!safeWordSourceUrl(session.pageUrl))return {};
+    // Only request a quote on an explicit save, from the tab that produced this result.
+    const reply=await browser.tabs.sendMessage(session.tabId,{
+      type:'GET_VOCABULARY_SOURCE_IN_TAB',
+      payload:{requestId:result.requestId,pageUrl:session.pageUrl,word:result.originalText},
+    } satisfies RuntimeMessage).catch(()=>undefined) as RuntimeResponse<Partial<SaveVocabularyInput>>|undefined;
+    return reply?.ok?reply.data:{};
+  });
   const primary = result.translatedText.trim().replace(/\s+/gu, ' ').toLocaleLowerCase();
   const senses = lookup.senses.filter((sense) => (
     sense.meaning.trim().replace(/\s+/gu, ' ').toLocaleLowerCase() !== primary
@@ -469,7 +523,7 @@ function renderLexicalLookup(session: PdfSidePanelSession): void {
   lexicalDetails.hidden = !senses.length;
   lexicalSummary.textContent = msg`补充释义（${senses.length}）`;
   if (lexicalDetails.dataset.requestId !== result.requestId) {
-    lexicalDetails.open = primary === result.originalText.trim().replace(/\s+/gu, ' ').toLocaleLowerCase();
+    lexicalDetails.open = !isPersonalLookup(result) && primary === result.originalText.trim().replace(/\s+/gu, ' ').toLocaleLowerCase();
     lexicalDetails.dataset.requestId = result.requestId;
   }
   lexicalSenses.replaceChildren(...senses.map((sense) => {
@@ -538,7 +592,7 @@ function showEmptyContext(context: SidePanelEmptyContext): void {
   }
   if (context.kind === 'web') {
     appSubtitle.textContent = t('网页划词翻译');
-    emptyTitle.textContent = t('浏览器侧栏已就绪');
+    emptyTitle.textContent = textApiState && textApiState !== 'ready' ? t('网页划词翻译') : t('浏览器侧栏已就绪');
     emptyDescription.textContent = webContinuousTranslationDescription();
     emptyAction.textContent = t('改用网页浮动侧栏');
     return;
@@ -695,7 +749,7 @@ function settingsRecoveryRequest(
 }
 
 function syncWebRegionAction(available: boolean): void {
-  startWebRegion.hidden = !available;
+  startWebRegion.hidden = !available || translationText.classList.contains('correction-mode');
   if (webRegionStartPending) return;
   if (available) {
     startWebRegionLabel.textContent = webCapturePermissionRecoveryPending
@@ -724,7 +778,7 @@ function webContinuousTranslationDescription(): string {
 }
 
 function syncContinuousTranslationControl(available: boolean): void {
-  continuousTranslationToggle.hidden = !available;
+  continuousTranslationToggle.hidden = !available || translationText.classList.contains('correction-mode');
   continuousTranslationToggle.disabled = continuousTranslationPending;
   continuousTranslationToggle.classList.toggle('paused', continuousTranslationPaused);
   continuousTranslationToggle.setAttribute('aria-pressed', String(continuousTranslationPaused));
@@ -783,6 +837,7 @@ async function setCurrentContinuousTranslationPaused(paused: boolean): Promise<v
 
 function bilingualPageAvailable(): boolean {
   return Boolean(
+    !translationText.classList.contains('correction-mode') &&
     activeTabId !== undefined &&
     activeTabUrl &&
     bilingualPageFeatureEnabled &&
@@ -840,7 +895,7 @@ function syncBilingualPageControl(): void {
   const restoredPrefix = state.restored
     ? msg`${state.restoredFrom === 'local' ? t('已从本机恢复') : t('已恢复')} ${state.restored} 段 · `
     : '';
-  bilingualPageStatus.textContent = restoredPrefix + (state.phase === 'preview'
+  const statusText = restoredPrefix + (state.phase === 'preview'
     ? msg`发现 ${state.total} 段 · 预计约 ${state.estimatedBatchCount ?? 0} 次批量请求 · 确认前不会调用接口`
     : state.phase === 'running'
       ? msg`已翻译 ${state.translated} · 待处理 ${pendingCount} · 共发现 ${state.total}${state.contentTruncated ? t(' · 页面仍有后续正文') : ''}${state.failed ? msg` · ${state.failed} 段待重试` : ''} · 全文翻译中`
@@ -855,10 +910,24 @@ function syncBilingualPageControl(): void {
               ? msg`已完成 ${state.translated}/${state.total} 段 · ${state.failed} 段待重试`
               : state.contentTruncated
                 ? msg`已完成已识别的 ${state.translated} 段 · 页面仍有后续正文`
-                : msg`已完成 ${state.translated}/${state.total} 段`
+                : state.reviewCount
+                  ? msg`已译 ${state.translated} 段 · ${state.reviewCount} 段待检查`
+                  : msg`已完成 ${state.translated}/${state.total} 段`
             : state.phase === 'error'
               ? state.message ?? msg`中断于 ${state.translated}/${state.total} 段`
               : t('在原段落下方渐进显示译文'));
+  if (state.reviewCount && state.phase === 'complete' && !state.translationsHidden && !state.failed && !state.contentTruncated) {
+    const prefix = msg`已译 ${state.translated} 段 · `;
+    const label = msg`${state.reviewCount} 段待检查`;
+    if (translatedPrefix.data !== prefix) translatedPrefix.data = prefix;
+    if (bilingualReview.textContent !== label) bilingualReview.textContent = label;
+    bilingualReview.disabled = bilingualPagePending || !!pendingBilingualPageLanguageSwitch;
+    if (bilingualReview.parentElement !== bilingualPageStatus) bilingualPageStatus.replaceChildren(translatedPrefix,bilingualReview);
+  } else if (!state.total && state.phase === 'complete') {
+    bilingualPageStatus.textContent = t('等待正文加载');
+  } else if (bilingualReview.isConnected || bilingualPageStatus.textContent !== statusText) {
+    bilingualPageStatus.textContent = statusText;
+  }
   bilingualPagePrimary.textContent = bilingualPagePending
     ? t('稍候…')
     : state.pauseReason === 'interactive'
@@ -878,8 +947,10 @@ function syncBilingualPageControl(): void {
   bilingualPagePrimary.disabled = bilingualPagePending || state.pauseReason === 'interactive';
   bilingualPageScope.hidden = state.phase !== 'preview';
   bilingualPageScope.disabled = bilingualPagePending;
+  bilingualPageInspect.disabled = bilingualPagePending || !!pendingBilingualPageLanguageSwitch;
+  bilingualPageInspect.hidden = state.total === 0;
   bilingualPageDisplay.value = bilingualPageDisplayMode(state);
-  bilingualPageDisplayControl.hidden = state.phase === 'idle' || state.translated === 0;
+  bilingualPageDisplayControl.hidden = state.phase === 'idle' || state.translated === 0 && !state.reviewCount;
   bilingualPageDisplay.disabled = bilingualPagePending || state.pauseReason === 'interactive';
   bilingualPageStyle.value = normalizeBilingualPageStyle(state.translationStyle);
   bilingualPageStyle.disabled = bilingualPagePending || state.pauseReason === 'interactive';
@@ -1036,7 +1107,7 @@ async function updateBilingualPage(
     if (isSupportedTargetLanguage(response.data.state.targetLanguage)) {
       bilingualPagePreferredTargetLanguage = response.data.state.targetLanguage;
     }
-    pendingBilingualPageLanguageSwitch = undefined;
+    if (action !== 'inspect-paragraph' && action !== 'inspect-changes') pendingBilingualPageLanguageSwitch = undefined;
   } catch (error) {
     if (activeTabId !== tabId) return;
     bilingualPageState = {
@@ -1077,6 +1148,7 @@ function syncTargetLanguageControl(
   if (!session) {
     targetLanguage.disabled = true;
     targetLanguage.value = defaultTargetLanguage;
+    quickLookup.syncTarget();
     return;
   }
   if (
@@ -1087,6 +1159,7 @@ function syncTargetLanguageControl(
     clearTargetLanguagePending();
   }
   targetLanguage.value = sessionTargetLanguage(session);
+  quickLookup.syncTarget();
   const unavailable = (
     !session.sourceText.trim() ||
     session.status === 'translating' ||
@@ -1094,6 +1167,7 @@ function syncTargetLanguageControl(
     translationText.classList.contains('correction-mode')
   );
   targetLanguage.disabled = targetLanguagePending || unavailable;
+  syncLookupSetup(session);
   targetLanguage.title = viewingWebHistory
     ? t('请先回到最新译文再切换目标语言')
     : session.status === 'translating'
@@ -1103,6 +1177,7 @@ function syncTargetLanguageControl(
 
 async function retranslateCurrentSessionInLanguage(
   requestedLanguage: SupportedTargetLanguage,
+  fromLocalResult = false,
 ): Promise<void> {
   const session = activeSession();
   if (
@@ -1116,12 +1191,15 @@ async function retranslateCurrentSessionInLanguage(
     return;
   }
   const previousLanguage = sessionTargetLanguage(session);
-  if (requestedLanguage === previousLanguage) return;
+  if (fromLocalResult) {
+    if (textApiState !== 'ready' || !session.result?.offlineFallback || requestedLanguage !== previousLanguage ||
+        session.status !== 'complete' || translationText.classList.contains('correction-mode')) return;
+  } else if (requestedLanguage === previousLanguage) return;
 
   targetLanguagePending = true;
   targetLanguagePendingRequestId = session.requestId;
   syncTargetLanguageControl(session);
-  setStatus(msg`正在切换为${supportedTargetLanguageLabel(requestedLanguage)}并重新翻译…`);
+  setStatus(fromLocalResult ? t('正在翻译…') : msg`正在切换为${supportedTargetLanguageLabel(requestedLanguage)}并重新翻译…`);
   let started = false;
   try {
     const response = await browser.runtime.sendMessage({
@@ -1134,7 +1212,7 @@ async function retranslateCurrentSessionInLanguage(
     } satisfies RuntimeMessage) as RuntimeResponse<{ started: true }>;
     if (!response.ok) throw new Error(response.error.message);
     started = true;
-    setStatus(msg`已切换为${supportedTargetLanguageLabel(requestedLanguage)}`);
+    if (!fromLocalResult) setStatus(msg`已切换为${supportedTargetLanguageLabel(requestedLanguage)}`);
     if (
       targetLanguagePending &&
       targetLanguagePendingRequestId === session.requestId
@@ -1148,7 +1226,7 @@ async function retranslateCurrentSessionInLanguage(
     }
   } catch (error) {
     targetLanguage.value = previousLanguage;
-    setStatus(error instanceof Error ? error.message : t('无法切换目标语言'));
+    setStatus(error instanceof Error ? error.message : fromLocalResult ? t('翻译失败') : t('无法切换目标语言'));
   } finally {
     if (!started) {
       clearTargetLanguagePending();
@@ -1529,6 +1607,10 @@ function rememberCurrentReadingPosition(): void {
     position.segmentId = segment.dataset.segmentId;
     position.segmentOffset = segment.getBoundingClientRect().top - bounds.viewportTop;
   }
+  storeReadingPosition(identity, position);
+}
+
+function storeReadingPosition(identity: string, position: SidePanelReadingPosition): void {
   readingPositions.delete(identity);
   readingPositions.set(identity, position);
   while (readingPositions.size > 40) {
@@ -1801,15 +1883,57 @@ async function recoverActivePdfSource(): Promise<string | undefined> {
 }
 
 let correctionTermsController:AbortController|undefined;
+let correctionPort: ReturnType<typeof browser.tabs.connect> | undefined;
+let deferredSession: PdfSidePanelSession | undefined;
+let deferredTab: {tabId: number; windowId: number} | undefined;
+
+function finishCorrection(saved: boolean, anchor: SidePanelReadingPosition | undefined): void {
+  const nextTab = deferredTab, incoming = deferredSession;
+  deferredSession = undefined;
+  deferredTab = undefined;
+  // A saved correction can have a new result ID. Carry the position of the
+  // translation across that ID change, never the scroll offset of the form.
+  const identity = readingIdentity(currentSession);
+  if (anchor && identity) storeReadingPosition(identity, anchor);
+  translationText.classList.remove('correction-mode');
+  syncBilingualPageControl();
+  correctionPort?.disconnect();
+  correctionPort = undefined;
+  if (nextTab) {
+    activateSidebarTab(nextTab);
+    return;
+  }
+  if (incoming && (!saved || incoming.requestId !== currentSession?.requestId)) {
+    renderIncomingSession(incoming);
+    return;
+  }
+  if (saved && latestWebSession?.requestId === currentSession?.requestId) {
+    latestWebSession = currentSession;
+  }
+  render(currentSession, 'restore');
+  queueMicrotask(() => (saved ? undoCorrection : document.querySelector<HTMLElement>('#panel-more > summary'))?.focus({preventScroll:true}));
+}
+
 function render(
   session: PdfSidePanelSession | null | undefined,
   readingIntent: ReadingRenderIntent = 'automatic',
 ): void {
+  if (translationText.classList.contains('correction-mode')) return;
   const previousIdentity = readingIdentity(currentSession);
   const previousComplete = currentSession?.status === 'complete';
   // Capture the previous layout before making its completed status visible again.
-  if (previousComplete) rememberCurrentReadingPosition();
+  if (previousComplete && !translationText.querySelector('.correction-editor')) rememberCurrentReadingPosition();
+  const sameSession = Boolean(session && isSamePdfSidePanelSession(currentSession, session));
+  const nextIdentity = readingIdentity(session);
+  if (sameSession && previousComplete && previousIdentity && nextIdentity
+    && previousIdentity !== nextIdentity && session?.result?.revision?.kind === 'manual') {
+    // The committed undo may be broadcast before the button receives its reply.
+    const position = readingPositions.get(previousIdentity);
+    if (position) storeReadingPosition(nextIdentity, position);
+  }
   delete translationState.dataset.metadata;
+  lookupSetup.hidden = true;
+  releaseVocabularyButton(saveVocabularyWord);
   translationHeading.removeAttribute('title');
   const resolvedReadingIntent = resolveReadingRenderIntent(
     session,
@@ -1823,7 +1947,6 @@ function render(
   const readingPositionAtRender = resolvedReadingIntent === 'restore'
     ? readingPositions.get(readingIdentity(session)!)
     : undefined;
-  const sameSession = Boolean(session && isSamePdfSidePanelSession(currentSession, session));
   if (!sameSession) element<HTMLDetailsElement>('panel-more').open = false;
   openPiReader.hidden = !session;
   const scrollRoot = document.scrollingElement;
@@ -1846,7 +1969,6 @@ function render(
   sourceLayoutFrame = undefined;
   clearCopyFeedback();
   correctionTermsController?.abort();correctionTermsController=undefined;
-  translationText.classList.remove('correction-mode');
   translationText.classList.remove('aligned-view');
   translationViewSwitch.hidden = true;
   sourceSection.hidden = false;
@@ -2165,10 +2287,10 @@ speakSource.addEventListener('click', () => {
     return;
   }
   stopSpeaking();
-  const language = normalizedSpeechLanguage(result.detectedLanguage);
-  const voice = selectLocalSpeechVoice(window.speechSynthesis.getVoices(), language);
+  const language = lookupSpeechLanguage(result.originalText,result.detectedLanguage);
+  const voice = language && selectLocalSpeechVoice(window.speechSynthesis.getVoices(), language);
   if (!voice) {
-    setStatus(t('当前没有可用的本地语音，原文未发送到语音服务'));
+    setStatus(t('未找到可用的本机语音'));
     return;
   }
   activeSpeechRequestId = result.requestId;
@@ -2267,8 +2389,13 @@ async function loadActiveSession(
   // Opening the side panel only to authorize webpage capture must not switch
   // translation surfaces or dismiss the failed region's recovery controls.
   if (nextEmptyContext.kind === 'web' && !capturePermissionRecoveryPending) {
+    // Chromium may recreate the panel when switching tabs or returning from
+    // settings. Mounting a panel is never proof that the user chose to switch
+    // this page away from its floating trigger. Explicit openers signal that
+    // separately, after the corresponding user gesture succeeds.
     void browser.tabs.sendMessage(requestedTabId, {
       type: 'BROWSER_SIDEBAR_ACTIVE',
+      passive: response.ok && response.data.session ? 'resume' : 'tab',
     } satisfies RuntimeMessage).catch(() => undefined);
   }
   if (!response.ok) {
@@ -2299,8 +2426,9 @@ webHistoryNewer.addEventListener('click', () => {
 
 function openCorrectionEditor(): void {
   const session = activeSession();
-  if (!session?.result || session.status !== 'complete') return;
+  if (!session?.result || session.status !== 'complete' || translationText.classList.contains('correction-mode')) return;
   rememberCurrentReadingPosition();
+  const readingAnchor = readingPositions.get(readingIdentity(session)!);
   const sessionResult = session.result;
   const correctionSession = createManualCorrectionSession({
     translatedText: sessionResult.translatedText,
@@ -2423,6 +2551,22 @@ function openCorrectionEditor(): void {
   source.setAttribute('aria-describedby', feedback.id);
   target.setAttribute('aria-describedby', feedback.id);
   translationText.classList.add('correction-mode');
+  syncWebRegionAction(false);
+  syncContinuousTranslationControl(false);
+  syncBilingualPageControl();
+  sessionLoadGate.invalidate();
+  if (session.sourceKind === 'web') {
+    try {
+      const port = browser.tabs.connect(session.tabId, {name: SIDEBAR_EDIT_PORT});
+      correctionPort = port;
+      port.onDisconnect.addListener(() => {
+        // The original page may have navigated or may not have a content script.
+        void browser.runtime.lastError;
+        if (correctionPort === port) correctionPort = undefined;
+      });
+    } catch { /* Preserve the local editor even after a tab has closed. */ }
+  }
+  syncWebHistoryNavigation(session);
   syncNativePdfReaderTip();
   translationText.replaceChildren(panel);
   syncTargetLanguageControl(session);
@@ -2439,8 +2583,7 @@ function openCorrectionEditor(): void {
 
   cancel.addEventListener('click', () => {
     if (!isSamePdfSidePanelSession(currentSession, session)) return;
-    render(currentSession, 'restore');
-    queueMicrotask(() => document.querySelector<HTMLElement>('#panel-more > summary')?.focus());
+    finishCorrection(false, readingAnchor);
   });
   panel.addEventListener('keydown', (event) => {
     if (event.key !== 'Escape') return;
@@ -2610,8 +2753,7 @@ function openCorrectionEditor(): void {
           ? { correctionReceipt: response.data.correctionReceipt }
           : {}),
       };
-      render(currentSession);
-      queueMicrotask(() => undoCorrection.focus());
+      finishCorrection(true, readingAnchor);
     })().catch((error: unknown) => {
       if (!isSamePdfSidePanelSession(currentSession, session)) return;
       panel.removeAttribute('aria-busy');
@@ -2658,14 +2800,19 @@ function undoCurrentCorrection(): void {
         translationCorrectionErrorMessage(response.error.code, response.error.message),
       );
     }
-    const { correctionReceipt: _receipt, ...withoutReceipt } = session;
-    currentSession = {
-      ...withoutReceipt,
-      result: response.data.result,
-      partialText: response.data.result.translatedText,
-    };
-    render(currentSession);
-    queueMicrotask(() => document.querySelector<HTMLElement>('#panel-more > summary')?.focus());
+    if (translationText.classList.contains('correction-mode')) return;
+    if (currentSession.result?.requestId === sessionResult.requestId) {
+      const { correctionReceipt: _receipt, ...withoutReceipt } = session;
+      renderIncomingSession({
+        ...withoutReceipt,
+        result: response.data.result,
+        partialText: response.data.result.translatedText,
+      });
+    } else if (currentSession.result?.requestId !== response.data.result.requestId) {
+      return;
+    }
+    const bounds = readingBounds();
+    const atEnd = bounds && bounds.range > 0 && bounds.bottom - (document.scrollingElement?.scrollTop ?? 0) <= 1;
     const rollbackSkipped = Boolean(response.data.termRollbackSkipped);
     setStatus(
       rollbackSkipped
@@ -2673,7 +2820,17 @@ function undoCurrentCorrection(): void {
         : t('已撤销修正'),
       rollbackSkipped ? 8_000 : 2_200,
     );
+    if (atEnd) {
+      setReadingScrollTop(readingBounds()?.bottom ?? bounds.bottom);
+      updateReadingNavigation();
+    }
+    if (document.activeElement === document.body || document.activeElement === undoCorrection) {
+      document.querySelector<HTMLElement>('#panel-more > summary')?.focus({ preventScroll: true });
+    }
   })().catch((error: unknown) => {
+    if (!isSamePdfSidePanelSession(currentSession, session)
+      || currentSession.result?.requestId !== sessionResult.requestId
+      || translationText.classList.contains('correction-mode')) return;
     correctionUndo.removeAttribute('aria-busy');
     undoCorrection.disabled = false;
     undoCorrection.textContent = t('重试');
@@ -2711,8 +2868,18 @@ function openFullSettings(
 }
 
 openSettings.addEventListener('click', () => openFullSettings());
+const openTextSetup = () => openFullSettings(textApiState === 'api-permission' ? 'api-permission' : 'api');
+lookupSetup.addEventListener('click', () => {
+  if (textApiState !== 'ready') return void openTextSetup();
+  if (currentSession) void retranslateCurrentSessionInLanguage(sessionTargetLanguage(currentSession), true);
+});
+emptySetup.addEventListener('click', openTextSetup);
+browser.permissions.onAdded.addListener(() => { void syncSetupActions(); });
+browser.permissions.onRemoved.addListener(() => { void syncSetupActions(); });
+void syncSetupActions();
 const quickLookup = bindQuickLookupBox({
   host: element<HTMLElement>('quick-lookup-host'),
+  hasSetupAction: () => !emptySetup.hidden && !currentSession,
   getTargetLanguage: () =>
     isSupportedTargetLanguage(targetLanguage.value)
       ? targetLanguage.value
@@ -2720,29 +2887,6 @@ const quickLookup = bindQuickLookupBox({
   onOpenSettings: (focus) => {
     void openFullSettings(focus);
   },
-  isVocabularyWordSaved,
-  onSaveVocabularyWord: (entry) => toggleVocabularyEntry(entry),
-});
-saveVocabularyWord.addEventListener('click', () => {
-  const result = currentSession?.result;
-  const lookup = result?.lexicalLookup;
-  if (!result || !lookup) return;
-  saveVocabularyWord.disabled = true;
-  void toggleVocabularyEntry({
-    word: result.originalText,
-    pronunciation: lookup.pronunciation,
-    partOfSpeech: lookup.partOfSpeech,
-    meaning: result.translatedText,
-    sourceTitle: currentSession?.sourceLabel,
-    sourceUrl: activeTabUrl,
-  }).then((saved) => {
-    saveVocabularyWord.textContent = saved ? `★ ${t('已收藏')}` : `☆ ${t('生词本')}`;
-    saveVocabularyWord.classList.toggle('active', saved);
-    saveVocabularyWord.setAttribute('aria-pressed', String(saved));
-    setStatus(saved ? t('已加入生词本') : t('已从生词本移除'));
-  }).catch(() => undefined).finally(() => {
-    saveVocabularyWord.disabled = false;
-  });
 });
 bilingualPageStyle.addEventListener('change', () => {
   const nextStyle = normalizeBilingualPageStyle(bilingualPageStyle.value);
@@ -2768,6 +2912,14 @@ continuousTranslationToggle.addEventListener('click', () => {
 });
 bilingualPagePrimary.addEventListener('click', () => {
   void updateBilingualPage(bilingualPagePrimaryAction());
+});
+bilingualPageInspect.addEventListener('click', () => {
+  bilingualPageCopyMenu.open = false;
+  void updateBilingualPage('inspect-paragraph');
+});
+bilingualReview.addEventListener('click', () => {
+  bilingualPageCopyMenu.open = false;
+  void updateBilingualPage('inspect-changes');
 });
 bilingualPageScope.addEventListener('click', () => {
   void updateBilingualPage('adjust-scope');
@@ -3049,6 +3201,10 @@ window.addEventListener('scroll', () => {
   updateReadingNavigation();
 }, { passive: true });
 window.addEventListener('keydown', (event) => {
+  if (event.key === 'Escape' && dismissVocabularyChoices(document)) {
+    event.preventDefault();
+    return;
+  }
   if (
     event.altKey
     || event.ctrlKey
@@ -3197,12 +3353,17 @@ browser.runtime.onMessage.addListener((message: unknown) => {
   }
 });
 
-browser.tabs.onActivated.addListener((activated) => {
+function activateSidebarTab(activated: {tabId: number; windowId: number}): void {
   if (activeWindowId !== undefined && activated.windowId !== activeWindowId) return;
+  if (translationText.classList.contains('correction-mode')) {
+    deferredTab = activated.tabId === activeTabId ? undefined : activated;
+    setStatus(deferredTab ? t('请先完成或取消当前编辑，再切换侧栏。草稿仍在这里。') : '', 0);
+    return;
+  }
   const previousTabId = activeTabId;
   if (previousTabId !== undefined && previousTabId !== activated.tabId) {
     void browser.tabs.sendMessage(previousTabId, {
-      type: 'BROWSER_SIDEBAR_CLOSED',
+      type: 'BROWSER_SIDEBAR_CLOSED', switchingTab: true,
     } satisfies RuntimeMessage).catch(() => undefined);
   }
   sessionLoadGate.invalidate();
@@ -3219,7 +3380,8 @@ browser.tabs.onActivated.addListener((activated) => {
   render(undefined);
   void loadActiveSession(activated)
     .catch(() => setEmptyStatus(t('无法读取当前翻译会话。'), true));
-});
+}
+browser.tabs.onActivated.addListener(activateSidebarTab);
 
 browser.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
   if (tabId !== activeTabId || !changeInfo.url) return;
@@ -3233,6 +3395,9 @@ browser.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
 });
 
 browser.storage.onChanged.addListener((changes, areaName) => {
+  if ((areaName === 'local' && changes.extensionSettings) || changes[API_KEYS_STORAGE_KEY] || changes.apiKey) {
+    void syncSetupActions();
+  }
   if (areaName === 'session' && changes[TRANSLATION_HISTORY_STORAGE_KEY]) {
     if (activeTabId !== undefined && latestWebSession?.tabId === activeTabId) {
       void refreshWebHistory(activeTabId).catch(() => undefined);
@@ -3260,7 +3425,7 @@ browser.storage.onChanged.addListener((changes, areaName) => {
     formulaRenderOverride = undefined;
     syncBilingualPageControl();
     if (activeTabId !== undefined && latestWebSession?.tabId === activeTabId) {
-      void refreshWebHistory(activeTabId).catch(() => undefined);
+      void refreshWebHistory(activeTabId, true).catch(() => undefined);
     } else if (!translationText.classList.contains('correction-mode')) {
       render(currentSession);
     }
@@ -3282,6 +3447,7 @@ void browser.storage.local.get([nativePdfTipDismissedKey, pdfReaderUsedKey]).the
   syncNativePdfReaderTip();
 }).catch(() => undefined);
 void getSettings().then((settings) => {
+  quickLookup.seedSettings(settings);
   autoRenderLatex = settings.autoRenderLatex;
   webHistoryLimit = settings.historyLimit;
   bilingualPageFeatureEnabled = settings.generalPageMode !== 'off';
@@ -3293,7 +3459,7 @@ void getSettings().then((settings) => {
   }
   syncBilingualPageControl();
   if (activeTabId !== undefined && latestWebSession?.tabId === activeTabId) {
-    void refreshWebHistory(activeTabId).catch(() => undefined);
+    void refreshWebHistory(activeTabId, true).catch(() => undefined);
   } else {
     render(currentSession);
   }

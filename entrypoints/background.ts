@@ -1,6 +1,6 @@
 import {normalizePalette} from '../ui/palettes';
-import {isLikelyTargetLanguage} from '../core/language/target-language';
 import {openReadingSource} from '../core/background/reading-source-navigation';
+import { createDocumentMemoryMessageHandlers } from '../core/background/document-memory-message-handlers';
 import { ENGLISH_UI } from '../core/i18n/english-ui';
 import {
   currentUiLanguage,
@@ -12,10 +12,6 @@ import {
 registerEnglishUiDictionary(ENGLISH_UI);
 import { browserBrandCopy, browserPdfPlaceholderUrl } from '../core/platform/browser-brand';
 import { protectLatex, restoreLatex, restoreLatexPreview } from '../core/latex/protector';
-import {listWebExcerpts,saveWebExcerpt,removeWebExcerpt,webExcerptPageUrl} from '../core/content/web-excerpt-repository';
-import {listDocumentTermSources,reuseDocumentTerms} from '../core/document/document-memory-repository';
-import {DocumentTermReuseError} from '../core/document/term-provenance';
-const termMemoryErrorResponse=(error:unknown)=>errorResponse(new TranslationError('INVALID_RESPONSE',error instanceof DocumentTermReuseError||error instanceof DocumentTermCapacityError?error.message:'本机术语读取或保存失败，请检查容量后刷新；现有记录未改变。'));
 import {
   getLocalDiagnosticEvents,
   getLocalPerformanceSamples,
@@ -43,6 +39,7 @@ import { createPdfReadingMessageHandlers } from '../core/background/pdf-reading-
 import { toTranslationError, TranslationError } from '../core/messaging/errors';
 import {
   isRuntimeMessage,
+  isVocabularyTarget,
   type ConnectionTestResponse,
   type VisionCapabilityTestResponse,
   type ApiDiagnosticResponse,
@@ -70,20 +67,26 @@ import {
 import { createContextMenuSnapshot } from '../core/selection/generic-selection';
 import { visibleTabCaptureFailure } from '../core/selection/visible-tab-capture';
 import { MAX_SELECTION_LENGTH } from '../core/selection/types';
+import { sentenceContext } from '../core/selection/selection-context';
 import { createSerialTaskRunner } from '../core/runtime/serial-task';
 import { installDefaultPdfReader } from '../core/background/default-pdf-reader';
 import {
+  API_KEYS_STORAGE_KEY,
   getApiKey,
   getSettings,
   mutateSettings,
+  rememberSuccessfulVisionProfile,
   restrictSensitiveStorageAccess,
 } from '../core/settings/repository';
+import { DEFAULT_API_BASE_URL } from '../core/settings/schema';
+import { translateWithBrowserLocalTranslator } from '../core/translation/browser-local-translator';
+import { expandBidirectionalGlossaryForEnglishTarget } from '../core/translation/overleaf-academic-writing';
 import {
   ConfigurationRevisionBarrier,
   ConfigurationRevisionMismatchError,
   configurationRevisionFromStorageChange,
 } from '../core/settings/configuration-revision';
-import {effectiveSettingsGlossary,documentGlossarySelection,glossaryDocumentId,GENERAL_GLOSSARY_ID} from '../core/settings/glossary-profiles';
+import {effectiveSettingsGlossary,glossaryDocumentId} from '../core/settings/glossary-profiles';
 import { apiOriginPattern } from '../core/settings/api-access';
 import {
   getAutoInjectionPatterns,
@@ -143,9 +146,10 @@ import { clearBilingualPageSession } from '../core/translation/bilingual-page-se
 import { isLexicalLookupCandidate } from '../core/translation/lexical-lookup';
 import {
   formatOfflineWordPreview,
-  lookupOfflineWord,
   mergeOfflineLexicalLookup,
 } from '../core/dictionary/offline-lexicon';
+import { lookupReadingText } from '../core/dictionary/reading-lookup';
+import { confirmedSelectionTerm, configuredSelectionTerm, rememberedLookup } from '../core/dictionary/document-lookup';
 import { findGlossaryTermEvidence } from '../core/translation/applied-glossary';
 import {
   MAX_GLOSSARY_ENTRIES,
@@ -205,21 +209,15 @@ import {
 } from '../core/document/document-identity';
 import {
   buildDocumentReferenceContext,
-  clearDocumentMemory,
-  confirmDocumentTerm,
   type DocumentTermChangeReceipt,
   DocumentTermCapacityError,
-  dismissDocumentTermCandidate,
   getDocumentMemory,
   mergeDocumentGlossaryWithScope,
   rememberDocumentCorrection,
   rememberDocumentTranslation,
-  removeDocumentTerm,
   rollbackDocumentCorrectionChange,
   rollbackDocumentTermChange,
-  resolveDocumentReview,
   restoreDocumentCorrectionIfCurrent,
-  upsertDocumentTerm,
   upsertDocumentTermWithReceipt,
 } from '../core/document/document-memory-repository';
 import {
@@ -1363,19 +1361,21 @@ function openPdfTranslationSidePanel(
           status: 'error',
           error: {
             code: 'UNSUPPORTED_PAGE',
-            message: 'PDF 侧边栏打开失败，翻译请求尚未发送。请重新加载扩展后重试。',
-            retryable: false,
+            message: '当前页面未能直接唤起侧边栏；侧栏打开后点击“重试”即可继续翻译。',
+            retryable: Boolean(hasSelection),
           },
         });
       }).catch((sessionError: unknown) =>
         recordLocalDiagnosticError('open-pdf-side-panel', sessionError));
       void queuePdfSidePanelOptionsSync().catch(() => undefined);
-      void browser.action.setBadgeBackgroundColor({ color: '#b4233b' });
-      void browser.action.setBadgeText({ tabId: tab.id, text: '!' });
-      void browser.action.setTitle({
-        tabId: tab.id,
-        title: 'PDF 侧边栏打开失败，请在扩展管理页重新加载 Pi Translator',
-      });
+      if (isEdgeNativePdfContext({ ...(sourceUrl ? { tabUrl: sourceUrl } : {}) })) {
+        void browser.action.setBadgeBackgroundColor({ color: '#b4233b' });
+        void browser.action.setBadgeText({ tabId: tab.id, text: '!' });
+        void browser.action.setTitle({
+          tabId: tab.id,
+          title: t('未能直接弹出侧边栏；请点击此图标选择“打开翻译侧栏”或“用 Pi 打开当前 PDF”'),
+        });
+      }
     },
   );
 }
@@ -1822,6 +1822,14 @@ async function broadcastDocumentMemory(documentIds:string[]):Promise<void>{
   await Promise.allSettled(tabs.filter(tab=>tab.id!==undefined).flatMap(tab=>documentIds.map(documentId=>browser.tabs.sendMessage(tab.id!,{type:'DOCUMENT_MEMORY_UPDATED',payload:{documentId}} satisfies RuntimeMessage))));
 }
 
+// A session-only Key change does not necessarily change public preferences.
+// Notify readers without disclosing any credential, endpoint or selection.
+async function notifyTextApiStateChanged(): Promise<void> {
+  const tabs = await browser.tabs.query({});
+  await Promise.allSettled(tabs.map(tab => tab.id === undefined ? undefined :
+    browser.tabs.sendMessage(tab.id, { type:'TEXT_API_STATE_CHANGED' } satisfies RuntimeMessage)));
+}
+
 async function broadcastPublicSettings(): Promise<void> {
   await initializeUiLanguage();
   const {piThemePreference,piPalettePreference} = await browser.storage.local.get(['piThemePreference','piPalettePreference']);
@@ -1956,26 +1964,49 @@ async function translate(
     const identity = documentIdentity(request);
     const documentMemory = await getDocumentMemory(identity);
     assertActiveRequest(tabId, request.requestId, controller);
-    const scopedGlossary = mergeDocumentGlossaryWithScope(
-      effectiveSettingsGlossary(settings,glossaryDocumentId(request,identity.documentId)),
+    const quickLookup = request.pageUrl === 'chrome-extension://pi-quick-lookup/';
+    const configured = effectiveSettingsGlossary(settings,
+      quickLookup ? undefined : glossaryDocumentId(request, identity.documentId));
+    const directGlossary = mergeDocumentGlossaryWithScope(
+      configured,
       documentMemory,
       request.targetLanguage,
     );
+    const scopedGlossary = isOverleafProjectUrl(request.pageUrl) &&
+      (request.sourceLanguage === 'auto' || /^zh(?:-|$)/iu.test(request.sourceLanguage))
+      ? expandBidirectionalGlossaryForEnglishTarget(
+          directGlossary, documentMemory.confirmedTerms, text, request.targetLanguage,
+        )
+      : directGlossary;
     const glossary = scopedGlossary.map(({ source, target }) => ({ source, target }));
     const contextText = buildDocumentReferenceContext(
       text,
       request.contextText,
-      documentMemory,
+      { recentTranslations: documentMemory.recentTranslations.filter(entry =>
+        !entry.targetLanguage || entry.targetLanguage === request.targetLanguage) },
     );
     const lexicalLookupRequested = isLexicalLookupCandidate(request);
-    const offlineWordHit =
-      lexicalLookupRequested && !request.revision
-        ? lookupOfflineWord(text, request.targetLanguage, request.sourceLanguage)
-        : undefined;
+    const documentTerm = persistence === 'persistent' && lexicalLookupRequested
+      ? confirmedSelectionTerm(request, documentMemory)
+      : undefined;
+    const manual = !documentTerm && persistence === 'persistent' && lexicalLookupRequested
+      ? rememberedLookup(request, documentMemory) : undefined;
+    // Only deliberate lookups can be answered by a saved scheme. Batch and
+    // correction requests keep their existing glossary and provider workflow.
+    const term = documentTerm ?? (!manual && lexicalLookupRequested && (persistence === 'persistent' || quickLookup)
+      ? configuredSelectionTerm(request, directGlossary.filter(item => item.scope === 'global'))
+      : undefined);
+    const researchField = translationResearchField(settings.purposePreferences);
+    const offlineWordHit = lexicalLookupRequested && (persistence === 'persistent' || quickLookup) ? lookupReadingText(request, {
+      researchField,
+      contextText: settings.contextMode === 'off' || !request.contextText ? undefined
+        : settings.contextMode === 'paragraph'
+          ? sentenceContext(request.contextText, text, request.contextOffset)
+          : request.contextText,
+    }) : undefined;
     const effectiveRequest: TranslateRequest = contextText
       ? { ...request, contextText }
       : request;
-    const researchField = translationResearchField(settings.purposePreferences);
     const cacheKey = translationCacheKey(effectiveRequest, {
       apiBaseUrl: provider.apiBaseUrl,
       model: provider.model,
@@ -1985,7 +2016,7 @@ async function translate(
     const chunks = splitLongTranslationText(text);
     const checkpoint = await getTranslationCheckpoint(tabId, cacheKey, chunks);
     assertActiveRequest(tabId, request.requestId, controller);
-    if (settings.enableSessionCache && !request.bypassCache && !request.revision) {
+    if (!term && !manual && settings.enableSessionCache && !request.bypassCache && !request.revision) {
       const cached = await getCachedTranslation(
         tabId,
         cacheKey,
@@ -1995,7 +2026,7 @@ async function translate(
       );
       assertActiveRequest(tabId, request.requestId, controller);
       if (cached) {
-        const evidencedCached = withGlossaryTermEvidence(cached, scopedGlossary);
+        const evidencedCached = withGlossaryTermEvidence({ ...cached, documentId: identity.documentId }, scopedGlossary);
         performanceTimings.preflightMs = Math.max(0, performance.now() - performanceStartedAt);
         queueProgress({
           requestId: request.requestId,
@@ -2051,35 +2082,17 @@ async function translate(
       }
     }
 
-    const apiKey = await getApiKey(provider.profileId);
+    // Manual quick-box submission and explicit retries may still request a
+    // contextual API translation. Confirmed document terms always win.
+    const useSaved = documentTerm || manual || (term && !quickLookup && !request.bypassCache);
+    const apiKey = useSaved ? undefined : await getApiKey(provider.profileId);
     assertActiveRequest(tabId, request.requestId, controller);
     if (!apiKey) {
-      if (offlineWordHit) {
-        const sourceHost = sourceHostForRequest(request);
-        const offlineResult = withGlossaryTermEvidence({
-          requestId: request.requestId,
-          documentId: identity.documentId,
-          originalText: text,
-          translatedText: offlineWordHit.primaryMeaning,
-          detectedLanguage: 'en',
-          warnings: [],
-          ...(sourceHost ? { sourceHost } : {}),
-          sourceKind: request.sourceLocation ? 'pdf-region-text' : 'text',
-          ...(request.sourceLocation ? { sourceLocation: request.sourceLocation } : {}),
-          targetLanguage: request.targetLanguage,
-          style: request.style,
-          completedAt: Date.now(),
-          cached: false,
-          offlineFallback: true,
-          latencyMs: Math.max(0, Math.round(performance.now() - performanceStartedAt)),
-          contextUsed: false,
-          chunkCount: 1,
-          lexicalLookup: offlineWordHit.lexicalLookup,
-        }, scopedGlossary);
+      const commitLocalFallback = async (offlineResult: TranslateResult) => {
         if (persistence === 'transient') {
           await clearTranslationCheckpoint(tabId, cacheKey).catch(() => undefined);
           assertActiveRequest(tabId, request.requestId, controller);
-          return { ok: true, data: { result: offlineResult, history: [] } };
+          return { ok: true as const, data: { result: offlineResult, history: [] } };
         }
         const finalization = startCommittedTask(
           (operation) => runTranslationCommit(tabId, operation),
@@ -2104,7 +2117,82 @@ async function translate(
         }, progressTarget);
         const history = await finalization.finished;
         assertActiveRequest(tabId, request.requestId, controller);
-        return { ok: true, data: { result: offlineResult, history } };
+        return { ok: true as const, data: { result: offlineResult, history } };
+      };
+      if (term || manual || offlineWordHit) {
+        const sourceHost = sourceHostForRequest(request);
+        const lemma = offlineWordHit && offlineWordHit.word.toLowerCase() !== offlineWordHit.lemma
+          ? offlineWordHit.lemma : undefined;
+        const meaning = term?.target ?? manual ?? offlineWordHit!.primaryMeaning;
+        const localEngine = documentTerm ? 'document-term' : manual ? 'document-edit' : term ? 'glossary' : 'lexicon';
+        const offlineResult = withGlossaryTermEvidence({
+          requestId: request.requestId,
+          documentId: identity.documentId,
+          originalText: text,
+          translatedText: meaning,
+          ...(offlineWordHit ? { detectedLanguage: 'en' } : {}),
+          warnings: [],
+          ...(sourceHost ? { sourceHost } : {}),
+          sourceKind: request.sourceLocation ? 'pdf-region-text' : 'text',
+          ...(request.sourceLocation ? { sourceLocation: request.sourceLocation } : {}),
+          targetLanguage: request.targetLanguage,
+          style: request.style,
+          completedAt: Date.now(),
+          cached: false,
+          ...(localEngine === 'lexicon' ? { offlineFallback: true } : {}),
+          offlineEngine: localEngine,
+          ...(lemma && localEngine === 'lexicon' ? { lookupLemma: lemma } : {}),
+          ...(localEngine === 'lexicon' && offlineWordHit?.basis ? { lookupBasis: offlineWordHit.basis } : {}),
+          latencyMs: Math.max(0, Math.round(performance.now() - performanceStartedAt)),
+          contextUsed: false,
+          chunkCount: 1,
+          lexicalLookup: term || manual
+            ? { senses: !lemma && offlineWordHit ? offlineWordHit.lexicalLookup.senses : [{ meaning }] }
+            : offlineWordHit!.lexicalLookup,
+        }, term ? [term] : scopedGlossary);
+        return await commitLocalFallback(offlineResult);
+      }
+      // Opening full settings must not change the fallback for the same manual
+      // selection. Never start a language-pack download or substitute it for a batch.
+      const allowLocalBrowserFallback =
+        !request.revision && !request.segments?.length &&
+        (request.pageUrl === 'chrome-extension://pi-quick-lookup/' ||
+          (persistence === 'persistent' && !providerOverride &&
+            provider.profileId === 'default' &&
+            provider.apiBaseUrl === DEFAULT_API_BASE_URL));
+      if (allowLocalBrowserFallback) {
+        const localAi = await translateWithBrowserLocalTranslator({
+          text,
+          sourceLanguage: request.sourceLanguage,
+          targetLanguage: request.targetLanguage,
+          protectLatexSyntax: shouldProtectLatex(request.contentMode, request.pageUrl, text),
+          signal: controller.signal,
+        });
+        assertActiveRequest(tabId, request.requestId, controller);
+        if (localAi) {
+          const sourceHost = sourceHostForRequest(request);
+          const offlineResult = withGlossaryTermEvidence({
+            requestId: request.requestId,
+            documentId: identity.documentId,
+            originalText: text,
+            translatedText: localAi.translatedText,
+            detectedLanguage: localAi.detectedLanguage,
+            warnings: localAi.warnings,
+            ...(sourceHost ? { sourceHost } : {}),
+            sourceKind: request.sourceLocation ? 'pdf-region-text' : 'text',
+            ...(request.sourceLocation ? { sourceLocation: request.sourceLocation } : {}),
+            targetLanguage: request.targetLanguage,
+            style: request.style,
+            completedAt: Date.now(),
+            cached: false,
+            offlineFallback: true,
+            offlineEngine: 'browser-ai',
+            latencyMs: Math.max(0, Math.round(performance.now() - performanceStartedAt)),
+            contextUsed: false,
+            chunkCount: 1,
+          }, scopedGlossary);
+          return await commitLocalFallback(offlineResult);
+        }
       }
       throw new TranslationError('NO_API_KEY', 'Configure an API Key first.');
     }
@@ -2166,7 +2254,7 @@ async function translate(
     } else if (offlineWordHit && settings.enableStreaming) {
       queueProgress({
         requestId: request.requestId,
-        partialText: formatOfflineWordPreview(offlineWordHit),
+        partialText: term?.target ?? formatOfflineWordPreview(offlineWordHit),
         completedChunks: 0,
         totalChunks: chunks.length,
       });
@@ -2391,7 +2479,7 @@ async function translate(
         totalChunks: chunks.length,
       });
     }
-    if (lexicalLookupRequested && offlineWordHit) {
+    if (lexicalLookupRequested && offlineWordHit && offlineWordHit.word.toLowerCase() === offlineWordHit.lemma) {
       lexicalLookup = mergeOfflineLexicalLookup(lexicalLookup, offlineWordHit.lexicalLookup);
     }
     performanceTimings.latexValidationMs = latexValidationMs;
@@ -2734,6 +2822,7 @@ interface TranslationResultCommitOptions {
   assertCurrent?: () => void;
   documentUndo?: {
     termChange?: TranslationCorrectionTermReceipt | DocumentTermChangeReceipt;
+    previousLookup?: TranslationCorrectionReceipt['previousLookup'];
     rollbackResult: TranslateResult;
   };
   preserveAlignedSegments?: boolean;
@@ -2861,6 +2950,12 @@ async function updateTranslationResultCommitted(
             scope,
           },
     };
+    if (translatedText !== payload.result.translatedText) {
+      delete result.offlineFallback;
+      delete result.offlineEngine;
+      delete result.lookupLemma;
+      delete result.lookupBasis;
+    }
     if (!options?.preserveAlignedSegments) delete result.alignedSegments;
     const settings = await getSettings();
     options?.assertCurrent?.();
@@ -2883,6 +2978,7 @@ async function updateTranslationResultCommitted(
     }
     let termChange: TranslationCorrectionTermReceipt | undefined;
     let documentTermChange: DocumentTermChangeReceipt | undefined;
+    let previousLookup: TranslationCorrectionReceipt['previousLookup'];
     let termRollbackSkipped = false;
     if (scope === 'document') {
       const identity = documentIdentity(payload);
@@ -2892,6 +2988,7 @@ async function updateTranslationResultCommitted(
           options.documentUndo.rollbackResult,
           result,
           options.documentUndo.termChange,
+          options.documentUndo.previousLookup,
         );
         termRollbackSkipped = Boolean(options.documentUndo.termChange) &&
           !restored.termRolledBack;
@@ -2902,6 +2999,7 @@ async function updateTranslationResultCommitted(
         }
       } else if (termScope === 'document') {
         const remembered = await rememberDocumentCorrection(identity, result, correctionTerm);
+        previousLookup = remembered.previousLookup;
         termChange = remembered.termChange;
         documentTermChange = remembered.change.termChange;
         compensations.push(async () => {
@@ -2914,6 +3012,7 @@ async function updateTranslationResultCommitted(
           compensations.push(() => compensateCorrectionTerm(payload, appliedTermChange));
         }
         const remembered = await rememberDocumentCorrection(identity, result);
+        previousLookup = remembered.previousLookup;
         compensations.push(async () => {
           await rollbackDocumentCorrectionChange(identity, remembered.change);
         });
@@ -2933,6 +3032,7 @@ async function updateTranslationResultCommitted(
       scope,
       previousTranslation: payload.previousTranslatedText,
       correctedTranslation: result.translatedText,
+      ...(previousLookup ? { previousLookup } : {}),
       ...(termChange ? { termChange } : {}),
       ...(documentTermChange ? { documentTermChange } : {}),
     } satisfies TranslationCorrectionReceipt;
@@ -3089,6 +3189,7 @@ async function undoTranslationResultCommitted(
         ? {
             documentUndo: {
               rollbackResult: payload.result,
+              ...(payload.receipt.previousLookup ? { previousLookup: payload.receipt.previousLookup } : {}),
               ...(payload.receipt.documentTermChange
                 ? { termChange: payload.receipt.documentTermChange }
                 : payload.receipt.termChange?.scope === 'document'
@@ -3595,7 +3696,7 @@ async function translateImageRegion(
     const documentMemory = await getDocumentMemory(identity);
     assertActiveRequest(tabId, request.requestId, controller);
     const scopedGlossary = mergeDocumentGlossaryWithScope(
-      effectiveSettingsGlossary(settings,glossaryDocumentId(request,identity.documentId)),
+      effectiveSettingsGlossary(settings, glossaryDocumentId(request, identity.documentId)),
       documentMemory,
       request.targetLanguage,
     );
@@ -3761,22 +3862,7 @@ async function translateImageRegion(
     })();
     assertActiveRequest(tabId, request.requestId, controller);
     const maintainVisionProfile = (): Promise<void> => autoSelectedVisionProfile
-      ? mutateSettings((latestSettings) => {
-          const profileStillAvailable = latestSettings.apiProfiles.some(
-            (candidate) => candidate.id === profile.id,
-          );
-          if (!latestSettings.visionApiProfileId && profileStillAvailable) {
-            return {
-              nextSettings: {
-                ...latestSettings,
-                visionApiProfileId: profile.id,
-                visionModel,
-              },
-              value: undefined,
-            };
-          }
-          return { nextSettings: null, value: undefined };
-        }).then(() => undefined)
+      ? rememberSuccessfulVisionProfile(settings)
       : Promise.resolve();
     const result = withGlossaryTermEvidence({
       requestId: request.requestId,
@@ -4200,6 +4286,11 @@ export default defineBackground(() => {
     if(areaName === 'local' && UI_LANGUAGE_STORAGE_KEY in changes) {
       void synchronizeContextMenu();
     }
+    if ((areaName === 'local' || areaName === 'session') &&
+        (changes[API_KEYS_STORAGE_KEY] || changes.apiKey || changes.deepseekApiKey) &&
+        !changes.extensionSettings) {
+      void notifyTextApiStateChanged().catch(() => undefined);
+    }
     const revision = configurationRevisionFromStorageChange(areaName, changes);
     if (revision) {
       void configurationRevisionBarrier.observe(revision).catch(() => undefined);
@@ -4385,12 +4476,13 @@ export default defineBackground(() => {
       const activeTab = { id: resolvedTab.id, windowId: resolvedTab.windowId };
       const sourceUrl = edgePdfSourceUrl(contextUrls);
       const pageNumber = pdfPageFromContext(contextUrls, sourceUrl);
-      if (
-        isEdgeNativePdfContext(contextUrls) ||
-        !resolvedTab.url ||
-        !isInjectableWebUrl(resolvedTab.url)
-      ) {
+      if (isEdgeNativePdfContext(contextUrls) || !resolvedTab.url) {
         openPdfTranslationSidePanel(activeTab, info.selectionText, sourceUrl, pageNumber);
+        return;
+      }
+      if (!isInjectableWebUrl(resolvedTab.url)) {
+        void browser.action.setBadgeText({ tabId: activeTab.id, text: '' }).catch(() => undefined);
+        void browser.action.setTitle({ tabId: activeTab.id, title: 'Pi Translator' }).catch(() => undefined);
         return;
       }
       if (!info.selectionText) {
@@ -4657,6 +4749,10 @@ export default defineBackground(() => {
       },
     }),
     ...preferenceMessageHandlers,
+    ...createDocumentMemoryMessageHandlers({
+      translateTransientLookup: (request, slot) =>
+        translate(request, slot, 'none', undefined, 'transient'),
+    }),
   } satisfies RuntimeMessageHandlers;
 
   browser.runtime.onMessage.addListener(
@@ -4781,6 +4877,10 @@ export default defineBackground(() => {
           }
           const optionsUrl = new URL(browser.runtime.getURL('/options.html'));
           if (focus) optionsUrl.searchParams.set('focus', focus);
+          const vocabulary = message.payload?.vocabulary;
+          if (focus === 'storage' && isVocabularyTarget(vocabulary)) {
+            optionsUrl.searchParams.set('vocabulary', vocabulary);
+          }
           if (ticket) optionsUrl.searchParams.set('recovery', ticket.token);
           optionsUrl.hash = focus === 'support' || focus === 'storage'
             ? focus
@@ -5108,6 +5208,7 @@ export default defineBackground(() => {
       }
 
       if (
+        message.type === 'TEXT_API_STATE_CHANGED' ||
         message.type === 'BROWSER_SIDEBAR_ACTIVE' ||
         message.type === 'BROWSER_SIDEBAR_CLOSED' ||
         message.type === 'CONTINUOUS_TRANSLATION_STATE_UPDATED'
@@ -5210,113 +5311,6 @@ export default defineBackground(() => {
             }
             return { ok: true as const, data: { started: true as const } };
           })
-          .catch((error: unknown) => errorResponse(error));
-      }
-
-      if(message.type==='GET_DOCUMENT_GLOSSARY'||message.type==='SET_DOCUMENT_GLOSSARY'){
-        return (async()=>{
-          const locator=message.payload;
-          if(!locator||typeof locator.pageUrl!=='string'||locator.pageUrl.length>9000||locator.documentId!==undefined&&typeof locator.documentId!=='string')throw new Error('文档地址无效。');
-          if(sender.url&&!sender.url.startsWith(browser.runtime.getURL(''))&&documentIdentity({pageUrl:sender.url}).documentId!==documentIdentity({pageUrl:locator.pageUrl}).documentId)throw new Error('术语方案与当前页面不匹配。');
-          const identity={...documentIdentity(locator),documentId:glossaryDocumentId(locator,documentIdentity(locator).documentId)};
-          if(message.type==='GET_DOCUMENT_GLOSSARY')return {ok:true as const,data:documentGlossarySelection(await getSettings(),identity.documentId,message.payload.evidenceText??'')};
-          const {profileId,expectedId,expectedSuggestion}=message.payload;
-          const result=await mutateSettings(settings=>{
-            const current=settings.documentGlossaryProfiles?.[identity.documentId]??'';
-            if(current!==expectedId)throw new TranslationError('INVALID_RESPONSE','另一窗口已更改本文方案，请重新打开后再选择。');
-            if(expectedSuggestion){const latest=documentGlossarySelection(settings,identity.documentId,expectedSuggestion.evidenceText);if(latest.defaultId!==expectedSuggestion.defaultId||latest.suggestion?.profileId!==profileId||latest.suggestion.profileSnapshot!==expectedSuggestion.profileSnapshot)throw new TranslationError('INVALID_RESPONSE','本文推荐已变化，请核对最新建议；草稿仍保留。')}
-            if(typeof profileId!=='string'||profileId!==''&&profileId!==GENERAL_GLOSSARY_ID&&!settings.glossaryProfiles?.some(p=>p.id===profileId))throw new Error('该术语方案已不存在，请重新打开后选择。');
-            const bindings={...settings.documentGlossaryProfiles};
-            if(profileId)bindings[identity.documentId]=profileId;else delete bindings[identity.documentId];
-            if(Object.keys(bindings).length>400)throw new Error('本文术语方案记录已达 400 份，请先将不用的文档改为跟随默认方案。');
-            const next={...settings,documentGlossaryProfiles:bindings};
-            return {nextSettings:current===profileId?null:next,value:documentGlossarySelection(next,identity.documentId)};
-          });
-          return {ok:true as const,data:result.value};
-        })().catch((error:unknown)=>errorResponse(error));
-      }
-
-      if (message.type === 'GET_DOCUMENT_MEMORY') {
-        return getDocumentMemory(documentIdentity(message.payload))
-          .then((memory) => ({ ok: true as const, data: { memory } }))
-          .catch((error: unknown) => errorResponse(error));
-      }
-
-      if(message.type==='LIST_DOCUMENT_TERM_SOURCES'||message.type==='REUSE_DOCUMENT_TERMS'){
-        return (async()=>{
-          if(!sender.url?.startsWith(browser.runtime.getURL('/pdf.html'))||!message.payload||typeof message.payload.pageUrl!=='string')throw new Error('请从 PDF 阅读器选择要复用的词条。');
-          const identity=documentIdentity(message.payload);
-          if(message.type==='LIST_DOCUMENT_TERM_SOURCES')return {ok:true as const,data:{sources:await listDocumentTermSources(identity,message.payload.targetLanguage)}};
-          return {ok:true as const,data:{memory:await reuseDocumentTerms(identity,message.payload.context,message.payload.targetLanguage,message.payload.selections)}};
-        })().catch((error:unknown)=>termMemoryErrorResponse(error));
-      }
-
-      if(['GET_WEB_EXCERPTS','SAVE_WEB_EXCERPT','REMOVE_WEB_EXCERPT'].includes(message.type)){
-        const request=message as Extract<RuntimeMessage,{type:'GET_WEB_EXCERPTS'|'SAVE_WEB_EXCERPT'|'REMOVE_WEB_EXCERPT'}>;
-        return (async()=>{
-          if(!request.payload||typeof request.payload.pageUrl!=='string')throw new Error('网页地址无效。');
-          const url=webExcerptPageUrl(request.payload.pageUrl);
-          if(sender.url&&!sender.url.startsWith(browser.runtime.getURL(''))&&webExcerptPageUrl(sender.url)!==url)throw new Error('网页摘录与当前页面不匹配。');
-          if(request.type==='SAVE_WEB_EXCERPT'){
-            if(!request.payload.excerpt||webExcerptPageUrl(request.payload.excerpt.pageUrl)!==url)throw new Error('网页摘录来源不匹配。');
-            try{await saveWebExcerpt(request.payload.excerpt)}catch(error){
-              if(error instanceof TranslationError&&error.code==='REQUEST_ABORTED'){
-                const excerpts=await listWebExcerpts(url),anchor=JSON.stringify(request.payload.excerpt.anchor),existing=excerpts.find(item=>item.markerId!==request.payload.excerpt.markerId&&JSON.stringify(item.anchor)===anchor);
-                if(existing)return {ok:true as const,data:{excerpts,existingMarkerId:existing.markerId}};
-              }
-              throw error;
-            }
-          }else if(request.type==='REMOVE_WEB_EXCERPT'){
-            if(typeof request.payload.markerId!=='string')throw new Error('摘录标识无效。');
-            await removeWebExcerpt(url,request.payload.markerId);
-          }
-          return {ok:true as const,data:{excerpts:await listWebExcerpts(url)}};
-        })().catch((error:unknown)=>errorResponse(error));
-      }
-
-      if (message.type === 'CONFIRM_DOCUMENT_TERM') {
-        return confirmDocumentTerm(
-          documentIdentity(message.payload),
-          message.payload.candidateId,
-        ).then((memory) => ({ ok: true as const, data: { memory } }))
-          .catch((error: unknown) => errorResponse(error));
-      }
-
-      if (message.type === 'UPSERT_DOCUMENT_TERM') {
-        return upsertDocumentTerm(
-          documentIdentity(message.payload),
-          message.payload.term,
-        ).then((memory) => ({ ok: true as const, data: { memory } }))
-          .catch((error: unknown) => termMemoryErrorResponse(error));
-      }
-
-      if (message.type === 'REMOVE_DOCUMENT_TERM') {
-        return removeDocumentTerm(
-          documentIdentity(message.payload),
-          message.payload.termId,
-        ).then((memory) => ({ ok: true as const, data: { memory } }))
-          .catch((error: unknown) => errorResponse(error));
-      }
-
-      if (message.type === 'DISMISS_DOCUMENT_TERM_CANDIDATE') {
-        return dismissDocumentTermCandidate(
-          documentIdentity(message.payload),
-          message.payload.candidateId,
-        ).then((memory) => ({ ok: true as const, data: { memory } }))
-          .catch((error: unknown) => errorResponse(error));
-      }
-
-      if (message.type === 'RESOLVE_DOCUMENT_REVIEW') {
-        return resolveDocumentReview(
-          documentIdentity(message.payload),
-          message.payload.reviewId,
-        ).then((memory) => ({ ok: true as const, data: { memory } }))
-          .catch((error: unknown) => errorResponse(error));
-      }
-
-      if (message.type === 'CLEAR_DOCUMENT_MEMORY') {
-        return clearDocumentMemory(documentIdentity(message.payload))
-          .then((memory) => ({ ok: true as const, data: { memory } }))
           .catch((error: unknown) => errorResponse(error));
       }
 
@@ -5476,52 +5470,6 @@ export default defineBackground(() => {
           'text',
           translateSelectionInBrowserSidePanel(message.payload, tabId),
         );
-      }
-
-      if (message.type === 'QUICK_TRANSLATE_TEXT') {
-        const extensionOrigin = browser.runtime.getURL('/');
-        if (!sender.url?.startsWith(extensionOrigin)) {
-          return Promise.resolve(
-            errorResponse(
-              new TranslationError('UNSUPPORTED_PAGE', '快速查词请求必须来自扩展面板。', false),
-            ),
-          );
-        }
-        return (async (): Promise<import('../core/messaging/messages').QuickTranslateTextResponse> => {
-          const settings = await getSettings();
-          const cleanText = message.payload.text.trim();
-          const requestedTarget = message.payload.targetLanguage;
-          const alreadyTarget = isLikelyTargetLanguage(cleanText, requestedTarget);
-          const effectiveTargetLanguage = alreadyTarget
-            ? (requestedTarget === 'en' ? 'zh-CN' : 'en')
-            : requestedTarget;
-          const autoReversed = alreadyTarget && effectiveTargetLanguage !== requestedTarget;
-          const laneId = sender.url?.includes('/sidepanel.html') ? -9002 : -9001;
-          const translated = await translate(
-            {
-              requestId: message.payload.requestId,
-              text: cleanText,
-              sourceLanguage: autoReversed ? 'auto' : settings.sourceLanguage,
-              targetLanguage: effectiveTargetLanguage,
-              style: settings.style,
-              contentMode: settings.contentMode,
-              pageUrl: 'chrome-extension://pi-quick-lookup/',
-            },
-            laneId,
-            'none',
-            undefined,
-            'transient',
-          );
-          if (!translated.ok) return translated;
-          return {
-            ok: true,
-            data: {
-              result: translated.data.result,
-              effectiveTargetLanguage,
-              autoReversed,
-            },
-          };
-        })().catch((error: unknown) => errorResponse(toTranslationError(error)));
       }
 
       if (message.type === 'TRANSLATE_PDF_DOCUMENT_VISUAL_BLOCK') {

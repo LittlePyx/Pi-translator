@@ -16,7 +16,7 @@ export function bindPdfResearchReferences<T>(container:HTMLElement,back:HTMLButt
     const walker=document.createTreeWalker(container,NodeFilter.SHOW_TEXT,{acceptNode(node){
       const parent=node.parentElement;
       return parent?.closest('.pdf-document-translation-block[data-status="done"]')&&
-        !parent.closest('a,button,summary,math,mjx-container,code,pre,textarea,input,[data-translation-mode="review"],[data-translation-mode="preserved"],[data-reference-role="source"],[data-paper-role],.pdf-formula-reference-inline,.pdf-formula-reference-display,.pdf-formula-reference-review,.pdf-retranslation-note')?NodeFilter.FILTER_ACCEPT:NodeFilter.FILTER_REJECT;
+        !parent.closest('a,button,summary,math,mjx-container,code,pre,textarea,input,[data-translation-mode="review"],[data-translation-mode="preserved"],[data-reference-role="source"],[data-paper-role],.pdf-formula-reference-inline,.pdf-formula-reference-display,.pdf-formula-reference-review,.pdf-retranslation-note,.pdf-translation-citation')?NodeFilter.FILTER_ACCEPT:NodeFilter.FILTER_REJECT;
     }});
     const nodes:Text[]=[];while(walker.nextNode())nodes.push(walker.currentNode as Text);
     for(const node of nodes){

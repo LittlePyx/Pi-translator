@@ -31,6 +31,7 @@
           </details>
         </div>
       </header>
+      <button id="empty-setup" class="empty-action" type="button" hidden data-i18n-parts='[[0,"配置翻译 API"]]'>配置翻译 API</button>
       <section id="quick-lookup-host" class="quick-lookup-host" aria-label="快速查词与互译" data-i18n-aria-label="快速查词与互译"></section>
 
       <section data-i18n-aria-label="网页正文双语阅读" id="bilingual-page-control" class="bilingual-page-control" aria-label="网页正文双语阅读" hidden>
@@ -74,6 +75,7 @@
           <details id="bilingual-page-copy-menu" class="bilingual-page-copy-menu" hidden>
             <summary data-pi-icon="more" data-i18n-aria-label="更多" data-i18n-title="更多" aria-label="更多" title="更多" data-i18n-parts="[[0,&quot;更多&quot;]]">更多</summary>
             <div>
+              <button data-i18n-parts="[[0,&quot;检查段落&quot;]]" id="bilingual-page-inspect" type="button">检查段落</button>
               <label class="bilingual-page-style-row">
                 <span data-i18n-parts="[[0,&quot;译文样式&quot;]]">译文样式</span>
                 <select id="bilingual-page-style" aria-label="双语译文样式" data-i18n-aria-label="双语译文样式">
@@ -161,7 +163,19 @@
             <h2 data-i18n-parts="[[0,&quot;原文&quot;]]">原文</h2>
             <button data-i18n-parts="[[0,&quot;展开&quot;]]" id="source-toggle" class="source-toggle" type="button" aria-controls="source-text" aria-expanded="false" hidden data-pi-icon="chevron" aria-label="展开完整原文" data-i18n-aria-label="展开完整原文" title="展开完整原文" data-i18n-title="展开完整原文">展开</button>
           </div>
-          <p id="source-text"></p>
+          <div class="lexical-head">
+            <div class="lookup-original">
+              <p id="source-text"></p>
+              <div class="lexical-meta">
+                <span id="lexical-pronunciation"></span>
+                <span id="lexical-part-of-speech"></span>
+              </div>
+            </div>
+            <div id="lexical-lookup" class="lexical-lookup" hidden>
+              <button data-i18n-parts="[[0,&quot;朗读&quot;]]" data-i18n-aria-label="朗读原文" aria-label="朗读原文" data-i18n-title="朗读原文" title="朗读原文" id="speak-source" type="button" aria-pressed="false">朗读</button>
+              <button data-i18n-parts="[[0,&quot;生词本&quot;]]" id="save-vocabulary-word" type="button" aria-pressed="false">☆ 生词本</button>
+            </div>
+          </div>
         </section>
 
         <section id="result-section" class="content-section result-section">
@@ -187,19 +201,12 @@
                 <button data-i18n-aria-label="显示完整译文" data-i18n-title="显示完整译文" data-i18n-parts="[[0,&quot;全文&quot;]]" id="translation-view-full" type="button" class="active" aria-label="显示完整译文" aria-pressed="true" title="显示完整译文">全文</button>
                 <button data-i18n-aria-label="显示逐句对照" data-i18n-title="显示逐句对照" data-i18n-parts="[[0,&quot;逐句&quot;]]" id="translation-view-aligned" type="button" aria-label="显示逐句对照" aria-pressed="false" title="显示逐句对照">逐句</button>
               </div>
+              <button data-i18n-parts="[[0,&quot;配置 API&quot;]]" id="lookup-setup" type="button" hidden>配置 API</button>
               <span id="translation-state" tabindex="-1" aria-live="polite"></span>
               <button data-i18n-title="停止翻译" data-i18n-parts="[[0,&quot;停止&quot;]]" id="stop-translation" type="button" title="停止翻译" hidden>停止</button>
             </div>
           </div>
           <div id="progress-track" class="progress-track" hidden><i></i></div>
-          <div id="lexical-lookup" class="lexical-lookup" hidden>
-            <div class="lexical-meta">
-              <span id="lexical-pronunciation"></span>
-              <span id="lexical-part-of-speech"></span>
-              <button data-i18n-parts="[[0,&quot;朗读原文&quot;]]" id="speak-source" type="button" aria-pressed="false">朗读原文</button>
-              <button data-i18n-parts="[[0,&quot;生词本&quot;]]" id="save-vocabulary-word" type="button" aria-pressed="false">☆ 生词本</button>
-            </div>
-          </div>
           <div id="translation-text" class="translation-text"></div>
           <details id="lexical-details" class="lexical-details" hidden><summary id="lexical-summary"></summary><div id="lexical-senses" class="lexical-senses"></div></details>
           <div id="error-message" class="error-message" role="alert" aria-live="assertive" hidden></div>

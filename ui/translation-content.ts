@@ -37,6 +37,8 @@ function ensureFormulaCopyController(rootNode: Node): void {
   let bar: HTMLDivElement | undefined;
   let hideTimer: number | undefined;
   let feedbackTimer: number | undefined;
+  let visibleEvents: AbortController | undefined;
+  let copyRevision = 0;
 
   const clearHideTimer = (): void => {
     if (hideTimer !== undefined) {
@@ -45,12 +47,24 @@ function ensureFormulaCopyController(rootNode: Node): void {
     }
   };
 
-  const destroyBar = (): void => {
-    clearHideTimer();
+  const resetFeedback = (): void => {
     if (feedbackTimer !== undefined) {
       window.clearTimeout(feedbackTimer);
       feedbackTimer = undefined;
     }
+    const copied = bar?.querySelector<HTMLButtonElement>('[data-copied]');
+    if (copied) {
+      copied.textContent = copied.dataset.formulaCopy === 'latex' ? t('复制 LaTeX') : t('复制 MathML');
+      copied.style.removeProperty('width');
+      delete copied.dataset.copied;
+    }
+  };
+
+  const destroyBar = (): void => {
+    clearHideTimer();
+    resetFeedback();
+    visibleEvents?.abort();
+    visibleEvents = undefined;
     activeMath?.removeAttribute('data-pi-formula-hover');
     activeMath = undefined;
     bar?.remove();
@@ -75,16 +89,32 @@ function ensureFormulaCopyController(rootNode: Node): void {
       destroyBar();
       return;
     }
-    const barRect = bar.getBoundingClientRect();
-    const width = barRect.width || 164;
-    const height = barRect.height || 28;
-    const top = rect.top >= height + 10
-      ? rect.top - height - 6
-      : Math.min(window.innerHeight - height - 8, rect.bottom + 6);
-    const preferredLeft = rect.right - width;
-    const left = Math.max(8, Math.min(window.innerWidth - width - 8, preferredLeft));
-    bar.style.top = `${Math.max(6, Math.round(top))}px`;
-    bar.style.left = `${Math.round(left)}px`;
+    // The bar is a sibling of the card. Keep it out of the card's scrolling
+    // and backdrop-filter context, but constrain it to the same visible area.
+    const panel = isShadow ? activeMath.closest<HTMLElement>('.surface') : null;
+    const bounds = panel?.getBoundingClientRect();
+    const leftEdge = Math.max(0, bounds?.left ?? 0) + 8;
+    const rightEdge = Math.min(window.innerWidth, bounds?.right ?? window.innerWidth) - 8;
+    const topEdge = Math.max(0, bounds?.top ?? 0) + 6;
+    const bottomEdge = Math.min(window.innerHeight, bounds?.bottom ?? window.innerHeight) - 6;
+    if (rect.bottom <= topEdge || rect.top >= bottomEdge || rect.right <= leftEdge || rect.left >= rightEdge) {
+      destroyBar();
+      return;
+    }
+    bar.style.maxWidth = `${Math.max(1, rightEdge - leftEdge)}px`;
+    const { width, height } = bar.getBoundingClientRect();
+    const gap = 6;
+    const above = rect.top - topEdge;
+    const below = bottomEdge - rect.bottom;
+    const header = panel?.querySelector(':scope > .header')?.getBoundingClientRect();
+    const aboveHeader = Math.max(topEdge, header?.bottom ?? topEdge);
+    const placeAbove = rect.top - gap - height >= aboveHeader ||
+      (below < height + gap && above >= below);
+    const top = placeAbove ? rect.top - height - gap : rect.bottom + gap;
+    const left = (Math.max(leftEdge, rect.left) + Math.min(rightEdge, rect.right) - width) / 2;
+    bar.dataset.placement = placeAbove ? 'above' : 'below';
+    bar.style.top = `${Math.max(topEdge, Math.min(bottomEdge - height, top))}px`;
+    bar.style.left = `${Math.max(leftEdge, Math.min(rightEdge - width, left))}px`;
   };
 
   const showBarFor = (mathEl: HTMLElement): void => {
@@ -96,6 +126,8 @@ function ensureFormulaCopyController(rootNode: Node): void {
       return;
     }
     activeMath?.removeAttribute('data-pi-formula-hover');
+    resetFeedback();
+    copyRevision += 1;
     activeMath = mathEl;
     activeMath.setAttribute('data-pi-formula-hover', 'true');
 
@@ -120,24 +152,21 @@ function ensureFormulaCopyController(rootNode: Node): void {
       const handleCopy = (kind: 'latex' | 'mathml', button: HTMLButtonElement, event: MouseEvent): void => {
         event.preventDefault();
         event.stopPropagation();
-        if (!activeMath) return;
+        const source = activeMath;
+        if (!source?.isConnected) return;
         const payload = kind === 'latex'
-          ? activeMath.dataset.piTex?.trim()
-          : extractFormulaMathMl(activeMath);
+          ? source.dataset.piTex?.trim()
+          : extractFormulaMathMl(source);
         if (!payload || !navigator.clipboard?.writeText) return;
+        const revision = ++copyRevision;
         void navigator.clipboard.writeText(payload).then(() => {
-          if (!button.isConnected) return;
-          const originalLabel = kind === 'latex' ? t('复制 LaTeX') : t('复制 MathML');
+          if (!button.isConnected || source !== activeMath || revision !== copyRevision) return;
+          resetFeedback();
+          // Keep both targets in place while the confirmation is visible.
+          button.style.width = `${button.getBoundingClientRect().width}px`;
           button.textContent = t('已复制');
           button.dataset.copied = 'true';
-          if (feedbackTimer !== undefined) window.clearTimeout(feedbackTimer);
-          feedbackTimer = window.setTimeout(() => {
-            feedbackTimer = undefined;
-            if (button.isConnected) {
-              button.textContent = originalLabel;
-              delete button.dataset.copied;
-            }
-          }, 1400);
+          feedbackTimer = window.setTimeout(resetFeedback, 1400);
         }).catch(() => undefined);
       };
 
@@ -149,17 +178,13 @@ function ensureFormulaCopyController(rootNode: Node): void {
 
       const mountTarget = root instanceof Document ? root.body : root;
       mountTarget?.append(bar);
-    } else {
-      const latexBtn = bar.querySelector<HTMLButtonElement>('[data-formula-copy="latex"]');
-      const mathMlBtn = bar.querySelector<HTMLButtonElement>('[data-formula-copy="mathml"]');
-      if (latexBtn) {
-        latexBtn.textContent = t('复制 LaTeX');
-        delete latexBtn.dataset.copied;
-      }
-      if (mathMlBtn) {
-        mathMlBtn.textContent = t('复制 MathML');
-        delete mathMlBtn.dataset.copied;
-      }
+      visibleEvents?.abort();
+      visibleEvents = new AbortController();
+      const options = { capture: true, passive: true, signal: visibleEvents.signal };
+      window.addEventListener('scroll', destroyBar, options);
+      // Shadow-tree scroll events do not reach the owning window.
+      if (isShadow) root.addEventListener('scroll', destroyBar, options);
+      window.addEventListener('resize', destroyBar, options);
     }
 
     const mathMlBtn = bar.querySelector<HTMLButtonElement>('[data-formula-copy="mathml"]');
@@ -210,10 +235,6 @@ function ensureFormulaCopyController(rootNode: Node): void {
     }
     scheduleHide();
   });
-
-  window.addEventListener('scroll', () => {
-    if (bar) destroyBar();
-  }, { capture: true, passive: true });
 }
 
 interface MathRenderJob {

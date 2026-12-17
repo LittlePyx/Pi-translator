@@ -2,12 +2,25 @@ import {
   exportVocabularyAnkiTsv,
   exportVocabularyMarkdown,
   listVocabularyEntries,
+  vocabularyRecords,
+  removeVocabularySource,
+  safeWordSourceUrl,
+  type VocabularyRecord,
   removeVocabularyEntry,
+  vocabularyVersion,
+  restoreVocabularyEntry,
   VOCABULARY_BOOK_STORAGE_KEY,
   type VocabularyEntry,
 } from '../core/dictionary/vocabulary-repository';
 import { localizeErrorMessage, msg, t } from '../core/i18n/ui-language';
-import { normalizedSpeechLanguage, selectLocalSpeechVoice } from './local-speech';
+import { savedLookupReference } from '../core/dictionary/offline-lexicon';
+import { lookupSourceLabel } from './translation-timing';
+import {wordSourceHref} from '../core/dictionary/vocabulary-reading';
+import {showUndoNotice} from './action-feedback';
+import {layoutTaskDialog} from './task-dialog';
+import {reuseReadingSource} from './reading-source-link';
+import {openVocabularyTerm} from './vocabulary-term';
+import { speakLocalLookup } from './local-speech';
 
 function downloadTextFile(filename: string, content: string, mimeType: string): void {
   const blob = new Blob([content], { type: mimeType });
@@ -19,7 +32,53 @@ function downloadTextFile(filename: string, content: string, mimeType: string): 
   window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-export function bindVocabularyBookLibrary(): { refresh: () => Promise<void> } {
+const sourceId = (record: VocabularyRecord) => record.sourceId ?? 'first';
+
+function recordMatches(record: VocabularyRecord, query: string): boolean {
+  return [record.word, record.meaning, record.pronunciation, record.partOfSpeech, record.contextSentence,
+    record.sourceTitle, safeWordSourceUrl(record.sourceUrl)]
+    .some(value => value?.toLocaleLowerCase().includes(query));
+}
+
+function confirmWordRemoval(entry: VocabularyEntry, count: number): Promise<boolean> {
+  return new Promise(resolve => {
+    const dialog = document.createElement('dialog');
+    dialog.className = 'citation-export-dialog';
+    dialog.id = 'vocabulary-remove-dialog';
+    const heading = document.createElement('h2');
+    heading.id = 'vocabulary-remove-title';
+    dialog.setAttribute('aria-labelledby',heading.id);
+    heading.textContent = msg`移除“${entry.word}”？`;
+    const detail = document.createElement('p');
+    detail.textContent = msg`将移除整个词条和 ${count} 个出处。笔记和本文术语保留。`;
+    const actions = document.createElement('div');
+    actions.className = 'support-task-actions';
+    const cancel = document.createElement('button');
+    const confirm = document.createElement('button');
+    cancel.type = confirm.type = 'button';
+    cancel.textContent = t('取消');
+    cancel.autofocus = true;
+    confirm.textContent = t('移除整个词条');
+    confirm.className = 'danger-text';
+    cancel.addEventListener('click', () => dialog.close());
+    confirm.addEventListener('click', () => dialog.close('remove'));
+    actions.append(cancel,confirm);
+    layoutTaskDialog(dialog,heading,[detail],actions);
+    dialog.addEventListener('close', () => {
+      dialog.remove();
+      resolve(dialog.returnValue === 'remove');
+    }, {once:true});
+    document.body.append(dialog);
+    dialog.showModal();
+  });
+}
+
+interface VocabularyBookController {
+  refresh: () => Promise<void>;
+  reveal: (id:string) => Promise<void>;
+}
+
+export function bindVocabularyBookLibrary(openNote:(entry:VocabularyEntry,onClose:()=>void)=>Promise<void>): VocabularyBookController {
   const panel = document.querySelector<HTMLDetailsElement>('#vocabulary-book-library');
   const countBadge = document.querySelector<HTMLElement>('#vocabulary-book-count');
   const searchInput = document.querySelector<HTMLInputElement>('#vocabulary-book-search');
@@ -29,47 +88,50 @@ export function bindVocabularyBookLibrary(): { refresh: () => Promise<void> } {
   const listEl = document.querySelector<HTMLElement>('#vocabulary-book-list');
 
   if (!panel || !countBadge || !searchInput || !exportAnkiBtn || !exportMarkdownBtn || !statusEl || !listEl) {
-    return { refresh: async () => undefined };
+    return { refresh: async () => undefined, reveal: async () => undefined };
   }
 
   let allEntries: VocabularyEntry[] = [];
+  let revision=0;
+  let readFailed=false;
+  let limit=40;
+  const selected = new Map<string,string>();
+  const rowWithKey = (key:string) => [...listEl.querySelectorAll<HTMLElement>('.vocabulary-book-item')]
+    .find(node => node.dataset.vocabularyKey === key);
+  const notice=(message:string,error=false)=>{
+    statusEl.hidden=false;
+    statusEl.classList.toggle('error',error);
+    statusEl.textContent=localizeErrorMessage(message);
+  };
 
   const filteredEntries = (): VocabularyEntry[] => {
     const query = searchInput.value.trim().toLocaleLowerCase();
     if (!query) return allEntries;
-    return allEntries.filter((entry) =>
-      [entry.word, entry.meaning, entry.pronunciation ?? '', entry.partOfSpeech ?? '', entry.contextSentence ?? '', entry.sourceTitle ?? '']
-        .some((field) => field.toLocaleLowerCase().includes(query)),
-    );
-  };
-
-  const speakWord = (word: string): void => {
-    const synth = globalThis.speechSynthesis;
-    if (!synth || typeof SpeechSynthesisUtterance === 'undefined') return;
-    synth.cancel();
-    const utterance = new SpeechSynthesisUtterance(word);
-    utterance.lang = normalizedSpeechLanguage('en') ?? 'en-US';
-    const voice = selectLocalSpeechVoice(synth.getVoices(), 'en');
-    if (voice) utterance.voice = voice;
-    synth.speak(utterance);
+    return allEntries.filter(entry => vocabularyRecords(entry).some(record => recordMatches(record,query)));
   };
 
   const renderList = (): void => {
     countBadge.hidden = allEntries.length === 0;
     countBadge.textContent = allEntries.length ? String(allEntries.length) : '';
-    exportAnkiBtn.disabled = allEntries.length === 0;
-    exportMarkdownBtn.disabled = allEntries.length === 0;
+    const visible = filteredEntries();
+    exportAnkiBtn.disabled = readFailed || visible.length === 0;
+    exportMarkdownBtn.disabled = readFailed || visible.length === 0;
 
     listEl.replaceChildren();
-    const visible = filteredEntries();
+    if (readFailed) {
+      const retry=document.createElement('button');
+      retry.type='button';retry.className='text-button';retry.textContent=t('重试读取');
+      retry.addEventListener('click',()=>{retry.disabled=true;void refresh()});
+      listEl.append(retry);
+      return;
+    }
+    if(!panel.open)return;
     if (!allEntries.length) {
       const empty = document.createElement('div');
       empty.className = 'vocabulary-book-empty';
       const title = document.createElement('p');
       title.textContent = t('还没有收藏生词。');
-      const hint = document.createElement('p');
-      hint.textContent = t('在划词释义卡、翻译侧栏或快捷查词框点击“生词本”，即可收入此处并一键导出 Anki 卡片。');
-      empty.append(title, hint);
+      empty.append(title);
       listEl.append(empty);
       return;
     }
@@ -88,7 +150,13 @@ export function bindVocabularyBookLibrary(): { refresh: () => Promise<void> } {
       typeof globalThis.speechSynthesis !== 'undefined' &&
       typeof SpeechSynthesisUtterance !== 'undefined';
 
-    for (const entry of visible) {
+    const query = searchInput.value.trim().toLocaleLowerCase();
+    for (const group of visible.slice(0,limit)) {
+      const records = vocabularyRecords(group);
+      const choice = selected.get(group.key);
+      const entry = records.find(record => sourceId(record) === choice)
+        ?? (query ? records.find(record => recordMatches(record,query)) : undefined)
+        ?? records.find(record => record.origin) ?? records[0]!;
       const row = document.createElement('article');
       row.className = 'vocabulary-book-item';
       row.dataset.vocabularyKey = entry.key;
@@ -103,17 +171,46 @@ export function bindVocabularyBookLibrary(): { refresh: () => Promise<void> } {
       wordEl.textContent = entry.word;
       head.append(wordEl);
 
-      if (entry.pronunciation) {
+      const reference = savedLookupReference(entry);
+      if (reference) {
+        const hint = document.createElement('span');
+        hint.className = 'vocabulary-book-phonetic';
+        hint.textContent = lookupSourceLabel({lookupLemma:reference.lemma});
+        head.append(hint);
+      } else if (entry.pronunciation) {
         const phonetic = document.createElement('span');
         phonetic.className = 'vocabulary-book-phonetic';
         phonetic.textContent = entry.pronunciation;
         head.append(phonetic);
       }
-      if (entry.partOfSpeech) {
+      if (!reference && entry.partOfSpeech) {
         const pos = document.createElement('span');
         pos.className = 'vocabulary-book-pos';
         pos.textContent = entry.partOfSpeech;
         head.append(pos);
+      }
+      if (records.length > 1) {
+        const chooser = document.createElement('select');
+        chooser.className = 'vocabulary-source-choice';
+        chooser.setAttribute('aria-label', msg`切换“${group.word}”的出处`);
+        const locations = records.filter(item => item.origin);
+        let index = 0;
+        for (const record of records) {
+          const option = document.createElement('option');
+          option.value = sourceId(record);
+          option.textContent = record.origin ? msg`出处 ${++index} / ${locations.length}` : t('首次收藏');
+          option.selected = record === entry;
+          chooser.append(option);
+        }
+        chooser.addEventListener('change', () => {
+          selected.set(group.key,chooser.value);
+          const top = row.getBoundingClientRect().top;
+          renderList();
+          const next = rowWithKey(group.key);
+          next?.querySelector<HTMLSelectElement>('.vocabulary-source-choice')?.focus({preventScroll:true});
+          if (next) window.scrollBy({top:next.getBoundingClientRect().top-top,behavior:'instant'});
+        });
+        head.append(chooser);
       }
       main.append(head);
 
@@ -122,57 +219,141 @@ export function bindVocabularyBookLibrary(): { refresh: () => Promise<void> } {
       meaning.textContent = entry.meaning;
       main.append(meaning);
 
-      if (entry.contextSentence || entry.sourceTitle) {
-        const meta = document.createElement('small');
-        meta.className = 'vocabulary-book-meta';
-        meta.textContent = [entry.contextSentence, entry.sourceTitle].filter(Boolean).join(' · ');
-        main.append(meta);
+      if(entry.contextSentence) {
+        const context=document.createElement('p');
+        context.className='vocabulary-book-context';
+        context.textContent=entry.contextSentence;
+        main.append(context);
+      }
+      const href=wordSourceHref(entry);
+      if(href||entry.sourceTitle){
+        const source=document.createElement(href?'a':'div');
+        source.className='vocabulary-book-source';
+        const title=document.createElement('span');
+        const page=entry.origin?.kind==='pdf'?entry.origin.anchor.pageNumber:undefined;
+        title.textContent=entry.sourceTitle||t('原文');
+        source.append(title);
+        if(source instanceof HTMLAnchorElement && href){
+          source.href=href;source.target='_blank';source.rel='noopener noreferrer';
+          const label=title.textContent+(page?msg` · 第 ${page} 页`:'');
+          source.title=msg`返回原文：${label}`;
+          source.setAttribute('aria-label',source.title);
+          const open=document.createElement('small');
+          open.textContent=page?msg`第 ${page} 页 · 返回原文`:t('返回原文');
+          source.append(open);
+          reuseReadingSource(source);
+        }
+        main.append(source);
       }
 
-      const actions = document.createElement('div');
-      actions.className = 'vocabulary-book-actions';
-      if (canSpeak) {
-        const speak = document.createElement('button');
-        speak.type = 'button';
-        speak.textContent = t('朗读');
-        speak.addEventListener('click', () => speakWord(entry.word));
-        actions.append(speak);
+      const actions=document.createElement('div');
+      actions.className='vocabulary-book-actions';
+      const more=document.createElement('details'),toggle=document.createElement('summary'),menu=document.createElement('div');
+      more.className='library-menu';toggle.dataset.piIcon='more';toggle.textContent='···';
+      toggle.title=toggle.ariaLabel=msg`${entry.word} 的更多操作`;
+      menu.className='library-actions';more.append(toggle,menu);
+      const action=(name:string,run:()=>void,container:HTMLElement=menu)=>{
+        const button=document.createElement('button');
+        button.type='button';button.textContent=t(name);
+        button.addEventListener('click',()=>{more.open=false;run()});
+        container.append(button);
+        return button;
+      };
+      if(entry.origin){
+        action('写笔记',()=>{
+          const scroll=window.scrollY;
+          const restore=()=>{
+            panel.open=true;
+            const row=[...listEl.querySelectorAll<HTMLElement>('.vocabulary-book-item')].find(node=>node.dataset.vocabularyKey===entry.key);
+            (row?.querySelector<HTMLElement>('.vocabulary-book-actions > button')??searchInput).focus({preventScroll:true});
+            window.scrollTo({top:scroll,behavior:'instant'});
+          };
+          void openNote(entry,restore).catch(error=>notice(error instanceof Error?error.message:t('读取摘录失败，原记录未改变。'),true));
+        },actions);
       }
-      const remove = document.createElement('button');
-      remove.type = 'button';
-      remove.className = 'danger-text';
-      remove.textContent = t('移除');
-      remove.addEventListener('click', () => {
-        remove.disabled = true;
-        void removeVocabularyEntry(entry.key)
-          .then(async () => {
-            await refresh();
-            statusEl.hidden = false;
-            statusEl.textContent = msg`已从生词本移除“${entry.word}”。`;
-          })
-          .catch((error: unknown) => {
-            remove.disabled = false;
-            statusEl.hidden = false;
-            statusEl.textContent = localizeErrorMessage(
-              error instanceof Error ? error.message : t('移除失败，请重试。'),
-            );
-          });
-      });
-      actions.append(remove);
-
-      row.append(main, actions);
+      if(entry.documentId&&entry.targetLanguage){
+        action('设为本文术语',()=>openVocabularyTerm(entry,toggle,notice));
+      }
+      if(canSpeak) {
+        const feedback=document.createElement('small');
+        feedback.setAttribute('role','status');
+        feedback.hidden=true;
+        action('朗读',()=>{
+          feedback.hidden=speakLocalLookup(entry.word);
+          feedback.textContent=feedback.hidden?'':t('未找到可用的本机语音');
+        },entry.origin?menu:actions);
+        main.append(feedback);
+      }
+      const removeItem = async (onlySource:boolean) => {
+        const version = await vocabularyVersion(group);
+        const sourceCount = records.filter(item => item.origin).length;
+        if (!onlySource && records.length > 1 && !await confirmWordRemoval(group,sourceCount)) {
+          toggle.focus({preventScroll:true});
+          return;
+        }
+        let receipt: string | undefined;
+        if (onlySource) {
+          if (!entry.origin || !entry.sourceId) throw new Error(t('词条已在其他窗口更新，请重新核对。'));
+          receipt = await removeVocabularySource(group.key,entry.sourceId,version);
+        } else if (!await removeVocabularyEntry(group.key,version)) {
+          await refresh();
+          return;
+        }
+        selected.delete(group.key);
+        showUndoNotice(onlySource ? t('已移除此处') : msg`已从生词本移除“${entry.word}”。`,async()=>{
+          await restoreVocabularyEntry(group,receipt);
+          selected.set(group.key,sourceId(entry));
+          await refresh();
+          rowWithKey(group.key)?.querySelector('summary')?.focus({preventScroll:true});
+        });
+        await refresh();
+        searchInput.focus({preventScroll:true});
+      };
+      const removal = (label:string,onlySource:boolean) => {
+        const remove = action(label, () => {
+          remove.disabled=true;
+          void removeItem(onlySource).catch(error=>{
+            notice(error instanceof Error?error.message:t('移除失败，请重试。'),true);
+          }).finally(()=>{remove.disabled=false});
+        });
+        remove.className='danger-text';
+      };
+      if (records.length > 1 && entry.origin) removal('移除此处',true);
+      removal(records.length > 1 ? '移除整个词条' : '移除',false);
+      actions.append(more);
+      row.append(main,actions);
       listEl.append(row);
+    }
+    if(visible.length>limit){
+      const next=document.createElement('button');next.type='button';next.className='text-button';next.textContent=t('显示更多');
+      next.addEventListener('click',()=>{
+        const index=limit;limit+=40;renderList();
+        listEl.querySelectorAll<HTMLElement>('.vocabulary-book-item')[index]?.querySelector('summary')?.focus();
+      });
+      listEl.append(next);
     }
   };
 
   const refresh = async (): Promise<void> => {
-    allEntries = await listVocabularyEntries();
+    const current=++revision;
+    try{
+      const entries=await listVocabularyEntries();
+      if(current!==revision)return;
+      allEntries=entries;
+      if(readFailed){statusEl.hidden=true;statusEl.textContent=''}
+      readFailed=false;
+    }catch(error){
+      if(current!==revision)return;
+      readFailed=true;
+      notice(error instanceof Error?error.message:t('生词本读取失败，请重试。'),true);
+    }
     renderList();
   };
 
   searchInput.addEventListener('input', () => {
-    statusEl.hidden = true;
-    statusEl.textContent = '';
+    limit=40;
+    selected.clear();
+    if(!readFailed){statusEl.hidden = true;statusEl.textContent = '';}
     renderList();
   });
 
@@ -210,6 +391,47 @@ export function bindVocabularyBookLibrary(): { refresh: () => Promise<void> } {
     }
   });
 
+  async function reveal(id:string): Promise<void> {
+    if (!panel || !searchInput || !listEl) return;
+    const initial = searchInput.value;
+    await refresh();
+    if (readFailed || searchInput.value !== initial) return;
+    if (id === 'book') {
+      panel.open=true;
+      panel.scrollIntoView({block:'start'});
+      searchInput.focus({preventScroll:true});
+      return;
+    }
+    const snapshot = allEntries;
+    let match: VocabularyEntry | undefined;
+    if (id.length === 36) {
+      match = snapshot.find(group => vocabularyRecords(group).some(record => record.sourceId === id));
+    } else {
+      // Quick lookups may predate source IDs. Check opaque versions locally in
+      // small groups without putting search text or page URLs in the address bar.
+      for (let i = 0; i < snapshot.length && !match; i += 32) {
+        const batch = snapshot.slice(i,i+32);
+        const index = (await Promise.all(batch.map(vocabularyVersion))).indexOf(id);
+        if (index >= 0) match = batch[index];
+      }
+    }
+    if (searchInput.value !== initial) return;
+    panel.open=true;
+    if (!match || snapshot !== allEntries) {
+      notice(t('词条已在其他窗口更新，请重新核对。'),true);
+      searchInput.focus();
+      return;
+    }
+    searchInput.value=match.word;
+    selected.set(match.key,id.length===36 ? id : sourceId(match));
+    limit=Math.max(40,filteredEntries().indexOf(match)+1);
+    renderList();
+    panel.scrollIntoView({block:'start'});
+    const item=rowWithKey(match.key);
+    item?.scrollIntoView({block:'nearest'});
+    searchInput.focus({preventScroll:true});
+  }
+
   void refresh();
-  return { refresh };
+  return { refresh, reveal };
 }

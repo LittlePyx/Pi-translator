@@ -8,7 +8,6 @@ import {
 import {bindActionHints} from '../../ui/action-feedback';
 import {bindActionGuide} from '../../ui/action-guide';
 import {bindQuickLookupBox} from '../../ui/quick-lookup-box';
-import {isVocabularyWordSaved,toggleVocabularyEntry} from '../../core/dictionary/vocabulary-repository';
 import {
   activateApiProfile,
   getSettings,
@@ -52,11 +51,19 @@ import {
 import {
   edgePdfSourceUrl,
   isEdgeNativePdfContext,
+  isExtensionPdfReaderUrl,
   parsePdfSourceUrl,
   pdfInitialPage,
   pdfPermissionPattern,
 } from '../../core/pdf/source';
-import { getAutoInjectionPatterns, isGeneralPageAllowed, isInjectableWebUrl, isOverleafProjectUrl } from '../../core/settings/site-access';
+import {
+  getAutoInjectionPatterns,
+  isBrowserNewTabUrl,
+  isBrowserProtectedStoreUrl,
+  isGeneralPageAllowed,
+  isInjectableWebUrl,
+  isOverleafProjectUrl,
+} from '../../core/settings/site-access';
 import {
   popupPageState,
   popupReadiness,
@@ -355,11 +362,10 @@ function openSettingsPage(focus?: SettingsFocus): void {
 
 const quickLookup = bindQuickLookupBox({
   host: quickLookupHost,
+  hasSetupAction: () => Boolean(apiSetupAction?.isConnected),
   getTargetLanguage: () =>
     isSupportedTargetLanguage(targetLanguage.value) ? targetLanguage.value : configuredTargetLanguage,
   onOpenSettings: (focus) => openSettingsPage(focus),
-  isVocabularyWordSaved,
-  onSaveVocabularyWord: (entry) => toggleVocabularyEntry(entry),
 });
 targetLanguage.addEventListener('change', () => quickLookup.refreshPreview());
 
@@ -413,7 +419,7 @@ function renderPopupReadiness(
     if(issue.id==='text-api'){
       action.id='popup-setup-primary';
       action.className='primary-action';
-      if(issue.action.kind==='settings'&&issue.action.focus==='api')action.textContent=t('完成配置');
+      if(issue.action.kind==='settings'&&issue.action.focus==='api')action.textContent=t('配置翻译 API');
       apiSetupAction=action;
       detail.hidden=true;
       detail.id='popup-api-setup-help';
@@ -432,13 +438,21 @@ function renderPopupReadiness(
   serviceState.textContent = needsSetup ? t('需要配置') : result.contextNote ? t('页面受限') : textApi.value;
   serviceState.title = msg`文字${textApi.value}${shortcut==='missing'?t(' · 快捷键未设'):shortcut==='unknown'?t(' · 快捷键待检查'):''}`;
   serviceState.dataset.tone = needsSetup ? 'issue' : 'ready';
-  // Missing shortcuts do not block translation. Only reveal blocking setup automatically.
-  if (needsSetup) {
+  // A missing key already has a single primary action. Keep details under More.
+  const firstSetup = Boolean(apiSetupAction && textApi.settingsFocus === 'api');
+  if (firstSetup) {
+    const controls = targetLanguage.closest('.translation-controls');
+    if (controls && quickActions.nextElementSibling !== controls) controls.before(quickActions);
+  } else if (quickActions.nextElementSibling?.classList.contains('translation-controls')) {
+    moreActions.closest('.popup-footer')?.before(quickActions);
+  }
+  if (needsSetup && !(firstSetup && blocking.length === 1)) {
     serviceDetails.open = true;
     quickActions.before(serviceDetails);
   } else {
     helpDetails.before(serviceDetails);
-    if (result.contextNote) serviceDetails.open = true;
+    if (firstSetup) serviceDetails.open = false;
+    else if (result.contextNote) serviceDetails.open = true;
   }
   updateQuickActions();
 }
@@ -607,6 +621,7 @@ function renderBilingualPageAction(): void {
     ? bilingualPageState.targetLanguage
     : undefined;
   targetLanguage.value = activeTargetLanguage ?? configuredTargetLanguage;
+  quickLookup.syncTarget();
   const stateUnavailable = bilingualPageAvailable() && bilingualPageStateRead !== 'ready';
   targetLanguage.disabled = targetLanguageUpdatePending || stateUnavailable;
   const languageConfirmation = pendingBilingualLanguageSwitch
@@ -811,7 +826,14 @@ function updateQuickActions(): void {
       ? t('在浏览器侧栏中翻译')
       : t('打开翻译侧栏');
   openWebRegion.textContent = t('框选当前网页');
-  if (pdfIsCurrent) {
+  const isPiPdfReaderPage = Boolean(
+    activeUrl && isExtensionPdfReaderUrl(activeUrl, browser.runtime.getURL('/pdf.html')),
+  );
+  const pageState = popupPageState(activeUrl, generalPageMode, pdfIsCurrent);
+  if (isPiPdfReaderPage) {
+    pageContext.textContent = t('当前已在 Pi PDF 阅读器中，可直接在页内划词、框选公式或开启全文双语对照。');
+    pageContext.removeAttribute('data-tone');
+  } else if (pdfIsCurrent) {
     pageContext.textContent = t('当前是 PDF：用 Pi PDF 阅读，或直接打开翻译侧栏。');
     pageContext.removeAttribute('data-tone');
   } else if (sidebarAvailable) {
@@ -819,14 +841,19 @@ function updateQuickActions(): void {
       ? t('在 Overleaf 选中文字即可翻译；预览、公式和图表可使用框选。')
       : t('长文章可直接开启双语正文；短内容划词，图表和不可选内容使用框选。');
     pageContext.removeAttribute('data-tone');
-  } else if (activeUrl && !isInjectableWebUrl(activeUrl)) {
-    pageContext.textContent = t(browserBrandCopy().restrictedPagePopupContext);
+  } else if (activeUrl && isBrowserNewTabUrl(activeUrl)) {
+    pageContext.textContent = t('打开任意普通网页、Overleaf 或 PDF 即可开始翻译；上方查词框可直接使用。');
+    pageContext.removeAttribute('data-tone');
+  } else if (pageState === 'restricted') {
+    pageContext.textContent = activeUrl && isBrowserProtectedStoreUrl(activeUrl)
+      ? t('应用商店页面不支持网页注入；可直接使用上方查词框，或切换到普通网页、Overleaf 与 PDF。')
+      : t('浏览器系统页面不支持网页注入；可直接使用上方查词框，或切换到普通网页、Overleaf 与 PDF。');
     pageContext.dataset.tone = 'restricted';
   } else {
     pageContext.textContent = t('打开 PDF 阅读器，或在普通网页中使用划词翻译。');
     pageContext.removeAttribute('data-tone');
   }
-  if(pageContext.dataset.tone==='restricted')quickActions.before(pageContext);
+  if(pageContext.dataset.tone==='restricted' && !apiSetupAction)quickActions.before(pageContext);
   else helpContent.prepend(pageContext);
   quickActions.dataset.primary = pdfIsCurrent
     ? 'pdf'
@@ -942,6 +969,8 @@ async function load(): Promise<void> {
     : 'zh-CN';
   globalTargetLanguage = configuredTargetLanguage;
   targetLanguage.value = configuredTargetLanguage;
+  quickLookup.seedSettings(settings);
+  quickLookup.syncTarget();
   apiProfile.replaceChildren(...settings.apiProfiles.map((profile) => {
     const option = document.createElement('option');
     option.value = profile.id;
@@ -953,6 +982,10 @@ async function load(): Promise<void> {
   generalPageMode = settings.generalPageMode;
   sidebarMode = settings.sidebarMode;
   activeTabId = tabs[0]?.id;
+  if (activeTabId !== undefined) {
+    void browser.action.setBadgeText({ tabId: activeTabId, text: '' }).catch(() => undefined);
+    void browser.action.setTitle({ tabId: activeTabId, title: 'Pi Translator' }).catch(() => undefined);
+  }
   await resolveActivePdfContext(tabs[0] ?? {});
   const sitePreference = !activePdfContext ? siteReadingPreferenceForUrl(sitePreferences, activeUrl) : undefined;
   rememberedSite = Boolean(sitePreference);
@@ -1003,6 +1036,7 @@ targetLanguage.addEventListener('change', () => {
     return;
   }
   targetLanguage.value = activeTargetLanguage;
+  quickLookup.syncTarget();
   if (bilingualPageLanguageSwitchConfirmation(bilingualPageState, requestedLanguage)) {
     pendingBilingualLanguageSwitch = requestedLanguage;
     renderBilingualPageAction();
@@ -1218,9 +1252,15 @@ translatePage.addEventListener('click', () => {
 });
 
 openSidebar.addEventListener('click', () => {
-  if (sidebarMode === 'browser' && !activePdfContext && activeTabId !== undefined) {
-    void browser.sidePanel.open({ tabId: activeTabId })
+  if (((sidebarMode === 'browser' && !activePdfContext) || activePdfContext === 'native') && activeTabId !== undefined) {
+    const tabId = activeTabId;
+    const activateWebSidebar = !activePdfContext;
+    void browser.sidePanel.open({ tabId })
       .then(async () => {
+        if (activateWebSidebar) {
+          await browser.tabs.sendMessage(tabId, { type:'BROWSER_SIDEBAR_ACTIVE' } satisfies RuntimeMessage)
+            .catch(() => undefined);
+        }
         await markFeatureGuideComplete(sidebarDiscoveryFeature()).catch(() => undefined);
         window.close();
       })

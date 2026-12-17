@@ -808,6 +808,23 @@ html:has(.region-confirm) #tex-selection-translator-root { visibility: hidden; }
 .pdf-formula-review-details summary:focus-visible { outline: 2px solid #8178de; outline-offset: 3px; }
 .pdf-formula-review-details p { margin: 8px 0; overflow-wrap: anywhere; }
 .pdf-formula-review-details img { display: block; width: 100%; height: auto; margin-top: 8px; background: white; }
+.pdf-formula-review-details .pdf-review-image {
+  position: relative;
+  width: 100%;
+  min-height: 24px;
+  margin-top: 8px;
+  display: grid;
+  place-items: center;
+  color: var(--pi-muted, var(--muted));
+  background: var(--pi-subtle, transparent);
+}
+.pdf-formula-review-details .pdf-review-image img {
+  position: absolute;
+  inset: 0;
+  height: 100%;
+  margin: 0;
+  object-fit: contain;
+}
 .pdf-document-translation-block .pdf-formula-review-retry, .pdf-document-translation-block .pdf-formula-continue { margin: 10px 0 0; padding: 4px 0; font-size: 12px; cursor: pointer; }
 .pdf-document-translation-block .pdf-formula-continue { margin-right: 12px; }
 .pdf-document-translation-block .pdf-formula-review-retry:disabled, .pdf-document-translation-block .pdf-formula-continue:disabled { opacity: .5; cursor: default; }

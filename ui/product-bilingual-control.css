@@ -22,3 +22,49 @@ button[data-action="pause"]:hover { color: var(--pi-text); background: var(--pi-
 
 .launcher, .bar[data-collapsed="true"] { border-radius: var(--pi-radius-panel); }
 .launcher { border-color: var(--pi-line); color: var(--pi-text); background: var(--pi-surface); box-shadow: var(--pi-shadow); backdrop-filter: none; }
+
+.bar[data-obscured] .control-title, .bar[data-obscured][data-collapsed="true"] output,
+.paragraph-check [hidden], .paragraph-check[hidden], [data-action="view-obscured"][hidden] { display: none; }
+.bar [data-action="view-obscured"] {
+  justify-self: start; min-width: 0; min-height: 25px; max-width: 100%; padding: 2px 4px;
+  color: var(--pi-text); font: 550 12px/1.4 var(--pi-font); overflow: hidden; text-overflow: ellipsis;
+}
+.bar [data-action="view-obscured"]::after {
+  content: ""; display: inline-block; width: 5px; height: 5px; margin: 0 2px 1px 6px;
+  border: solid var(--pi-muted); border-width: 1.5px 1.5px 0 0; transform: rotate(45deg);
+}
+.bar button[data-action="compact"]:not([hidden]) { display: grid; place-items: center; padding: 0; }
+.bar[data-collapsed="true"] button[data-action="compact"] svg { transform: rotate(180deg); }
+.paragraph-check {
+  position: absolute; bottom: calc(100% + 8px); right: 0; box-sizing: border-box;
+  width: min(356px, calc(100vw - 32px)); max-height: calc(100vh - 100% - 48px); overflow: auto;
+  border: 1px solid var(--pi-line); border-radius: var(--pi-radius-panel); padding: 10px 12px;
+  color: var(--pi-text); background: var(--pi-surface); box-shadow: var(--pi-shadow);
+  font: 13px/1.55 var(--pi-font); overflow-wrap: anywhere; overscroll-behavior: contain;
+}
+:host([data-align-left]) .paragraph-check { left: 0; right: auto; }
+.paragraph-check:focus { outline: none; }
+.check-heading, .check-pages { display: flex; align-items: center; gap: 3px; }
+.check-heading strong { flex: 1; min-width: 0; padding-left: 2px; font-weight: 550; }
+.check-heading button { display: grid; place-items: center; min-width: 28px; padding: 0; }
+.check-heading svg, .bar button[data-action="compact"] svg {
+  fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round;
+}
+.check-pages span { color: var(--pi-muted); font-size: 11px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.check-source {
+  margin: 6px 2px; padding-left: 9px; border-left: 2px solid var(--pi-line);
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+  color: var(--pi-muted); font: 12px/1.55 var(--pi-font);
+}
+.check-translation {
+  margin: 10px 2px 6px; max-height: min(40vh, 300px); overflow: auto;
+  font: 15px/1.7 var(--pi-font); white-space: pre-wrap; overscroll-behavior: contain;
+}
+.check-translation .pi-math-display { max-width: 100%; overflow-x: auto; }
+.paragraph-check .check-action:not([hidden]) {
+  display: block; margin: 6px 0 0 auto; padding: 4px 10px; color: var(--pi-text); background: var(--pi-subtle);
+}
+.paragraph-check .check-action:hover { background: var(--pi-hover); }
+.bar :is(.paragraph-check button,.check-translation,[data-action="view-obscured"]):focus-visible {
+  outline: 2px solid var(--pi-focus); outline-offset: -2px;
+}

@@ -13,7 +13,9 @@ import {correctionTermSuggestions,deduplicateCorrectionTerms} from '../core/tran
 import {renderCorrectionTermSuggestions,renderCorrectionTermReadFailure,watchCorrectionTerms} from './correction-term-suggestions';
 import {bindActionHints} from './action-feedback';
 import {actionGuideButton} from './action-guide';
-import {isVocabularyWordSaved,toggleVocabularyEntry} from '../core/dictionary/vocabulary-repository';
+import type {SaveVocabularyInput} from '../core/dictionary/vocabulary-repository';
+import {isSupportedTargetLanguage} from '../core/language/supported-target-languages';
+import {bindVocabularyButton,dismissVocabularyChoices} from './vocabulary-button';
 import type { ViewportRect } from '../core/selection/types';
 import productTheme from './product-theme.css?inline';
 import productOverlay from './product-overlay.css?inline';
@@ -41,11 +43,17 @@ import type { SidebarMode, SidebarSide } from '../core/settings/schema';
 import { shouldSuggestBrowserSidebar } from '../core/content/sidebar-obstruction';
 import {
   documentMemoryTranslationResult,
+  documentTermVersion,
+  localTermProvenance,
+  type DocumentTermInput,
   type DocumentMemorySnapshot,
   type DocumentMemoryTranslation,
 } from '../core/document/document-memory-repository';
 import { containsRenderableLatex } from '../core/translation/latex-display';
+import { ACADEMIC_ENGLISH_LATEX_POLISH_INSTRUCTION } from '../core/translation/overleaf-academic-writing';
 import { validateImageFormulaResult } from '../core/translation/formula-output-validation';
+import type { TextApiState } from '../core/settings/text-api-state';
+import { readTextApiState } from './text-api-state';
 import type { SettingsFocus } from '../core/messaging/user-facing-error';
 import type {
   RuntimeMessage,
@@ -75,7 +83,7 @@ import {
   type TranslationProgressFeedback,
   type TranslationProgressIdentity,
 } from './translation-progress-feedback';
-import { formatTranslationClockTime, formatTranslationDuration } from './translation-timing';
+import { formatTranslationClockTime, formatTranslationDuration, lookupSourceLabel, isPersonalLookup } from './translation-timing';
 import { searchTranslationHistory } from './translation-history-search';
 import {
   summarizeTranslationVersionChange,
@@ -88,7 +96,7 @@ import {
   documentReviewDescription,
   summarizeDocumentReviews,
 } from './document-review-summary';
-import { normalizedSpeechLanguage, selectLocalSpeechVoice } from './local-speech';
+import { lookupSpeechLanguage, selectLocalSpeechVoice } from './local-speech';
 import { SUPPORTED_TARGET_LANGUAGES } from '../core/language/supported-target-languages';
 
 function normalizeResultForPresentation(
@@ -181,7 +189,9 @@ const STYLES = `
   .sidebar-region-action{display:inline-flex;align-self:flex-start;align-items:center;gap:7px;max-width:100%;min-height:34px;margin:3px 0 1px;padding:4px 6px;border:0;border-radius:5px;color:var(--muted);background:transparent;text-align:left}.sidebar-region-action:hover{color:var(--accent);background:var(--soft)}.sidebar-region-icon{flex:0 0 auto;width:12px;height:12px;border:1.5px dashed var(--accent);border-radius:2px}.sidebar-region-label{flex:0 0 auto;color:var(--text);font-size:11px;font-weight:680}.sidebar-region-hint{min-width:0;overflow:hidden;color:var(--muted);font-size:10px;font-weight:500;text-overflow:ellipsis;white-space:nowrap}
   .sidebar-obstruction-hint{display:grid;grid-template-columns:auto minmax(0,1fr);gap:7px 8px;margin:5px 0;padding:8px 9px;border:1px solid rgba(89,89,223,.18);border-radius:8px;background:linear-gradient(135deg,rgba(238,241,255,.88),rgba(244,247,252,.92));color:var(--muted);font-size:9.5px;line-height:1.45}.sidebar-obstruction-icon{display:grid;place-items:center;width:20px;height:20px;border-radius:6px;color:var(--accent);background:rgba(89,89,223,.1);font-size:12px;font-weight:800}.sidebar-obstruction-copy{display:grid;gap:1px;min-width:0}.sidebar-obstruction-copy strong{color:var(--text);font-size:10.5px}.sidebar-obstruction-actions{grid-column:2;display:flex;align-items:center;gap:4px;flex-wrap:wrap}.sidebar-obstruction-actions button{min-height:27px;padding:3px 7px;border:0;border-radius:4px;color:var(--muted);background:transparent;font-size:9.5px;font-weight:650}.sidebar-obstruction-actions .sidebar-obstruction-switch{color:var(--accent);background:rgba(89,89,223,.09)}.sidebar-obstruction-actions button:hover:not(:disabled){color:var(--accent);background:rgba(89,89,223,.12)}.sidebar-obstruction-status{grid-column:2;color:#a52b36;font-size:9px}.sidebar-obstruction-status:empty{display:none}
   .result-topline{display:flex;align-items:center;gap:6px;min-height:var(--compact-hit);margin-top:5px}.meta{display:flex;flex:1;flex-wrap:wrap;align-items:center;gap:5px;min-width:0;color:var(--muted);font-size:10.5px}.source-host{min-width:0;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.meta-dot::before{content:"·";margin-right:5px}.cache-badge{padding:0;color:#16839a;background:transparent;font-weight:650}.source-location{min-height:var(--compact-hit);padding:0 2px;border:0;border-bottom:1px solid transparent;color:var(--muted);background:transparent;font-size:10.5px}.source-location:hover{color:var(--accent);border-bottom-color:currentColor}
-  .offline-setup-hint{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:8px;padding:6px 9px;border:1px solid var(--line);border-radius:7px;background:var(--soft);color:var(--muted);font-size:10px;line-height:1.45}.offline-setup-hint button{flex:0 0 auto;min-height:24px;padding:2px 8px;border:1px solid rgba(89,89,223,.28);border-radius:5px;color:var(--accent);background:var(--surface);font-size:10px;font-weight:650}.offline-setup-hint button:hover{background:rgba(89,89,223,.08)}
+  .offline-setup-hint{display:flex;align-items:center;justify-content:space-between;gap:8px;color:var(--muted);font-size:11px;line-height:1.45}
+  .offline-setup-hint button{flex:0 0 auto;min-height:var(--compact-hit);padding:2px 6px;border:0;border-radius:6px;color:var(--accent);background:transparent;font-size:11px;font-weight:600}
+  .offline-setup-hint button:hover{background:var(--soft)}
   .applied-terms{margin:2px 0;border-block:1px solid var(--line)}.applied-terms>summary{display:flex;align-items:center;gap:6px;min-height:29px;padding:2px 1px;color:var(--muted);cursor:pointer;list-style:none;font-size:9.5px}.applied-terms>summary::-webkit-details-marker{display:none}.applied-terms>summary::before{content:"✓";color:#17816d;font-weight:800}.applied-terms>summary::after{content:"＋";margin-left:auto;color:var(--muted)}.applied-terms[open]>summary::after{content:"−"}.applied-terms>summary:hover{color:var(--accent)}.applied-term-count{color:var(--text);font-weight:700}.applied-term-scope-summary{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.applied-term-list{display:grid;padding-bottom:5px}.applied-term-row{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:6px;min-height:31px;padding:4px 1px;border-top:1px solid var(--line)}.applied-term-pair{display:flex;align-items:baseline;gap:5px;min-width:0;font-size:10px}.applied-term-source,.applied-term-target{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.applied-term-source{color:var(--text)}.applied-term-arrow{color:var(--muted)}.applied-term-target{color:var(--accent)}.applied-term-actions{display:flex;align-items:center;gap:4px}.applied-term-scope{color:var(--muted);font-size:8.5px}.applied-term-edit{min-height:var(--compact-hit);padding:0 4px;border:0;border-radius:3px;color:var(--muted);background:transparent;font-size:9px}.applied-term-edit:hover{color:var(--accent);background:var(--soft)}
   .glossary-review{margin:2px 0;border-block:1px solid var(--line)}.glossary-review>summary{display:flex;align-items:center;gap:6px;min-height:29px;padding:2px 1px;color:var(--muted);cursor:pointer;list-style:none;font-size:9.5px}.glossary-review>summary::-webkit-details-marker{display:none}.glossary-review>summary::before{content:"!";display:grid;place-items:center;width:13px;height:13px;border-radius:50%;color:#8a6516;background:#fff4cf;font-size:8px;font-weight:850}.glossary-review>summary::after{content:"＋";margin-left:auto;color:var(--muted)}.glossary-review[open]>summary::after{content:"−"}.glossary-review>summary:hover{color:var(--accent)}.glossary-review-count{color:#806019;font-weight:700}.glossary-review-intro{padding:5px 1px 7px;color:var(--muted);font-size:9px;line-height:1.5}.glossary-review .applied-term-target{color:#806019}.glossary-review .applied-term-actions{gap:1px}
   .source-badge{color:#4f46e5;font-weight:700}.recognized-source{margin-top:7px;border-top:1px solid var(--line);border-bottom:1px solid var(--line)}.recognized-source summary{padding:6px 1px;color:var(--muted);cursor:pointer;font-size:10px;list-style:none}.recognized-source summary::-webkit-details-marker{display:none}.recognized-source summary::after{content:"＋";float:right}.recognized-source[open] summary::after{content:"－"}.recognized-content{padding:0 1px 8px}.recognized-text{max-height:150px;color:var(--muted);font-size:11px;line-height:1.65;white-space:pre-wrap;overflow:auto}.formula-latex{max-height:120px;margin:7px 0 0;padding:7px 8px;border-left:2px solid rgba(79,70,229,.42);color:var(--text);background:var(--soft);font:10px/1.55 ui-monospace,SFMono-Regular,Consolas,monospace;white-space:pre-wrap;overflow:auto}.recognized-editor{display:block;width:100%;min-height:92px;max-height:190px;padding:7px;border:1px solid var(--line);border-radius:4px;color:var(--text);background:var(--soft);font-family:inherit;font-size:11px;line-height:1.65;resize:vertical}.recognized-actions{display:flex;align-items:center;gap:4px;margin-top:6px}.recognized-actions button{min-height:var(--compact-hit);padding:3px 7px;border:0;border-radius:3px;color:var(--muted);background:transparent;font-size:10px}.recognized-actions button:hover{color:var(--accent);background:var(--soft)}.recognized-actions .commit{color:var(--accent);font-weight:680}.uncertain-note{margin-top:7px;color:#85651d;font-size:10px}
@@ -197,7 +207,7 @@ const STYLES = `
   .marker-notes-toolbar{display:flex;align-items:center;gap:8px;margin-top:8px;padding:7px 0;border-bottom:1px solid var(--line);color:var(--muted);font-size:10px}.marker-notes-toolbar span{margin-right:auto}.marker-notes-toolbar button{min-height:var(--compact-hit);padding:0 6px;border:0;border-radius:3px;color:var(--accent);background:transparent;font-size:10px}.marker-notes-toolbar button:hover{background:var(--soft)}
   .marker-notes-list{display:grid;margin-top:4px}.marker-note{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px;padding:9px 1px;border-bottom:1px solid var(--line)}.marker-note-main{display:grid;gap:3px;min-width:0;padding:0;border:0;color:var(--text);background:transparent;text-align:left}.marker-note-main:hover .marker-note-source{color:var(--accent)}.marker-note-meta{display:flex;align-items:center;gap:6px;color:var(--accent);font-size:9px;font-weight:700}.marker-note-status{color:#9a6b17;font-weight:550}.marker-note-source,.marker-note-target{display:-webkit-box;min-width:0;overflow:hidden;-webkit-box-orient:vertical;-webkit-line-clamp:1;overflow-wrap:anywhere}.marker-note-source{font-size:11px;line-height:1.5}.marker-note-target{color:var(--muted);font-size:10px;line-height:1.45}.marker-note.missing .marker-note-main{cursor:default}.marker-note.missing .marker-note-source,.marker-note.missing .marker-note-target{opacity:.62}.marker-note-actions{display:flex;align-items:flex-start;gap:1px}.marker-note-actions button{width:var(--compact-hit);height:var(--compact-hit);padding:0;border:0;border-radius:4px;color:var(--muted);background:transparent;font-size:10px}.marker-note-actions button:hover{color:var(--accent);background:var(--soft)}
   .document-action{height:var(--compact-hit);padding:0 6px;border:0;border-radius:3px;color:var(--muted);background:transparent;font-size:10px;font-weight:680}.document-action:hover{color:var(--accent);background:var(--soft)}
-  .document-meta{margin-top:8px;padding-bottom:8px;border-bottom:1px solid var(--line);color:var(--muted);font-size:10px}.document-section{margin-top:14px}.document-section-head{display:flex;align-items:center;gap:8px;padding-bottom:5px;border-bottom:1px solid var(--line)}.document-section-head strong{margin-right:auto;color:var(--text);font-size:11px}.document-section-head span{color:var(--muted);font-size:9px}.document-list{display:grid}.document-row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:7px;padding:9px 1px;border-bottom:1px solid var(--line)}.document-pair{display:grid;gap:3px;min-width:0}.document-source{color:var(--text);font-size:11px;line-height:1.45;overflow-wrap:anywhere}.document-target{color:var(--muted);font-size:10px;line-height:1.45;overflow-wrap:anywhere}.document-row-actions{display:flex;align-items:start;gap:2px}.document-row-actions button,.document-clear{min-height:var(--compact-hit);padding:0 6px;border:0;border-radius:3px;color:var(--muted);background:transparent;font-size:9px}.document-row-actions button:hover,.document-clear:hover{color:var(--accent);background:var(--soft)}.document-translation{width:100%;padding:9px 1px;border:0;border-bottom:1px solid var(--line);color:var(--text);background:transparent;text-align:left}.document-translation:hover .document-source{color:var(--accent)}.document-translation .document-source,.document-translation .document-target{display:-webkit-box;overflow:hidden;-webkit-box-orient:vertical;-webkit-line-clamp:2}.document-edit{display:grid;grid-template-columns:1fr 1fr auto;gap:5px;align-items:center}.document-edit input{min-width:0;min-height:var(--compact-hit);padding:5px 6px;border:1px solid var(--line);border-radius:3px;color:var(--text);background:var(--soft);font:10px/1.4 inherit}.document-candidate-edit{grid-template-columns:minmax(0,1fr) auto}.document-candidate-edit .document-source{grid-column:1/-1}.document-edit-actions{display:flex;gap:2px}.document-edit-actions button{min-height:var(--compact-hit);padding:0 6px;border:0;border-radius:3px;color:var(--muted);background:transparent;font-size:9px}.document-edit-actions button:first-child{color:var(--accent);font-weight:680}.document-edit-actions button:hover{background:var(--soft)}.document-empty{padding:12px 1px;color:var(--muted);font-size:10px}.document-footer{display:flex;justify-content:flex-end;margin-top:14px;padding-top:7px;border-top:1px solid var(--line)}
+  .document-meta{margin-top:8px;padding-bottom:8px;border-bottom:1px solid var(--line);color:var(--muted);font-size:10px}.document-section{margin-top:14px}.document-section-head{display:flex;align-items:center;gap:8px;padding-bottom:5px;border-bottom:1px solid var(--line)}.document-section-head strong{margin-right:auto;color:var(--text);font-size:11px}.document-section-head span{color:var(--muted);font-size:9px}.document-list{display:grid}.document-row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:7px;padding:9px 1px;border-bottom:1px solid var(--line)}.document-pair{display:grid;gap:3px;min-width:0}.document-source{color:var(--text);font-size:11px;line-height:1.45;overflow-wrap:anywhere}.document-target{color:var(--muted);font-size:10px;line-height:1.45;overflow-wrap:anywhere}.document-row-actions{display:flex;align-items:start;gap:2px}.document-row-actions button,.document-clear{min-height:var(--compact-hit);padding:0 6px;border:0;border-radius:3px;color:var(--muted);background:transparent;font-size:9px}.document-row-actions button:hover,.document-clear:hover{color:var(--accent);background:var(--soft)}.document-translation{width:100%;padding:9px 1px;border:0;border-bottom:1px solid var(--line);color:var(--text);background:transparent;text-align:left}.document-translation:hover .document-source{color:var(--accent)}.document-translation .document-source,.document-translation .document-target{display:-webkit-box;overflow:hidden;-webkit-box-orient:vertical;-webkit-line-clamp:2}.document-empty{padding:12px 1px;color:var(--muted);font-size:10px}.document-footer{display:flex;justify-content:flex-end;margin-top:14px;padding-top:7px;border-top:1px solid var(--line)}
   .document-memory-action.has-review{color:#9a6b17}.document-review-list{display:grid}.document-review-row{display:grid;gap:5px;padding:9px 1px;border-bottom:1px solid var(--line)}.document-review-meta{display:flex;align-items:center;gap:6px;color:var(--muted);font-size:9px}.document-review-meta strong{color:#9a6b17;font-size:9px}.document-review-source{display:-webkit-box;overflow:hidden;-webkit-box-orient:vertical;-webkit-line-clamp:2;color:var(--text);font-size:11px;line-height:1.48;overflow-wrap:anywhere}.document-review-actions{display:flex;align-items:center;gap:2px}.document-review-actions button{min-height:var(--compact-hit);padding:0 6px;border:0;border-radius:3px;color:var(--muted);background:transparent;font-size:9px}.document-review-actions button:hover{color:var(--accent);background:var(--soft)}.document-review-actions .review-resolve{margin-left:auto;color:#6e7b91}.document-term-review-intro{padding:6px 1px 2px;color:var(--muted);font-size:9px;line-height:1.5}.document-term-review-pairs{display:grid;gap:3px;min-width:0}.document-term-review-pair{display:flex;align-items:baseline;gap:5px;min-width:0;font-size:9.5px;line-height:1.45}.document-term-review-source,.document-term-review-target{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.document-term-review-source{color:var(--text)}.document-term-review-arrow{flex:0 0 auto;color:var(--muted)}.document-term-review-target{color:#806019}.document-term-review-scope{flex:0 0 auto;color:var(--muted);font-size:8.5px}
   .history-surface{display:flex;flex-direction:column;overflow:hidden}.history-surface>.header{flex:0 0 auto}.history-searchbar{display:grid;grid-template-columns:minmax(0,1fr) auto auto;align-items:center;gap:5px;margin-top:8px;padding-bottom:8px;border-bottom:1px solid var(--line)}.history-search-field{width:100%;min-width:0;height:var(--compact-hit);padding:0 9px;border:1px solid var(--line);border-radius:6px;color:var(--text);background:var(--soft);font:10.5px/1.4 inherit;outline:none}.history-search-field:focus{border-color:rgba(89,89,223,.58);box-shadow:0 0 0 2px rgba(89,89,223,.1)}.history-filter,.history-clear{height:var(--compact-hit);padding:0 7px;border:0;border-radius:5px;color:var(--muted);background:transparent;font-size:9.5px;white-space:nowrap}.history-filter:hover,.history-clear:hover{color:var(--accent);background:var(--soft)}.history-filter.active{color:var(--accent);background:rgba(99,102,241,.09);box-shadow:inset 0 -2px rgba(89,89,223,.68)}.history-summary{padding:7px 1px 4px;color:var(--muted);font-size:9.5px}.history-list{flex:1 1 auto;min-height:0;overflow:auto;scrollbar-width:thin;overscroll-behavior:contain}.history-item{display:grid;width:100%;gap:3px;padding:9px 7px;border:0;border-bottom:1px solid var(--line);border-radius:0;color:var(--text);background:transparent;text-align:left}.history-item:hover,.history-item:focus-visible{background:var(--soft)}.history-item.current{box-shadow:inset 2px 0 var(--accent)}.history-item-meta{display:flex;align-items:center;gap:6px;min-width:0;color:var(--muted);font-size:8.5px}.history-item-meta .history-current,.history-item-meta .history-marked{color:var(--accent);font-weight:700}.history-item-source,.history-item-target{display:-webkit-box;min-width:0;overflow:hidden;-webkit-box-orient:vertical;-webkit-line-clamp:1;overflow-wrap:anywhere}.history-item-source{font-size:11px;line-height:1.5}.history-item-target{color:var(--muted);font-size:10px;line-height:1.45}.history-empty{display:grid;place-items:center;gap:7px;min-height:180px;padding:24px;color:var(--muted);text-align:center;font-size:10.5px;line-height:1.6}.history-empty button{min-height:var(--compact-hit);padding:0 8px;border:0;border-radius:5px;color:var(--accent);background:var(--soft);font-size:10px}.history-open{height:var(--compact-hit);padding:0 3px;border:0;border-radius:4px;background:transparent}.history-open:hover{color:var(--accent);background:var(--soft)}
   .version-context{display:flex;flex:0 0 auto;align-items:center;gap:6px;min-height:27px;margin-top:6px;padding:4px 6px;border-left:2px solid rgba(89,89,223,.48);border-radius:0 6px 6px 0;color:var(--muted);background:var(--soft);font-size:9px;line-height:1.4}.version-context-copy{display:flex;flex:1;flex-wrap:wrap;align-items:center;gap:3px 6px;min-width:0}.version-context strong{color:var(--accent);font-size:9.5px}.version-context-detail::before{content:"·";margin-right:6px;color:var(--muted)}.version-locate{flex:0 0 auto;min-height:var(--compact-hit);padding:0 5px;border:0;border-radius:4px;color:var(--accent);background:transparent;font-size:9px;font-weight:650}.version-locate:hover{background:rgba(99,102,241,.09)}
@@ -221,7 +231,7 @@ const STYLES = `
   :host([data-pi-theme="dark"]) .applied-terms>summary::before{color:#71d6bd}:host([data-pi-theme="dark"]) .applied-term-target{color:#c4c8ff}
   :host([data-pi-theme="dark"]) .glossary-review>summary::before{color:#f1d68e;background:#493d20}:host([data-pi-theme="dark"]) .glossary-review-count,:host([data-pi-theme="dark"]) .glossary-review .applied-term-target{color:#f1d68e}
   @media(max-width:340px){.result-footer:has(.result-reading-nav:not([hidden])) .result-reading-nav{order:20;flex:1 0 100%;justify-content:flex-end;margin-left:0}.result-footer:has(.result-reading-nav:not([hidden])) details.more{margin-left:auto}}
-  @media(max-width:420px){.card.menu-open{min-height:min(360px,calc(100vh - var(--pi-viewport-top) - var(--pi-viewport-bottom) - 24px))}.correction-term-fields,.document-edit{grid-template-columns:minmax(0,1fr)}.document-edit-actions{justify-content:flex-end}.revision-scope select,.revision-choice{min-height:var(--compact-hit)}.revision-custom textarea{min-height:96px}.revision-actions{position:sticky;bottom:0;padding:6px 0;background:var(--surface)}.footer .correction-undo.is-error{flex:1 0 100%;order:10;align-items:flex-start;padding-top:4px;border-top:1px solid var(--line);line-height:1.45}.sidebar .header:has(.header-tools.dense-navigation){flex-wrap:wrap;gap:4px}.sidebar .header:has(.header-tools.dense-navigation) .title-wrap{display:none}.sidebar .header-tools.dense-navigation{flex:1 0 100%;width:100%;flex-wrap:wrap;justify-content:flex-end;row-gap:2px}.sidebar .header-tools.dense-navigation .version-navigation{order:10}}
+  @media(max-width:420px){.card.menu-open{min-height:min(360px,calc(100vh - var(--pi-viewport-top) - var(--pi-viewport-bottom) - 24px))}.correction-term-fields{grid-template-columns:minmax(0,1fr)}.revision-scope select,.revision-choice{min-height:var(--compact-hit)}.revision-custom textarea{min-height:96px}.revision-actions{position:sticky;bottom:0;padding:6px 0;background:var(--surface)}.footer .correction-undo.is-error{flex:1 0 100%;order:10;align-items:flex-start;padding-top:4px;border-top:1px solid var(--line);line-height:1.45}.sidebar .header:has(.header-tools.dense-navigation){flex-wrap:wrap;gap:4px}.sidebar .header:has(.header-tools.dense-navigation) .title-wrap{display:none}.sidebar .header-tools.dense-navigation{flex:1 0 100%;width:100%;flex-wrap:wrap;justify-content:flex-end;row-gap:2px}.sidebar .header-tools.dense-navigation .version-navigation{order:10}}
   :host([data-pi-theme="dark"]) .live-badge{color:#8de7f7;background:#173b44}:host([data-pi-theme="dark"]) .live-badge:hover,:host([data-pi-theme="dark"]) .live-badge:focus-visible{color:#baf4ff;background:#204b56}:host([data-pi-theme="dark"]) .live-badge.paused{color:#a7b0bf;background:#293241}:host([data-pi-theme="dark"]) .live-badge.paused:hover,:host([data-pi-theme="dark"]) .live-badge.paused:focus-visible{color:#d4dae3;background:#333d4d}:host([data-pi-theme="dark"]) .notice{color:#f1d68e;background:#3c321c;border-color:#655326}
   :host([data-pi-theme="dark"]) .sidebar-region-action:hover{color:#c4c8ff;background:var(--soft)}
   :host([data-pi-theme="dark"]) .document-memory-action.has-review,:host([data-pi-theme="dark"]) .document-review-meta strong,:host([data-pi-theme="dark"]) .document-term-review-target{color:#f1d68e}:host([data-pi-theme="dark"]) .document-review-actions .review-resolve{color:var(--muted)}:host([data-pi-theme="dark"]) .correction-undo.is-error,:host([data-pi-theme="dark"]) .segment-correction-status.is-error,:host([data-pi-theme="dark"]) .revision-status.is-error,:host([data-pi-theme="dark"]) .correction-term-disclosure.has-error>summary{color:#ff9aa4}:host([data-pi-theme="dark"]) .correction-term-fields input[aria-invalid="true"]{border-bottom-color:#ff9aa4;box-shadow:0 1px 0 rgba(255,154,164,.22)}
@@ -292,6 +302,10 @@ export interface TranslationAdjustmentRequest {
   label: string;
   instruction: string;
   scope: TranslationRevisionScope;
+  targetLanguage?: string;
+  style?: TranslationStyle;
+  contentMode?: 'auto' | 'plain' | 'latex';
+  omitPreviousTranslation?: boolean;
 }
 export type OverlayRetryTarget =
   | { kind: 'failed' }
@@ -344,6 +358,7 @@ interface OverlayActions {
   }>;
   onAdjustPdfRegion?: () => void;
   onNavigateToPdfRegion?: (sourceLocation: PdfSourceLocation) => void;
+  onVocabularySource?: (result:TranslateResult)=>Promise<Partial<SaveVocabularyInput>>;
   canMarkSource?: (result: TranslateResult, segment?: TranslationSegment) => boolean;
   isSourceMarked?: (result: TranslateResult, segment?: TranslationSegment) => boolean;
   hasSourceMarksForResult?: (result: TranslateResult) => boolean;
@@ -366,8 +381,8 @@ interface OverlayActions {
   onDocumentGlossaryLocator?:()=>import('../core/messaging/messages').DocumentMemoryLocator;
   onGetDocumentMemory?: () => Promise<DocumentMemorySnapshot>;
   onConfirmDocumentTerm?: (candidateId: string) => Promise<DocumentMemorySnapshot>;
-  onUpsertDocumentTerm?: (term: { id?: string; source: string; target: string }) => Promise<DocumentMemorySnapshot>;
-  onRemoveDocumentTerm?: (termId: string) => Promise<DocumentMemorySnapshot>;
+  onUpsertDocumentTerm?: (term: DocumentTermInput) => Promise<DocumentMemorySnapshot>;
+  onRemoveDocumentTerm?: (termId: string, expectedVersion: string) => Promise<DocumentMemorySnapshot>;
   onDismissDocumentTermCandidate?: (candidateId: string) => Promise<DocumentMemorySnapshot>;
   onResolveDocumentReview?: (reviewId: string) => Promise<DocumentMemorySnapshot>;
   canRetryDocumentReview?: (entry: DocumentMemoryTranslation) => boolean;
@@ -389,6 +404,7 @@ interface OverlayActions {
   onSidebarWidthChange: (width: number) => void;
   onSidebarLayoutChange: (expanded: boolean, side: SidebarSide, width: number) => void;
   onSurfaceLayoutChange?: () => void;
+  paragraphInspection?: (result: TranslateResult) => (() => void) | undefined;
   onPreferencesChange: (preferences: Pick<OverlayPreferences, 'targetLanguage' | 'style'>) => void;
   onStop: () => void;
   onDismiss: () => void;
@@ -429,7 +445,6 @@ export class TranslationOverlay {
   private currentResult?: TranslateResult;
   private latestRequestId?: string;
   private history: TranslationHistoryEntry[] = [];
-  private historyIndex = -1;
   private alignedView = false;
   private readonly resultVersions = new Map<string, TranslateResult[]>();
   private readonly latexViewOverrides = new Map<string, boolean>();
@@ -502,9 +517,14 @@ export class TranslationOverlay {
     if(this.actions.isSidebarObstructionHintDismissed){void this.actions.isSidebarObstructionHintDismissed().then((dismissed)=>{this.sidebarObstructionHintPreferenceLoaded=true;this.sidebarObstructionHintDismissed=dismissed;this.scheduleSidebarObstructionHint()}).catch(()=>{this.sidebarObstructionHintPreferenceLoaded=true;this.sidebarObstructionHintDismissed=true})}
   }
 
-  setPreferences(preferences: OverlayPreferences): void { const sidebarModeChanged=this.preferences.sidebarMode!==preferences.sidebarMode;this.preferences={...preferences};this.sidebarWidth=preferences.sidebarWidth;this.publishSidebarLayout();if(sidebarModeChanged&&this.view==='card'&&this.currentResult&&!this.progressState)this.renderResult(this.currentResult);else this.scheduleReflow();this.scheduleSidebarObstructionHint(240) }
+  setPreferences(preferences: OverlayPreferences): void { const sidebarModeChanged=this.preferences.sidebarMode!==preferences.sidebarMode;this.preferences={...preferences};this.sidebarWidth=preferences.sidebarWidth;this.publishSidebarLayout();if(sidebarModeChanged&&!this.hasActiveDraft()&&this.view==='card'&&this.currentResult&&!this.progressState)this.renderResult(this.currentResult);else this.scheduleReflow();this.scheduleSidebarObstructionHint(240) }
   setContinuousTranslationPaused(paused:boolean):void { this.continuousTranslationPaused=paused;this.host.dataset.piContinuousTranslation=paused?'paused':'active';this.syncContinuousTranslationPauseUi() }
   isSidebarActive(): boolean { return this.sidebarActive; }
+  hasActiveDraft(): boolean {
+    return Boolean(this.root.querySelector(
+      '.correction-editor,.segment-correction,.recognized-editor,.excerpt-citation-editor,.document-edit,.revision-custom:not([hidden]),dialog[open]',
+    ));
+  }
   isShowingCard(): boolean { return this.view==='card'||this.view==='sidebar'; }
   ownsCurrentSelection(): boolean {
     const anchor = document.getSelection()?.anchorNode;
@@ -527,7 +547,13 @@ export class TranslationOverlay {
   showTrigger(rect:ViewportRect,preview?:SelectionTriggerPreview):void {
     if(this.sidebarActive)return;const entering=this.view!=='trigger';if(!this.progressState)this.finishActiveProgressFeedback();this.resultFeedback.textContent='';this.lastRect=rect;this.cardPosition=undefined;const active=document.activeElement;this.cardReturnFocus=active instanceof HTMLElement&&active!==this.host&&active!==document.body&&active!==document.documentElement?active:undefined;this.clear();
     const button=this.button('', 'trigger',t('翻译选中的文本'));
-    button.title=t('翻译选中的文本（按 T）');button.setAttribute('aria-keyshortcuts','T');
+    if (this.preferences.quickTranslateKeyEnabled !== false) {
+      button.title = t('翻译选中的文本（按 T）');
+      button.setAttribute('aria-keyshortcuts', 'T');
+    } else {
+      button.title = t('翻译选中的文本');
+      button.removeAttribute('aria-keyshortcuts');
+    }
     button.append(this.logo('trigger-logo'));button.addEventListener('pointerdown',e=>e.preventDefault());button.addEventListener('keydown',event=>{if(event.key==='Enter'||event.key===' ')this.focusNextSurface=true});button.addEventListener('click',this.actions.onTranslate);
     const shell=document.createElement('div');shell.className='trigger-shell';if(!preview?.annotationOnly)shell.append(button);if(this.actions.onPauseSite){const dismiss=this.button('×','trigger-dismiss',t('隐藏本次划词提示'));dismiss.addEventListener('pointerdown',event=>event.preventDefault());dismiss.addEventListener('click',event=>{event.stopPropagation();this.dismissTrigger()});shell.append(dismiss)}
     if(this.actions.onAnnotateSelection){const annotate=this.button(t('高亮 / 笔记'),'selection-annotate',t('保存阅读批注'));annotate.addEventListener('pointerdown',event=>event.preventDefault());annotate.addEventListener('click',()=>{this.actions.onAnnotateSelection?.();this.hideTrigger()});shell.append(annotate)}
@@ -562,7 +588,7 @@ export class TranslationOverlay {
     this.finishActiveProgressFeedback();this.markerNavigatorActive=false;this.historyNavigatorActive=false;this.documentMemoryActive=false;this.progressState=undefined;if(rect)this.lastRect=rect;this.currentResult=result;this.latestRequestId=result.requestId;this.history=history;
     if(result.documentId&&this.documentMemory?.documentId!==result.documentId)delete this.documentMemory;
     this.rememberResultVersion(result);
-    this.historyIndex=history.findIndex(entry=>entry.requestId===result.requestId);this.alignedView=this.rememberedAlignedView(result,alignedByDefault);this.rememberResultViewMode(result,this.alignedView);
+    this.alignedView=this.rememberedAlignedView(result,alignedByDefault);this.rememberResultViewMode(result,this.alignedView);
     if(this.sidebarActive)this.sidebarCollapsed=false;this.renderResult(result,true);
   }
 
@@ -592,13 +618,67 @@ export class TranslationOverlay {
 
   updateHistory(history:TranslationHistoryEntry[]):void {
     this.history=history;
-    this.historyIndex=this.currentResult
-      ? history.findIndex(entry=>entry.requestId===this.currentResult?.requestId)
-      : -1;
+    // A reader can open the menu, start editing or select text before the final
+    // history arrives. Only the navigation controls depend on that reply.
+    if(this.hasActiveDraft())return;
     if(this.historyNavigatorActive){
       this.renderHistoryNavigator();
     }else if(this.currentResult&&!this.progressState&&this.isShowingCard()){
-      this.renderResult(this.currentResult);
+      const footer=this.root.querySelector<HTMLElement>('.result-surface .result-footer');
+      if(!footer)return;
+      const navigation=footer.querySelector<HTMLElement>('.result-navigation')??document.createElement('nav');
+      this.syncResultHistoryControls(navigation,this.currentResult);
+      if(!navigation.childElementCount)navigation.remove();
+      else if(!navigation.isConnected)footer.append(navigation);
+      this.scheduleReflow();
+    }
+  }
+
+  private syncResultHistoryControls(navigation:HTMLElement,result:TranslateResult):void {
+    navigation.className='result-navigation';
+    navigation.ariaLabel=t('译文导航');
+    const entries=this.navigationHistory();
+    const index=entries.findIndex(entry=>entry.requestId===result.requestId);
+    let group=navigation.querySelector<HTMLElement>('.history-navigation');
+    if(entries.length>1&&index>=0){
+      if(!group){
+        group=document.createElement('div');
+        group.className='navigation-group history-navigation';
+        group.setAttribute('role','group');
+        group.ariaLabel=t('翻译历史导航');
+        const label=document.createElement('span');
+        label.className='navigation-label';
+        label.textContent=t('最近');
+        const older=this.button('‹','icon',t('上一条翻译（Alt+↑）'));
+        older.dataset.piFocusKey='older-translation';
+        older.addEventListener('click',()=>this.navigate(1));
+        const counter=this.button('','counter history-counter history-open',t('查看和搜索翻译历史（Alt+/）'));
+        counter.dataset.piFocusKey='history-open';
+        counter.setAttribute('aria-keyshortcuts','Alt+/');
+        counter.addEventListener('click',()=>this.openHistoryNavigator());
+        const newer=this.button('›','icon',t('下一条翻译（Alt+↓）'));
+        newer.dataset.piFocusKey='newer-translation';
+        newer.addEventListener('click',()=>this.navigate(-1));
+        group.append(label,older,counter,newer);
+        navigation.prepend(group);
+      }
+      const counter=group.querySelector<HTMLButtonElement>('.history-counter')!;
+      counter.textContent=`${index+1}/${entries.length}`;
+      counter.ariaLabel=msg`第 ${index+1} 条，共 ${entries.length} 条`;
+      group.querySelector<HTMLButtonElement>('[data-pi-focus-key="older-translation"]')!.disabled=index>=entries.length-1;
+      group.querySelector<HTMLButtonElement>('[data-pi-focus-key="newer-translation"]')!.disabled=index<=0;
+    }else group?.remove();
+    const filter=navigation.querySelector<HTMLButtonElement>('.mark-filter');
+    if(!this.sidebarActive||!this.history.some(entry=>this.actions.hasSourceMarksForResult?.(entry))){
+      filter?.remove();
+    }else if(!filter){
+      const toggle=this.button('','icon mark-filter',t('仅查看已标记翻译'));
+      toggle.dataset.piFocusKey='marked-filter';
+      toggle.append(this.markerIcon());
+      toggle.classList.toggle('active',this.markedOnly);
+      toggle.setAttribute('aria-pressed',String(this.markedOnly));
+      toggle.addEventListener('click',()=>this.toggleMarkedFilter());
+      navigation.append(toggle);
     }
   }
 
@@ -827,7 +907,7 @@ export class TranslationOverlay {
 
   hide():void { this.rememberVisibleResultReadingPosition();this.finishActiveProgressFeedback();this.markerNavigatorActive=false;this.historyNavigatorActive=false;this.documentMemoryActive=false;this.progressState=undefined;this.resultFeedback.textContent='';this.clear();this.setView('hidden'); }
   resetSession():void {
-    this.finishActiveProgressFeedback();this.documentMemoryRequestRevision+=1;this.translationEpoch+=1;this.correctionUndo=undefined;this.markerNavigatorActive=false;this.historyNavigatorActive=false;this.historySearchQuery='';this.documentMemoryActive=false;this.documentTermFocusSource=undefined;this.progressState=undefined;this.resultFeedback.textContent='';const sidebarWasActive=this.sidebarActive;this.sidebarActive=false;this.sidebarCollapsed=false;if(sidebarWasActive)this.actions.onSidebarChange(false);this.history=[];this.historyIndex=-1;this.resultVersions.clear();this.latexViewOverrides.clear();this.resultViewModes.clear();this.resultReadingPositions.clear();this.expandedAlignedSources.clear();this.cardReturnFocus=undefined;delete this.currentResult;delete this.latestRequestId;delete this.documentMemory;this.documentMemoryError=undefined;this.clear();this.setView('hidden');
+    this.finishActiveProgressFeedback();this.documentMemoryRequestRevision+=1;this.translationEpoch+=1;this.correctionUndo=undefined;this.markerNavigatorActive=false;this.historyNavigatorActive=false;this.historySearchQuery='';this.documentMemoryActive=false;this.documentTermFocusSource=undefined;this.progressState=undefined;this.resultFeedback.textContent='';const sidebarWasActive=this.sidebarActive;this.sidebarActive=false;this.sidebarCollapsed=false;if(sidebarWasActive)this.actions.onSidebarChange(false);this.history=[];this.resultVersions.clear();this.latexViewOverrides.clear();this.resultViewModes.clear();this.resultReadingPositions.clear();this.expandedAlignedSources.clear();this.cardReturnFocus=undefined;delete this.currentResult;delete this.latestRequestId;delete this.documentMemory;this.documentMemoryError=undefined;this.clear();this.setView('hidden');
   }
   hideTrigger():void { if(this.view==='trigger')this.hide(); }
   resetCardPosition():void { this.cardPosition=undefined; }
@@ -1071,12 +1151,130 @@ export class TranslationOverlay {
     button.title=documentReviewDescription(summary);
   }
 
+  private async saveDocumentTermDraft(
+    editor: HTMLElement,
+    memory: DocumentMemorySnapshot,
+    language: string | undefined,
+    source: string,
+    target: string,
+    id?: string,
+    review?: (current: DocumentMemorySnapshot) => void,
+  ): Promise<void> {
+    if (!editor.isConnected || editor.dataset.saving || !this.actions.onUpsertDocumentTerm) return;
+    const existing = memory.confirmedTerms.find(term => term.id === id);
+    const unchanged = existing?.source === source && existing.target === target;
+    const provenance = unchanged && existing.provenance
+      ? undefined
+      : localTermProvenance(memory, existing?.provenance?.confirmed.targetLanguage ?? language);
+    const controls = editor.querySelectorAll<HTMLInputElement | HTMLButtonElement>('input, button');
+    editor.dataset.saving = 'true';
+    for (const control of controls) control.disabled = true;
+    editor.querySelector('[data-term-save-error]')?.remove();
+    try {
+      if (source.length > 120 || target.length > 120) throw new Error(t('原文和译法各限 120 个字符。'));
+      if ((id && !existing) || this.documentMemory?.documentId !== memory.documentId) {
+        throw new Error(t('请重新核对本文术语。'));
+      }
+      const next = await this.actions.onUpsertDocumentTerm({
+        ...(id ? {id} : {}), source, target,
+        ...(provenance ? {provenance} : {}),
+        expectedVersion: documentTermVersion(existing),
+      });
+      if (!editor.isConnected || !this.documentMemoryActive || this.documentMemory?.documentId !== memory.documentId) return;
+      if (next.documentId !== memory.documentId || !next.confirmedTerms.some(term => term.source === source && term.target === target)) {
+        throw new Error(t('请重新核对本文术语。'));
+      }
+      this.documentMemoryRequestRevision++;
+      this.documentMemory = next;
+      this.documentMemoryReadFailed = false;
+      this.documentMemoryError = undefined;
+      this.editingDocumentTermId = undefined;
+      this.editingDocumentCandidateId = undefined;
+      this.renderDocumentMemory();
+    } catch (error) {
+      if (!editor.isConnected) return;
+      const notice = document.createElement('div');
+      notice.className = 'error';
+      notice.dataset.termSaveError = '';
+      notice.setAttribute('role','alert');
+      notice.textContent = error instanceof Error ? localizeErrorMessage(error.message) : t('操作失败');
+      if (existing && review && this.actions.onGetDocumentMemory) {
+        // Compare locally and bind the next explicit confirmation to exactly
+        // the version shown. An absent, renamed or retargeted term stays protected.
+        const latest = await this.actions.onGetDocumentMemory().catch(() => undefined);
+        if (!editor.isConnected) return;
+        const next = latest?.confirmedTerms.find(term => term.id === existing.id);
+        const originalLanguage = existing.provenance?.confirmed.targetLanguage ?? language;
+        if (latest?.documentId === memory.documentId && next?.source === existing.source &&
+            (!next.provenance || next.provenance.confirmed.targetLanguage === originalLanguage) &&
+            documentTermVersion(next) !== documentTermVersion(existing)) {
+          notice.className = 'document-term-conflict';
+          notice.textContent = msg`其他窗口已改为「${next.target}」`;
+          review(latest);
+        }
+      }
+      editor.insertBefore(notice,editor.querySelector('.document-edit-actions'));
+    } finally {
+      delete editor.dataset.saving;
+      for (const control of controls) control.disabled = false;
+    }
+  }
+
   private documentTermEditor(
     sourceValue:string,
     targetValue:string,
     id?:string,
   ):HTMLElement {
-    const editor=document.createElement('div');editor.className='document-edit';const source=document.createElement('input');source.value=sourceValue;source.placeholder=t('原文术语');source.ariaLabel=t('原文术语');const target=document.createElement('input');target.value=targetValue;target.placeholder=t('固定译法');target.ariaLabel=t('固定译法');const actions=document.createElement('div');actions.className='document-edit-actions';const restore=()=>{this.editingDocumentTermId=undefined;this.renderDocumentMemory();queueMicrotask(()=>{const fallback=this.root.querySelector<HTMLButtonElement>(uiSelector('[title="添加本文术语"]'));const matching=id?[...this.root.querySelectorAll<HTMLButtonElement>('[data-document-term-id]')].find(button=>button.dataset.documentTermId===id):undefined;(matching??fallback)?.focus()})};const commit=()=>{const cleanSource=source.value.trim(),cleanTarget=target.value.trim();if(!cleanSource||!cleanTarget){(!cleanSource?source:target).focus();return}this.editingDocumentTermId=undefined;this.updateDocumentMemory(this.actions.onUpsertDocumentTerm!({...(id?{id}:{}),source:cleanSource,target:cleanTarget}))};const save=this.button(t('保存'),'',t('保存本文术语'));save.addEventListener('click',commit);const cancel=this.button(t('取消'),'correction-cancel',t('取消编辑本文术语'));cancel.addEventListener('click',restore);const onKeyDown=(event:KeyboardEvent)=>{if(event.key==='Enter'){event.preventDefault();commit()}};source.addEventListener('keydown',onKeyDown);target.addEventListener('keydown',onKeyDown);actions.append(cancel,save);editor.append(source,target,actions);return editor;
+    let memory = this.documentMemory!;
+    const language = memory.confirmedTerms.find(term => term.id === id)?.provenance?.confirmed.targetLanguage ??
+      this.currentResult?.targetLanguage ?? this.preferences.targetLanguage;
+    let confirmReplacement = false;
+    const editor = document.createElement('div');
+    editor.className = 'document-edit';
+    const source = document.createElement('input');
+    source.value = sourceValue;
+    source.placeholder = source.ariaLabel = t('原文术语');
+    const target = document.createElement('input');
+    target.value = targetValue;
+    target.placeholder = target.ariaLabel = t('固定译法');
+    const actions = document.createElement('div');
+    actions.className = 'document-edit-actions';
+    const restore = () => {
+      this.editingDocumentTermId = undefined;
+      this.renderDocumentMemory();
+      queueMicrotask(() => {
+        const fallback = this.root.querySelector<HTMLButtonElement>(uiSelector('[title="添加本文术语"]'));
+        const matching = id ? [...this.root.querySelectorAll<HTMLButtonElement>('[data-document-term-id]')]
+          .find(button => button.dataset.documentTermId === id) : undefined;
+        (matching ?? fallback)?.focus();
+      });
+    };
+    const commit = () => {
+      const cleanSource = source.value.trim(), cleanTarget = target.value.trim();
+      if (!cleanSource || !cleanTarget) { (!cleanSource ? source : target).focus(); return; }
+      void this.saveDocumentTermDraft(editor, memory, language, cleanSource, cleanTarget, id, latest => {
+        memory = latest;
+        this.documentMemory = latest;
+        confirmReplacement = true;
+        save.textContent = save.ariaLabel = save.title = t('确认替换');
+      });
+    };
+    const save = this.button(t('保存'),'primary',t('保存本文术语'));
+    save.addEventListener('click',commit);
+    const cancel = this.button(t('取消'),'correction-cancel',t('取消编辑本文术语'));
+    cancel.addEventListener('click',restore);
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.isComposing || editor.dataset.saving) return;
+      if (event.key === 'Enter') {
+        event.preventDefault();
+        if (!confirmReplacement) commit();
+      }
+    };
+    source.addEventListener('keydown',onKeyDown);
+    target.addEventListener('keydown',onKeyDown);
+    actions.append(cancel,save);
+    editor.append(source,target,actions);
+    return editor;
   }
 
   private documentCandidateEditor(sourceValue:string,targetValue:string,id:string):HTMLElement {
@@ -1085,11 +1283,18 @@ export class TranslationOverlay {
     const target=document.createElement('input');target.value=targetValue;target.placeholder=t('修改候选译法');target.ariaLabel=msg`修改 ${sourceValue} 的候选译法`;
     const actions=document.createElement('div');actions.className='document-edit-actions';
     const cancel=()=>{this.editingDocumentCandidateId=undefined;this.renderDocumentMemory();queueMicrotask(()=>{[...this.root.querySelectorAll<HTMLButtonElement>('[data-document-candidate-id]')].find(button=>button.dataset.documentCandidateId===id)?.focus()})};
-    const commit=()=>{const cleanTarget=target.value.trim();if(!cleanTarget){target.focus();return}this.editingDocumentCandidateId=undefined;this.updateDocumentMemory(this.actions.onUpsertDocumentTerm!({source:sourceValue,target:cleanTarget}))};
-    const save=this.button(t('保存'),'',t('保存修改并采用'));save.addEventListener('click',commit);
+    const memory = this.documentMemory!;
+    const language = memory.candidateTerms.find(term => term.id === id)?.targetLanguage ??
+      this.currentResult?.targetLanguage ?? this.preferences.targetLanguage;
+    const commit = () => {
+      const cleanTarget = target.value.trim();
+      if (!cleanTarget) { target.focus(); return; }
+      void this.saveDocumentTermDraft(editor, memory, language, sourceValue, cleanTarget);
+    };
+    const save=this.button(t('保存'),'primary',t('保存修改并采用'));save.addEventListener('click',commit);
     const dismiss=this.button(t('取消'),'correction-cancel',t('取消修改'));dismiss.addEventListener('click',cancel);
-    target.addEventListener('keydown',(event)=>{if(event.key==='Enter'){event.preventDefault();commit()}else if(event.key==='Escape'){event.preventDefault();cancel()}});
-    actions.append(save,dismiss);editor.append(source,target,actions);return editor;
+    target.addEventListener('keydown',(event)=>{if(event.isComposing||editor.dataset.saving)return;if(event.key==='Enter'){event.preventDefault();commit()}else if(event.key==='Escape'){event.preventDefault();cancel()}});
+    actions.append(dismiss,save);editor.append(source,target,actions);return editor;
   }
 
   private openDocumentTranslation(entry:DocumentMemoryTranslation):void {
@@ -1196,7 +1401,7 @@ export class TranslationOverlay {
 
     const confirmed=document.createElement('section');confirmed.className='document-section';const confirmedHead=document.createElement('div');confirmedHead.className='document-section-head';const confirmedTitle=document.createElement('strong');confirmedTitle.textContent=t('固定译法');const confirmedCount=document.createElement('span');confirmedCount.textContent=String(memory.confirmedTerms.length);const add=this.button(t('＋添加'),'document-action',t('添加本文术语'));add.addEventListener('click',()=>{this.editingDocumentCandidateId=undefined;this.editingDocumentTermId='new';this.renderDocumentMemory()});confirmedHead.append(confirmedTitle,confirmedCount,add);confirmed.append(confirmedHead);const confirmedList=document.createElement('div');
     if(this.editingDocumentTermId==='new')confirmedList.append(this.documentTermEditor('',''));
-    for(const term of memory.confirmedTerms){const row=document.createElement('div');row.className='document-row';if(this.editingDocumentTermId===term.id){row.style.display='block';row.append(this.documentTermEditor(term.source,term.target,term.id));confirmedList.append(row);continue}const pair=document.createElement('div');pair.className='document-pair';const source=document.createElement('div');source.className='document-source';source.textContent=term.source;const target=document.createElement('div');target.className='document-target';target.textContent=term.target;pair.append(source,target);const actions=document.createElement('div');actions.className='document-row-actions';const edit=this.button(t('编辑'),'',t('编辑本文术语'));edit.dataset.documentTermId=term.id;edit.addEventListener('click',()=>{this.editingDocumentCandidateId=undefined;this.editingDocumentTermId=term.id;this.renderDocumentMemory()});const remove=this.button(t('删除'),'',t('删除本文术语'));remove.addEventListener('click',()=>this.updateDocumentMemory(this.actions.onRemoveDocumentTerm!(term.id)));actions.append(edit,remove);row.append(pair,actions);confirmedList.append(row)}
+    for(const term of memory.confirmedTerms){const row=document.createElement('div');row.className='document-row';if(this.editingDocumentTermId===term.id){row.style.display='block';row.append(this.documentTermEditor(term.source,term.target,term.id));confirmedList.append(row);continue}const pair=document.createElement('div');pair.className='document-pair';const source=document.createElement('div');source.className='document-source';source.textContent=term.source;const target=document.createElement('div');target.className='document-target';target.textContent=term.target;pair.append(source,target);const actions=document.createElement('div');actions.className='document-row-actions';const edit=this.button(t('编辑'),'',t('编辑本文术语'));edit.dataset.documentTermId=term.id;edit.addEventListener('click',()=>{this.editingDocumentCandidateId=undefined;this.editingDocumentTermId=term.id;this.renderDocumentMemory()});const remove=this.button(t('删除'),'',t('删除本文术语'));remove.addEventListener('click',()=>this.updateDocumentMemory(this.actions.onRemoveDocumentTerm!(term.id,documentTermVersion(term))));actions.append(edit,remove);row.append(pair,actions);confirmedList.append(row)}
     if(!memory.confirmedTerms.length&&this.editingDocumentTermId!=='new'){const empty=document.createElement('div');empty.className='document-empty';empty.textContent=t('确认术语后，后续译句会优先沿用这里的译法。');confirmedList.append(empty)}confirmed.append(confirmedList);surface.append(confirmed);
 
     if(memory.candidateTerms.length){const candidates=document.createElement('section');candidates.className='document-section';const head=document.createElement('div');head.className='document-section-head';const title=document.createElement('strong');title.textContent=t('待确认术语');const count=document.createElement('span');count.textContent=String(memory.candidateTerms.length);head.append(title,count);candidates.append(head);const list=document.createElement('div');list.className='document-list';for(const term of memory.candidateTerms){const row=document.createElement('div');row.className='document-row';if(this.editingDocumentCandidateId===term.id){row.style.display='block';row.append(this.documentCandidateEditor(term.source,term.target,term.id));list.append(row);continue}const pair=document.createElement('div');pair.className='document-pair';const source=document.createElement('div');source.className='document-source';source.textContent=term.source;const target=document.createElement('div');target.className='document-target';target.textContent=term.target;pair.append(source,target);const actions=document.createElement('div');actions.className='document-row-actions';const confirm=this.button(t('采用'),'',t('采用为本文固定译法'));confirm.addEventListener('click',()=>this.updateDocumentMemory(this.actions.onConfirmDocumentTerm!(term.id)));const edit=this.button(t('修改'),'',t('修改候选译法后采用'));edit.dataset.documentCandidateId=term.id;edit.addEventListener('click',()=>{this.editingDocumentTermId=undefined;this.editingDocumentCandidateId=term.id;this.renderDocumentMemory()});const dismiss=this.button(t('忽略'),'',t('不再推荐此映射'));dismiss.addEventListener('click',()=>this.updateDocumentMemory(this.actions.onDismissDocumentTermCandidate!(term.id)));actions.append(confirm,edit,dismiss);row.append(pair,actions);list.append(row)}candidates.append(list);surface.append(candidates)}
@@ -1306,10 +1511,59 @@ export class TranslationOverlay {
   private speakLookupSource(result:TranslateResult,button:HTMLButtonElement):void {
     if(typeof window.speechSynthesis==='undefined'||typeof SpeechSynthesisUtterance==='undefined')return;
     if(this.activeSpeechRequestId===result.requestId){window.speechSynthesis.cancel();this.activeSpeechRequestId=undefined;button.classList.remove('active');button.setAttribute('aria-pressed','false');return}
-    const language=normalizedSpeechLanguage(result.detectedLanguage);const voice=selectLocalSpeechVoice(window.speechSynthesis.getVoices(),language);if(!voice){this.resultFeedback.textContent=t('当前没有可用的本地语音，原文没有发送到语音服务');return}
+    const language=lookupSpeechLanguage(result.originalText,result.detectedLanguage);
+    const voice=language && selectLocalSpeechVoice(window.speechSynthesis.getVoices(),language);
+    if(!voice){this.resultFeedback.textContent=t('未找到可用的本机语音');return}
+    if(this.resultFeedback.textContent===t('未找到可用的本机语音'))this.resultFeedback.textContent='';
     window.speechSynthesis.cancel();this.activeSpeechRequestId=result.requestId;button.classList.add('active');button.setAttribute('aria-pressed','true');
     const utterance=new SpeechSynthesisUtterance(result.originalText);utterance.voice=voice;utterance.lang=voice.lang;
     const finish=()=>{if(this.activeSpeechRequestId!==result.requestId)return;this.activeSpeechRequestId=undefined;if(button.isConnected){button.classList.remove('active');button.setAttribute('aria-pressed','false')}};utterance.onend=finish;utterance.onerror=finish;window.speechSynthesis.speak(utterance);
+  }
+
+  private setupCheck = 0;
+
+  async refreshOfflineAction(): Promise<void> {
+    const current = ++this.setupCheck;
+    const result = this.currentResult;
+    const button = this.root.querySelector<HTMLButtonElement>('.offline-setup-action');
+    if (!result?.offlineFallback || !button) return;
+    const state = await readTextApiState();
+    if (!state || current !== this.setupCheck || !button.isConnected || this.currentResult !== result) return;
+    // History remains readable without resending an earlier selection.
+    button.hidden = state === 'ready' && result.requestId !== this.latestRequestId;
+    if (button.hidden || button.dataset.state === state) return;
+    const active = this.root.activeElement === button;
+    const next = this.offlineAction(result, state);
+    button.replaceWith(next);
+    if (active) next.focus({preventScroll:true});
+    this.scheduleReflow();
+  }
+
+  private offlineAction(result: TranslateResult, state: TextApiState): HTMLButtonElement {
+    const label = state === 'ready' ? t('用 API 翻译') : state === 'api-permission' ? t('授权接口') : t('配置 API');
+    const button = this.button(label, 'offline-setup-action', state === 'api' ? t('配置翻译 API') : label);
+    button.dataset.state = state;
+    if (state !== 'ready') {
+      this.bindSettingsButton(button,state);
+    } else {
+      button.addEventListener('click', () => {
+        if (!button.isConnected || result !== this.currentResult || result.requestId !== this.latestRequestId) return;
+        this.actions.onRetry({kind:'result', result, intent:'repeat'});
+      });
+    }
+    return button;
+  }
+
+  private lookupHeading(result: TranslateResult): HTMLElement {
+    const label = document.createElement('span');
+    label.className = 'lexical-label';
+    label.textContent = lookupSourceLabel(result);
+    if (!result.offlineFallback) return label;
+    const row = document.createElement('div');
+    row.className = 'offline-setup-hint';
+    row.append(label, this.offlineAction(result,'api'));
+    queueMicrotask(() => { if (row.isConnected) void this.refreshOfflineAction(); });
+    return row;
   }
 
   private lexicalLookupElement(
@@ -1323,15 +1577,29 @@ export class TranslationOverlay {
     const headActions=document.createElement('div');headActions.className='lexical-head-actions';
     if(typeof window.speechSynthesis!=='undefined'&&typeof SpeechSynthesisUtterance!=='undefined'){const speak=this.button(t('朗读'),'lexical-speak',t('朗读原文'));speak.prepend(this.speakerIcon());speak.setAttribute('aria-pressed','false');speak.addEventListener('click',()=>this.speakLookupSource(result,speak));headActions.append(speak)}
     const vocab=this.button(t('生词本'),'lexical-vocab',t('收藏到生词本'));vocab.setAttribute('aria-pressed','false');
-    const syncVocab=(saved:boolean)=>{vocab.textContent=saved?`★ ${t('已收藏')}`:`☆ ${t('生词本')}`;vocab.classList.toggle('active',saved);vocab.setAttribute('aria-pressed',String(saved));vocab.title=saved?t('已在生词本，点击移除'):t('收藏到生词本')};
-    syncVocab(false);
-    void isVocabularyWordSaved(result.originalText).then(saved=>{if(vocab.isConnected)syncVocab(saved)}).catch(()=>undefined);
-    vocab.addEventListener('click',()=>{vocab.disabled=true;void toggleVocabularyEntry({word:result.originalText,pronunciation:lookup.pronunciation,partOfSpeech:lookup.partOfSpeech,meaning:result.translatedText,sourceTitle:document.title,sourceUrl:location.href}).then(saved=>{if(vocab.isConnected){syncVocab(saved);this.resultFeedback.textContent=saved?t('已加入生词本'):t('已从生词本移除')}}).catch(()=>undefined).finally(()=>{vocab.disabled=false})});
-    headActions.append(vocab);head.append(headActions);section.append(head);
+    const vocabularyNotice=document.createElement('div');
+    vocabularyNotice.hidden=true;
+    vocabularyNotice.setAttribute('role','status');
+    bindVocabularyButton(vocab,{
+      word:result.originalText,meaning:result.translatedText,pronunciation:lookup.pronunciation,
+      partOfSpeech:lookup.partOfSpeech,
+      ...(isSupportedTargetLanguage(result.targetLanguage)?{targetLanguage:result.targetLanguage}:{}),
+    },(message,error)=>{
+      vocabularyNotice.classList.toggle('error',error);
+      vocabularyNotice.hidden=!error;
+      vocabularyNotice.textContent=error ? message : '';
+      this.resultFeedback.textContent=error ? '' : message;
+    },()=>this.actions.onVocabularySource?.(result)??Promise.resolve({}));
+    headActions.append(vocab);head.append(headActions);section.append(head,vocabularyNotice);
     const normalizedPrimary=result.translatedText.trim().replace(/\s+/gu,' ').toLocaleLowerCase();
-    const retainedSource=normalizedPrimary===result.originalText.trim().replace(/\s+/gu,' ').toLocaleLowerCase();
+    const retainedSource=!isPersonalLookup(result)&&normalizedPrimary===result.originalText.trim().replace(/\s+/gu,' ').toLocaleLowerCase();
     const senses=lookup.senses.filter(sense=>sense.meaning.trim().replace(/\s+/gu,' ').toLocaleLowerCase()!==normalizedPrimary);
-    const primary=document.createElement('div');primary.className='lexical-primary';primary.hidden=retainedSource&&senses.length>0;const label=document.createElement('span');label.className='lexical-label';label.textContent=t('当前语境');const meaning=this.translatedTextElement(result.translatedText,'lexical-meaning',renderLatex,onPerformance);primary.append(label,meaning);section.append(primary);
+    const primary = document.createElement('div');
+    primary.className = 'lexical-primary';
+    primary.hidden = retainedSource && senses.length > 0;
+    const meaning = this.translatedTextElement(result.translatedText, 'lexical-meaning', renderLatex, onPerformance);
+    primary.append(this.lookupHeading(result), meaning);
+    section.append(primary);
     if(senses.length){const details=document.createElement('details');details.className='lexical-details';details.open=retainedSource;details.dataset.reference=String(retainedSource);const summary=document.createElement('summary');summary.textContent=retainedSource?t('参考释义'):msg`补充释义（${senses.length}）`;const list=document.createElement('div');list.className='lexical-senses';for(const sense of senses){const row=document.createElement('div');row.className='lexical-sense';const part=document.createElement('span');part.className='lexical-sense-pos';part.textContent=sense.partOfSpeech??lookup.partOfSpeech??t('释义');const senseMeaning=document.createElement('span');senseMeaning.className='lexical-sense-meaning';senseMeaning.textContent=sense.meaning;row.append(part,senseMeaning);list.append(row)}details.append(summary,list);section.append(details)}return section;
   }
 
@@ -1399,20 +1667,17 @@ export class TranslationOverlay {
 
   private renderResult(result:TranslateResult,announceCompletion=false):void {
     this.rememberVisibleResultReadingPosition();this.finishActiveProgressFeedback();const renderRevision=++this.resultRenderRevision;result=normalizeResultForPresentation(result,this.normalizeFormulaPresentation);this.currentResult=result;this.rememberResultViewMode(result,this.alignedView);const lexicalView=this.shouldRenderLexicalLookup(result);if(announceCompletion){this.resultFeedback.textContent='';window.requestAnimationFrame(()=>{if(this.isShowingCard()&&this.currentResult?.requestId===result.requestId)this.resultFeedback.textContent=lexicalView?t('查词完成，语境释义已显示'):t('翻译完成，译文已显示')})}const surface=this.surface(lexicalView?t('简明释义'):t('翻译结果'),{showWebRegionAction:false});surface.dataset.state='complete';surface.classList.add('result-surface');const scroll=document.createElement('div');scroll.className='result-scroll';scroll.tabIndex=0;scroll.setAttribute('role','region');scroll.ariaLabel=lexicalView?t('短词和短语释义'):t('译文内容');scroll.setAttribute('aria-keyshortcuts','Home End PageUp PageDown');scroll.dataset.readingKey=this.resultReadingPositionKey(result);scroll.addEventListener('scroll',()=>{if(!scroll.isConnected||this.root.querySelector('.result-scroll')!==scroll)return;this.rememberResultReadingPosition(scroll.dataset.readingKey!,scroll);this.updateResultReadingControls(scroll)},{passive:true});scroll.addEventListener('keydown',event=>{if(event.target!==scroll||event.altKey||event.ctrlKey||event.metaKey||event.shiftKey||!['Home','End'].includes(event.key))return;event.preventDefault();this.scrollResultToEdge(event.key==='Home'?'top':'bottom')});const tools=surface.querySelector<HTMLElement>('.header-tools');
-    const navigationHistory=this.navigationHistory();this.historyIndex=navigationHistory.findIndex(entry=>entry.requestId===result.requestId);
-    if(tools&&this.sidebarActive&&this.history.some(entry=>this.actions.hasSourceMarksForResult?.(entry))){const filter=this.button('','icon mark-filter',t('仅查看已标记翻译'));filter.dataset.piFocusKey='marked-filter';filter.append(this.markerIcon());filter.classList.toggle('active',this.markedOnly);filter.setAttribute('aria-pressed',String(this.markedOnly));filter.addEventListener('click',()=>this.toggleMarkedFilter());tools.prepend(filter)}
     const versions=this.versionsFor(result);const versionIndex=versions.findIndex(version=>version.requestId===result.requestId);const comparisonDirection: 'older'|'newer'=versionIndex<versions.length-1?'older':'newer';const comparisonVersion=versions.length>1&&versionIndex>=0?versions[comparisonDirection==='older'?versionIndex+1:versionIndex-1]:undefined;const versionChange=comparisonVersion?summarizeTranslationVersionChange(result,comparisonVersion):undefined;const changedVersionSegments=new Set(versionChange?.changedSegmentIds??[]);const versionContextElement=versionChange?this.versionContext(result,versionChange,comparisonDirection):undefined;if(tools&&versions.length>1&&versionIndex>=0){const navigation=document.createElement('div');navigation.className='navigation-group version-navigation';navigation.setAttribute('role','group');navigation.ariaLabel=t('译文版本导航');const older=this.button('‹','icon',t('查看上一版译文'));older.dataset.piFocusKey='older-version';older.disabled=versionIndex>=versions.length-1;older.addEventListener('click',()=>this.navigateVersion(result,1));const counter=document.createElement('span');counter.className='counter version-counter';counter.textContent=`v${versionIndex+1}/${versions.length}`;counter.setAttribute('role','status');counter.ariaLabel=msg`第 ${versionIndex+1} 版，共 ${versions.length} 版`;const newer=this.button('›','icon',t('查看下一版译文'));newer.dataset.piFocusKey='newer-version';newer.disabled=versionIndex<=0;newer.addEventListener('click',()=>this.navigateVersion(result,-1));navigation.append(older,counter,newer);tools.prepend(navigation);tools.classList.add('has-version-navigation')}
-    if(tools&&navigationHistory.length>1&&this.historyIndex>=0){const navigation=document.createElement('div');navigation.className='navigation-group history-navigation';navigation.setAttribute('role','group');navigation.ariaLabel=t('翻译历史导航');const older=this.button('‹','icon',t('上一条翻译（Alt+↑）'));older.dataset.piFocusKey='older-translation';older.disabled=this.historyIndex>=navigationHistory.length-1;older.addEventListener('click',()=>this.navigate(1));const counter=this.button(`${this.historyIndex+1}/${navigationHistory.length}`,'counter history-counter history-open',t('查看和搜索翻译历史（Alt+/）'));counter.dataset.piFocusKey='history-open';counter.setAttribute('aria-keyshortcuts','Alt+/');counter.ariaLabel=msg`第 ${this.historyIndex+1} 条，共 ${navigationHistory.length} 条`;counter.addEventListener('click',()=>this.openHistoryNavigator());const newer=this.button('›','icon',t('下一条翻译（Alt+↓）'));newer.dataset.piFocusKey='newer-translation';newer.disabled=this.historyIndex<=0;newer.addEventListener('click',()=>this.navigate(-1));navigation.append(older,counter,newer);tools.prepend(navigation);tools.classList.add('has-history-navigation')}
     if(tools){
-      const navigation=document.createElement('nav');navigation.className='result-navigation';navigation.ariaLabel=t('译文导航');
+      const navigation=document.createElement('nav');
       for(const group of tools.querySelectorAll<HTMLElement>('.navigation-group')){
-        const label=document.createElement('span');label.className='navigation-label';label.textContent=group.classList.contains('version-navigation')?t('版本'):t('最近');group.prepend(label);navigation.append(group);
+        const label=document.createElement('span');label.className='navigation-label';label.textContent=t('版本');group.prepend(label);navigation.append(group);
       }
-      const markedFilter=tools.querySelector('.mark-filter');if(markedFilter)navigation.append(markedFilter);
-      tools.classList.remove('has-version-navigation','has-history-navigation');
+      this.syncResultHistoryControls(navigation,result);
+      tools.classList.remove('has-version-navigation');
       if(navigation.childElementCount)surface.append(navigation);
     }
-    const topLine=document.createElement('div');topLine.className='result-topline';const meta=document.createElement('div');meta.className='meta';if(result.sourceKind==='image-region'||result.sourceKind==='pdf-region-text'){const sourceKind=document.createElement('span');sourceKind.className='source-badge';sourceKind.textContent=result.sourceKind==='image-region'?t('图像识别'):t('文字提取');meta.append(sourceKind)}if(result.sourceHost){const host=document.createElement('span');host.className='source-host';host.textContent=result.sourceHost;host.title=result.sourceHost;meta.append(host)}if(result.sourceLocation&&this.actions.onNavigateToPdfRegion){const location=this.button(msg`第 ${result.sourceLocation.pageNumber} 页`,'source-location',t('返回 PDF 原选区'));location.addEventListener('click',()=>this.actions.onNavigateToPdfRegion?.(result.sourceLocation!));meta.append(location)}if(result.completedAt){const time=document.createElement('span');time.className='meta-dot';time.textContent=formatTranslationClockTime(result.completedAt);meta.append(time)}const duration=(result.cached||result.offlineFallback)?undefined:formatTranslationDuration(result.latencyMs);if(duration){const latency=document.createElement('span');latency.className='meta-dot';latency.textContent=duration;meta.append(latency)}if(result.offlineFallback){const offline=document.createElement('span');offline.className='cache-badge';offline.textContent=t('本地词表');meta.append(offline)}if(result.cached){const cache=document.createElement('span');cache.className='cache-badge';cache.textContent=t('会话缓存');meta.append(cache)}if(result.contextUsed){const context=document.createElement('span');context.className='cache-badge';context.textContent=t('含上下文');meta.append(context)}if((result.chunkCount??1)>1){const chunks=document.createElement('span');chunks.className='meta-dot';chunks.textContent=msg`${result.chunkCount} 段`;meta.append(chunks)}if(meta.childElementCount)topLine.append(meta);
+    const topLine=document.createElement('div');topLine.className='result-topline';const meta=document.createElement('div');meta.className='meta';if(result.sourceKind==='image-region'||result.sourceKind==='pdf-region-text'){const sourceKind=document.createElement('span');sourceKind.className='source-badge';sourceKind.textContent=result.sourceKind==='image-region'?t('图像识别'):t('文字提取');meta.append(sourceKind)}if(result.sourceHost){const host=document.createElement('span');host.className='source-host';host.textContent=result.sourceHost;host.title=result.sourceHost;meta.append(host)}if(result.sourceLocation&&this.actions.onNavigateToPdfRegion){const location=this.button(msg`第 ${result.sourceLocation.pageNumber} 页`,'source-location',t('返回 PDF 原选区'));location.addEventListener('click',()=>this.actions.onNavigateToPdfRegion?.(result.sourceLocation!));meta.append(location)}if(result.completedAt){const time=document.createElement('span');time.className='meta-dot';time.textContent=formatTranslationClockTime(result.completedAt);meta.append(time)}const duration=(result.cached||result.offlineFallback)?undefined:formatTranslationDuration(result.latencyMs);if(duration){const latency=document.createElement('span');latency.className='meta-dot';latency.textContent=duration;meta.append(latency)}if(result.offlineEngine||result.offlineFallback){const offline=document.createElement('span');offline.className='cache-badge';offline.textContent=lookupSourceLabel(result);meta.append(offline)}if(result.cached){const cache=document.createElement('span');cache.className='cache-badge';cache.textContent=t('会话缓存');meta.append(cache)}if(result.contextUsed){const context=document.createElement('span');context.className='cache-badge';context.textContent=t('含上下文');meta.append(context)}if((result.chunkCount??1)>1){const chunks=document.createElement('span');chunks.className='meta-dot';chunks.textContent=msg`${result.chunkCount} 段`;meta.append(chunks)}if(meta.childElementCount)topLine.append(meta);
     const viewControls=document.createElement('div');viewControls.className='result-view-controls';
     if(result.lexicalLookup){
       topLine.classList.add('has-lookup-view');
@@ -1429,7 +1694,12 @@ export class TranslationOverlay {
       viewControls.append(switcher);
     }
     if(!lexicalView&&!result.lexicalLookup&&result.alignedSegments?.length){const switcher=document.createElement('div');switcher.className='view-switch';switcher.setAttribute('role','group');switcher.setAttribute('aria-label',t('译文显示方式'));const full=this.button(t('全文'),`view-button${this.alignedView?'':' active'}`,t('显示完整译文'));full.dataset.piFocusKey='full-view';const aligned=this.button(t('逐句'),`view-button${this.alignedView?' active':''}`,t('显示逐句对照'));aligned.dataset.piFocusKey='aligned-view';full.setAttribute('aria-pressed',String(!this.alignedView));aligned.setAttribute('aria-pressed',String(this.alignedView));full.addEventListener('click',()=>{this.alignedView=false;this.rememberResultViewMode(result,false);this.renderResult(result)});aligned.addEventListener('click',()=>{this.alignedView=true;this.rememberResultViewMode(result,true);this.renderResult(result)});switcher.append(full,aligned);viewControls.append(switcher)}if(this.resultContainsLatex(result)){const rendered=this.shouldRenderLatex(result);const formulaView=this.button(rendered?t('源码'):t('公式'),`view-button formula-view${rendered?' active':''}`,rendered?t('显示可编辑的 LaTeX 源码'):t('渲染译文中的 LaTeX 公式'));formulaView.dataset.piFocusKey='formula-view';formulaView.setAttribute('aria-pressed',String(rendered));formulaView.addEventListener('click',()=>{this.latexViewOverrides.set(result.requestId,!rendered);this.renderResultPreservingScroll(result)});viewControls.append(formulaView)}if(viewControls.childElementCount)topLine.append(viewControls);if(topLine.childElementCount)scroll.append(topLine);
-    const appliedTerms=this.appliedGlossaryTerms(result);if(appliedTerms)scroll.append(appliedTerms);
+    // Exact lookups already name the term and its source. Keep the
+    // expandable list in the translation view and for longer passages.
+    if (!lexicalView || (result.offlineEngine !== 'document-term' && result.offlineEngine !== 'glossary')) {
+      const appliedTerms = this.appliedGlossaryTerms(result);
+      if (appliedTerms) scroll.append(appliedTerms);
+    }
     const glossaryReview=this.glossaryTermsNeedingReview(result);if(glossaryReview)scroll.append(glossaryReview);
     if(result.sourceKind==='image-region'||result.sourceKind==='pdf-region-text')scroll.append(this.recognizedSource(result,result.sourceKind==='image-region'?t('查看识别原文'):t('查看提取原文')));
     const renderLatex=this.shouldRenderLatex(result);
@@ -1475,9 +1745,17 @@ export class TranslationOverlay {
       renderLatex,
       onRenderPerformance,
     ))}
-    if(result.offlineFallback){const hint=document.createElement('div');hint.className='offline-setup-hint';const copy=document.createElement('span');copy.textContent=t('未配置 API，已使用本地词表秒查；配置后支持语境精译与长句论文翻译。');const setup=this.button(t('配置 API'),'offline-setup-action',t('配置翻译 API'));this.bindSettingsButton(setup,'api');hint.append(copy,setup);scroll.append(hint)}
+    if (result.offlineFallback && !result.lexicalLookup) scroll.append(this.lookupHeading(result));
     if(result.uncertainSpans?.length){const uncertain=document.createElement('div');uncertain.className='uncertain-note';uncertain.textContent=result.formulaNeedsReview?t('公式未能自动通过结构校验，已保留可用译文，请核对 LaTeX。'):msg`有 ${result.uncertainSpans.length} 处内容无法完全确认，已在原文中标记。`;scroll.append(uncertain)}
-    if(result.lexicalLookup&&result.originalText.trim().toLocaleLowerCase()===result.translatedText.trim().toLocaleLowerCase()){const notice=document.createElement('div');const hasReference=result.lexicalLookup.senses.some(sense=>sense.meaning.trim().toLocaleLowerCase()!==result.originalText.trim().toLocaleLowerCase());notice.className=hasReference?'warning lookup-notice':'warning';notice.textContent=hasReference?t('主释义保留原文，可参考补充释义。'):t('未返回可用释义，请核对原文。');scroll.append(notice)}
+    if (!isPersonalLookup(result) && result.lexicalLookup &&
+        result.originalText.trim().toLocaleLowerCase() === result.translatedText.trim().toLocaleLowerCase()) {
+      const notice = document.createElement('div');
+      const hasReference = result.lexicalLookup.senses.some(sense =>
+        sense.meaning.trim().toLocaleLowerCase() !== result.originalText.trim().toLocaleLowerCase());
+      notice.className = hasReference ? 'warning lookup-notice' : 'warning';
+      notice.textContent = hasReference ? t('主释义保留原文，可参考补充释义。') : t('未返回可用释义，请核对原文。');
+      scroll.append(notice);
+    }
     if(result.warnings.length){const warning=document.createElement('div');warning.className='warning';warning.textContent=t('部分 LaTeX 使用了保守保护策略，请复制后检查。');scroll.append(warning)}
     const footer=document.createElement('div');footer.className='footer result-footer';const copiedSource=Boolean(result.lexicalLookup&&result.originalText.trim()===result.translatedText.trim());const copy=this.button(copiedSource?t('复制原文'):t('复制译文'),'action copy-action',copiedSource?t('复制原文'):t('复制译文（保留标准 LaTeX）'));copy.dataset.piFocusTarget='true';copy.addEventListener('click',()=>this.copyWithFeedback(copy,normalizeLatexForClipboard(result.translatedText),t('已复制'),copiedSource?t('已复制'):t('译文已复制到剪贴板')));footer.append(copy);if(this.correctionUndo?.correctedRequestId===result.requestId&&this.actions.onUndoTranslationEdit){const notice=document.createElement('span');notice.className='correction-undo';notice.setAttribute('role','status');const message=document.createElement('span');message.className='correction-undo-message';message.textContent=t('已修正 ·');const undo=this.button(t('撤销'),'',t('撤销上次译文修正'));undo.addEventListener('click',()=>this.undoTranslationCorrection(result,notice));notice.append(message,undo);footer.append(notice)}if(this.actions.onToggleSourceMark){const markable=Boolean(this.actions.canMarkSource?.(result));const marked=Boolean(this.actions.isSourceMarked?.(result));const mark=this.button(marked?t('已标记'):t('标记'),'mark-action');mark.dataset.piIcon='glyph';mark.dataset.piFocusKey='source-mark';mark.prepend(this.markerIcon());mark.classList.toggle('active',marked);mark.classList.toggle('needs-anchor',!markable&&!marked);mark.setAttribute('aria-pressed',String(marked));mark.title=marked?t('取消原文标记'):markable?t('标记原文，悬停查看译文'):t('保持或重新选中对应原文，然后点击标记');mark.ariaLabel=mark.title;mark.addEventListener('pointerdown',event=>event.preventDefault());mark.addEventListener('click',()=>this.toggleSourceMark(result));footer.append(mark)}const readingNavigation=document.createElement('div');readingNavigation.className='result-reading-nav';readingNavigation.hidden=true;readingNavigation.setAttribute('role','group');readingNavigation.ariaLabel=t('长译文阅读导航');const readingProgress=document.createElement('span');readingProgress.className='reading-progress';readingProgress.textContent=t('顶部');const readingTop=this.button('↑','reading-jump reading-top',t('回到译文顶部（Home）'));readingTop.setAttribute('aria-keyshortcuts','Home');readingTop.addEventListener('click',()=>this.scrollResultToEdge('top'));const readingBottom=this.button('↓','reading-jump reading-bottom',t('前往译文底部（End）'));readingBottom.setAttribute('aria-keyshortcuts','End');readingBottom.addEventListener('click',()=>this.scrollResultToEdge('bottom'));readingNavigation.append(readingProgress,readingTop,readingBottom);const navigation=surface.querySelector<HTMLElement>(':scope > .result-navigation');footer.append(readingNavigation,this.moreMenu(result,viewControls,meta));const undoNotice=footer.querySelector('.correction-undo');if(undoNotice)footer.append(undoNotice);if(navigation)footer.append(navigation);if(!meta.childElementCount)meta.remove();if(!viewControls.childElementCount)viewControls.remove();if(!topLine.childElementCount)topLine.remove();if(versionContextElement)surface.append(versionContextElement);surface.append(scroll,footer);this.showSurface(surface);this.restoreResultReadingPosition(result);this.updateResultReadingControls(scroll);requestAnimationFrame(()=>this.updateResultReadingControls(scroll));
   }
@@ -1493,9 +1771,20 @@ export class TranslationOverlay {
     assistance.append(this.menuButton(t('解释本段'),()=>{const input=resultPassageInput(result);openPassageExplanation(input,{host:this.root,isCurrent:()=>this.currentResult===result&&JSON.stringify(resultPassageInput(result))===JSON.stringify(input)})}));
     const versions=this.versionsFor(result);const versionIndex=versions.findIndex(version=>version.requestId===result.requestId);
     const regionActions:HTMLButtonElement[]=[];
-    if(result.requestId===this.latestRequestId){if(this.actions.onAdjustTranslation)menu.append(this.menuButton(t('让模型调整…'),()=>this.openModelAdjustment(result)));if(this.actions.canAdjustWebRegion?.(result)&&this.actions.onAdjustWebRegion&&this.actions.onReselectWebRegion){regionActions.push(this.menuButton(t('调整区域'),()=>this.actions.onAdjustWebRegion?.(result)),this.menuButton(t('重新框选'),()=>this.actions.onReselectWebRegion?.(result)))}const repeatLabel=result.sourceKind==='image-region'?t('重新识别此区域'):t('重新翻译');menu.append(this.menuButton(repeatLabel,()=>this.actions.onRetry({kind:'result',result,intent:'repeat'})));if(result.sourceLocation&&this.actions.onAdjustPdfRegion)regionActions.push(this.menuButton(t('调整原选区'),()=>this.beginPdfRegionAdjustment()))}else if(versionIndex>0&&this.actions.onSaveTranslationEdit){if(!menu.contains(editing))menu.prepend(editing);editing.append(this.menuButton(t('采用当前版本'),()=>this.adoptTranslationVersion(result)))}
+    if(result.requestId===this.latestRequestId){if(this.actions.onAdjustTranslation){if(result.sourceHost==='www.overleaf.com'||this.resultContainsLatex(result))menu.append(this.menuButton(t('英文润色（保留 LaTeX）'),()=>this.actions.onAdjustTranslation?.(result,{kind:'academic-polish',label:t('学术润色'),instruction:ACADEMIC_ENGLISH_LATEX_POLISH_INSTRUCTION,scope:'current',targetLanguage:'en',style:'academic',contentMode:'latex',omitPreviousTranslation:result.targetLanguage!=='en'})));menu.append(this.menuButton(t('让模型调整…'),()=>this.openModelAdjustment(result)))}if(this.actions.canAdjustWebRegion?.(result)&&this.actions.onAdjustWebRegion&&this.actions.onReselectWebRegion){regionActions.push(this.menuButton(t('调整区域'),()=>this.actions.onAdjustWebRegion?.(result)),this.menuButton(t('重新框选'),()=>this.actions.onReselectWebRegion?.(result)))}const repeatLabel=result.sourceKind==='image-region'?t('重新识别此区域'):t('重新翻译');menu.append(this.menuButton(repeatLabel,()=>this.actions.onRetry({kind:'result',result,intent:'repeat'})));if(result.sourceLocation&&this.actions.onAdjustPdfRegion)regionActions.push(this.menuButton(t('调整原选区'),()=>this.beginPdfRegionAdjustment()))}else if(versionIndex>0&&this.actions.onSaveTranslationEdit){if(!menu.contains(editing))menu.prepend(editing);editing.append(this.menuButton(t('采用当前版本'),()=>this.adoptTranslationVersion(result)))}
     assistance.append(...[...menu.children].filter(child=>child instanceof HTMLButtonElement));
     const notes=group(t('标记与摘录'));
+    if (this.actions.paragraphInspection) {
+      const inspect = this.menuButton(t('检查段落'), () => {
+        details.open = false;
+        this.actions.paragraphInspection?.(result)?.();
+      });
+      inspect.hidden = true;
+      details.addEventListener('toggle', () => {
+        if (details.open) inspect.hidden = !this.actions.paragraphInspection?.(result);
+      });
+      notes.append(inspect);
+    }
     const markerCount=this.actions.getSourceMarkSummaries?.().length??0;if(markerCount)menu.append(this.menuButton(msg`查看本文标记（${markerCount}）`,()=>this.openMarkerNavigator()));
     if(this.actions.hasAnySourceMarks?.()&&this.actions.onCopyMarkedNotes){menu.append(this.menuButton(t('复制标记笔记'),()=>{void this.actions.onCopyMarkedNotes?.().then((count)=>{const button=menu.querySelector<HTMLButtonElement>('[data-mark-export]');if(button)this.flashButtonFeedback(button,msg`已复制 ${count} 条标记`)}).catch(()=>{const button=menu.querySelector<HTMLButtonElement>('[data-mark-export]');if(button)this.flashButtonFeedback(button,t('复制失败'),3200)})}));const exportButton=menu.lastElementChild;if(exportButton instanceof HTMLElement)exportButton.dataset.markExport='true'}
     if(this.actions.canPersistSourceMarks?.()&&this.actions.onSetSourceMarkPersistence){
@@ -1524,7 +1813,7 @@ export class TranslationOverlay {
     const tools=group(t('阅读与工具'));
     if(this.sidebarActive&&this.actions.onStartWebRegion){const capture=this.menuButton(t('框选网页'),()=>this.actions.onStartWebRegion?.());capture.className='sidebar-region-action';capture.title=t('框选当前网页中的文字、公式、图表或图像');capture.ariaLabel=capture.title;tools.append(capture)}
     tools.append(...regionActions);
-    const languageLabel=document.createElement('label');languageLabel.textContent=t('目标语言');const language=document.createElement('select');for(const {value,label} of SUPPORTED_TARGET_LANGUAGES){const option=document.createElement('option');option.value=value;option.textContent=label;option.selected=value===this.preferences.targetLanguage;language.append(option)}languageLabel.append(language);tools.append(languageLabel);
+    const languageLabel=document.createElement('label');languageLabel.textContent=t('目标语言');const language=document.createElement('select');for(const {value,label} of SUPPORTED_TARGET_LANGUAGES){const option=document.createElement('option');option.value=value;option.textContent=label;option.selected=value===(result.targetLanguage??this.preferences.targetLanguage);language.append(option)}languageLabel.append(language);tools.append(languageLabel);
     language.addEventListener('change',()=>{this.preferences={...this.preferences,targetLanguage:language.value};this.actions.onPreferencesChange({targetLanguage:language.value,style:this.preferences.style});details.open=false;this.actions.onRetry({kind:'result',result,intent:'language-change'})});
     if(this.actions.onOpenBrowserSidebar){if(this.sidebarActive||this.preferences.sidebarMode==='floating'){const browserSidebar=this.menuButton(t('在浏览器侧栏中显示'),()=>this.openBrowserSidebarFromControl(result,browserSidebar));menu.append(browserSidebar)}else{menu.append(this.menuButton(t('在页面侧栏中显示'),()=>this.openSidebar()))}}
     if(this.sidebarActive&&this.actions.onPauseSite)menu.append(this.menuButton(t('暂停本网站连续翻译'),()=>void this.actions.onPauseSite?.().then(()=>this.closeSurface()).catch(()=>{this.resultFeedback.textContent=t('暂停失败，请在扩展面板重试')})));const settings=this.menuButton(t('设置'),()=>{details.open=false});this.bindSettingsButton(settings);menu.append(settings);tools.append(...[...menu.children].filter(child=>child instanceof HTMLButtonElement));
@@ -1626,7 +1915,8 @@ export class TranslationOverlay {
     const faithful=this.button(t('更忠实原文'),'revision-choice');faithful.addEventListener('click',()=>run({kind:'faithful',label:t('更忠实'),instruction:'Keep the translation especially faithful to the source meaning, logical relations, qualifiers, and technical detail. Avoid paraphrasing or adding information.'}));
     const natural=this.button(t('更自然简洁'),'revision-choice');natural.addEventListener('click',()=>run({kind:'natural',label:t('更自然'),instruction:'Use natural, concise target-language phrasing while preserving every technical claim and qualification in the source.'}));
     const terminology=this.button(t('修正术语与公式'),'revision-choice');terminology.addEventListener('click',()=>run({kind:'terminology-formula',label:t('术语与公式'),instruction:'Prioritize consistent academic terminology and exact preservation of every protected formula, symbol, variable, equation number, and LaTeX structure.'}));
-    const customToggle=this.button(t('自定义调整要求…'),'revision-choice');choices.append(faithful,natural,terminology,customToggle);panel.append(choices);
+    const academicPolish=this.button(t('英文润色（保留 LaTeX）'),'revision-choice');academicPolish.addEventListener('click',()=>run({kind:'academic-polish',label:t('学术润色'),instruction:ACADEMIC_ENGLISH_LATEX_POLISH_INSTRUCTION,targetLanguage:'en',style:'academic',contentMode:'latex',omitPreviousTranslation:result.targetLanguage!=='en'}));
+    const customToggle=this.button(t('自定义调整要求…'),'revision-choice');choices.append(faithful,natural,terminology,academicPolish,customToggle);panel.append(choices);
     const custom=document.createElement('div');custom.className='revision-custom';custom.hidden=true;const customInput=document.createElement('textarea');customInput.maxLength=500;customInput.placeholder=t('例如：将 sensing 统一译为“感知”，语气更正式');customInput.setAttribute('aria-label',t('自定义调整要求'));const customCount=document.createElement('span');customCount.textContent='0/500';const customApply=this.button(t('按要求重译'),'action primary');custom.append(customInput,customCount,customApply);panel.append(custom);
     customToggle.addEventListener('click',()=>{custom.hidden=!custom.hidden;if(!custom.hidden)queueMicrotask(()=>customInput.focus())});customInput.addEventListener('input',()=>{customCount.textContent=`${customInput.value.length}/500`});customApply.addEventListener('click',()=>{const instruction=customInput.value.trim();if(!instruction){customInput.focus();return}run({kind:'custom',label:t('自定义调整'),instruction})});
     const actions=document.createElement('div');actions.className='revision-actions';const restore=()=>{this.renderResult(result);queueMicrotask(()=>this.root.querySelector<HTMLElement>('details.more > summary')?.focus())};const cancel=this.button(t('返回'),'action correction-cancel');cancel.addEventListener('click',restore);actions.append(cancel);panel.append(actions);
@@ -1651,7 +1941,7 @@ export class TranslationOverlay {
 
   private openBrowserSidebarFromControl(result:TranslateResult|undefined,button:HTMLButtonElement):void {
     if(!this.actions.onOpenBrowserSidebar)return;
-    if(this.root.querySelector('.correction-editor,.segment-correction,.recognized-editor,.excerpt-citation-editor,.revision-custom:not([hidden]),dialog[open]')){
+    if(this.hasActiveDraft()){
       this.resultFeedback.textContent=t('请先完成或取消当前编辑，再切换侧栏。');return;
     }
     const originalLabel=button.textContent??t('打开浏览器侧栏');
@@ -1770,7 +2060,7 @@ export class TranslationOverlay {
   private armTriggerNoticeTimer(delay:number):void { if(this.triggerNoticeTimer)clearTimeout(this.triggerNoticeTimer);this.triggerNoticeTimer=setTimeout(()=>{this.triggerNoticeTimer=undefined;if(this.view==='notice')this.hide()},delay) }
   private navigationHistory():TranslationHistoryEntry[]{return this.markedOnly?this.history.filter(entry=>this.actions.hasSourceMarksForResult?.(entry)):this.history}
   private focusPairedNavigationControl(primaryKey:string,fallbackKey:string):void { const primary=[...this.root.querySelectorAll<HTMLButtonElement>('[data-pi-focus-key]')].find(button=>button.dataset.piFocusKey===primaryKey);const fallback=[...this.root.querySelectorAll<HTMLButtonElement>('[data-pi-focus-key]')].find(button=>button.dataset.piFocusKey===fallbackKey);const target=primary&&!primary.disabled?primary:fallback&&!fallback.disabled?fallback:undefined;target?.focus({preventScroll:true}) }
-  private navigate(delta:number):void { const history=this.navigationHistory();const current=history.findIndex(entry=>entry.requestId===this.currentResult?.requestId);const next=current+delta;if(next<0||next>=history.length)return;const focusKey=this.root.activeElement instanceof HTMLElement?this.root.activeElement.dataset.piFocusKey:undefined;const target=history[next] as TranslationHistoryEntry;this.historyIndex=next;this.alignedView=this.rememberedAlignedView(target);this.renderResult(target);if(focusKey==='older-translation'||focusKey==='newer-translation')queueMicrotask(()=>this.focusPairedNavigationControl(focusKey,focusKey==='older-translation'?'newer-translation':'older-translation')); }
+  private navigate(delta:number):void { const history=this.navigationHistory();const current=history.findIndex(entry=>entry.requestId===this.currentResult?.requestId);const next=current+delta;if(next<0||next>=history.length)return;const focusKey=this.root.activeElement instanceof HTMLElement?this.root.activeElement.dataset.piFocusKey:undefined;const target=history[next] as TranslationHistoryEntry;this.alignedView=this.rememberedAlignedView(target);this.renderResult(target);if(focusKey==='older-translation'||focusKey==='newer-translation')queueMicrotask(()=>this.focusPairedNavigationControl(focusKey,focusKey==='older-translation'?'newer-translation':'older-translation')); }
   private toggleMarkedFilter():void { const marked=this.history.filter(entry=>this.actions.hasSourceMarksForResult?.(entry));if(!marked.length){this.markedOnly=false;return}this.markedOnly=!this.markedOnly;if(this.markedOnly&&(!this.currentResult||!this.actions.hasSourceMarksForResult?.(this.currentResult))){const target=marked[0] as TranslationHistoryEntry;this.alignedView=this.rememberedAlignedView(target);this.renderResult(target);return}if(this.currentResult)this.renderResult(this.currentResult) }
   private resultScrollContainer():HTMLElement|undefined { return this.root.querySelector<HTMLElement>('.result-scroll')??this.root.querySelector<HTMLElement>('.surface')??undefined }
   private segmentRow(segmentId:string):HTMLElement|undefined { return [...this.root.querySelectorAll<HTMLElement>('.segment')].find(candidate=>candidate.dataset.segmentId===segmentId) }
@@ -1983,7 +2273,7 @@ export class TranslationOverlay {
         || Boolean(node.closest('[contenteditable="true"],[contenteditable=""],[role="textbox"],.cm-editor,.monaco-editor,.ace_editor'))
       ));
   }
-  private readonly onKeyDown=(event:KeyboardEvent):void=>{if(this.view==='hidden'||keyEventDialog(event))return;if(this.view==='trigger'&&this.preferences.quickTranslateKeyEnabled!==false&&!event.isComposing&&!event.repeat&&!event.altKey&&!event.ctrlKey&&!event.metaKey&&!event.shiftKey&&(event.key==='t'||event.key==='T')&&this.root.querySelector('.trigger')){const origin=event.composedPath()[0];if(!TranslationOverlay.isEditableKeyTarget(origin)&&!TranslationOverlay.isEditableKeyTarget(document.activeElement)){event.preventDefault();event.stopPropagation();this.focusNextSurface=true;this.actions.onTranslate();return}}if(event.key==='Escape'){event.preventDefault();event.stopPropagation();if(this.historyNavigatorActive){this.returnFromHistoryNavigator();return}const correctionCancel=this.root.querySelector<HTMLButtonElement>('.correction-cancel');if(correctionCancel){correctionCancel.click();return}const openMenu=this.root.querySelector<HTMLDetailsElement>('details.more[open]');if(openMenu){openMenu.open=false;openMenu.querySelector<HTMLElement>('summary')?.focus();return}if(this.sidebarActive)this.collapseSidebar();else this.closeSurface();return}if(event.altKey&&(event.key==='/'||event.code==='Slash')&&this.sidebarActive&&!this.sidebarCollapsed&&this.history.length>1&&!this.documentMemoryActive&&!this.markerNavigatorActive&&!this.progressState){event.preventDefault();event.stopPropagation();if(this.historyNavigatorActive)this.root.querySelector<HTMLInputElement>('.history-search-field')?.focus({preventScroll:true});else this.openHistoryNavigator();return}const origin=event.composedPath()[0];const editable=TranslationOverlay.isEditableKeyTarget(origin);const canNavigate=!editable&&!this.sidebarCollapsed&&!this.historyNavigatorActive&&!this.documentMemoryActive&&!this.markerNavigatorActive&&!this.progressState&&!this.root.querySelector('details.more[open],.recognized-editor,.segment-correction')&&Boolean(this.root.querySelector('.body,.aligned-list'));if(canNavigate&&event.altKey&&event.key==='ArrowUp'){event.preventDefault();this.navigate(1)}if(canNavigate&&event.altKey&&event.key==='ArrowDown'){event.preventDefault();this.navigate(-1)}};
+  private readonly onKeyDown=(event:KeyboardEvent):void=>{if(this.view==='hidden'||keyEventDialog(event))return;if(event.key==='Escape'&&dismissVocabularyChoices(this.root)){event.preventDefault();event.stopPropagation();return}if(this.view==='trigger'&&this.preferences.quickTranslateKeyEnabled!==false&&!event.isComposing&&!event.repeat&&!event.altKey&&!event.ctrlKey&&!event.metaKey&&!event.shiftKey&&(event.key==='t'||event.key==='T')&&this.root.querySelector('.trigger')){const origin=event.composedPath()[0];if(!TranslationOverlay.isEditableKeyTarget(origin)&&!TranslationOverlay.isEditableKeyTarget(document.activeElement)){event.preventDefault();event.stopPropagation();this.focusNextSurface=true;this.actions.onTranslate();return}}if(event.key==='Escape'){event.preventDefault();event.stopPropagation();if(this.historyNavigatorActive){this.returnFromHistoryNavigator();return}const correctionCancel=this.root.querySelector<HTMLButtonElement>('.correction-cancel');if(correctionCancel){correctionCancel.click();return}const openMenu=this.root.querySelector<HTMLDetailsElement>('details.more[open]');if(openMenu){openMenu.open=false;openMenu.querySelector<HTMLElement>('summary')?.focus();return}if(this.sidebarActive)this.collapseSidebar();else this.closeSurface();return}if(event.altKey&&(event.key==='/'||event.code==='Slash')&&this.sidebarActive&&!this.sidebarCollapsed&&this.history.length>1&&!this.documentMemoryActive&&!this.markerNavigatorActive&&!this.progressState){event.preventDefault();event.stopPropagation();if(this.historyNavigatorActive)this.root.querySelector<HTMLInputElement>('.history-search-field')?.focus({preventScroll:true});else this.openHistoryNavigator();return}const origin=event.composedPath()[0];const editable=TranslationOverlay.isEditableKeyTarget(origin);const canNavigate=!editable&&!this.sidebarCollapsed&&!this.historyNavigatorActive&&!this.documentMemoryActive&&!this.markerNavigatorActive&&!this.progressState&&!this.root.querySelector('details.more[open],.recognized-editor,.segment-correction')&&Boolean(this.root.querySelector('.body,.aligned-list'));if(canNavigate&&event.altKey&&event.key==='ArrowUp'){event.preventDefault();this.navigate(1)}if(canNavigate&&event.altKey&&event.key==='ArrowDown'){event.preventDefault();this.navigate(-1)}};
   private readonly onDocumentPointerDown=(event:PointerEvent):void=>{const openMenu=this.root.querySelector<HTMLDetailsElement>('details.more[open]');if(!openMenu||event.composedPath().includes(openMenu))return;openMenu.open=false};
   private readonly onViewportChange=(event?:Event):void=>{this.scheduleReflow();if(event?.type==='resize'){this.refreshSidebarObstructionHint();this.scheduleSidebarObstructionHint(240)}};
   private disposeMenuNavigation?:()=>void;

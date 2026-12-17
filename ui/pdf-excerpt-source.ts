@@ -1,6 +1,8 @@
 import {t} from '../core/i18n/ui-language';
 import {revealPdfSource} from './pdf-source-location';
 import {listResearchExcerpts} from '../core/content/research-excerpt-repository';
+import {listVocabularyEntries, vocabularyRecordById} from '../core/dictionary/vocabulary-repository';
+import {vocabularyExcerpt} from '../core/dictionary/vocabulary-reading';
 import {rangeFromTextQuote} from '../core/content/session-translation-markers';
 import {pdfReadingStateId} from '../core/pdf/reading-state';
 import {rotatePdfViewRect,type PdfViewRotation} from '../core/pdf/reader-view';
@@ -17,7 +19,9 @@ export function bindPdfExcerptSource(options:{
   let requested=new URL(location.href).searchParams.get('excerpt');
   const read=async(id=requested)=>{
     if(!id)return undefined;
-    const item=(await listResearchExcerpts()).find(item=>item.id===id);
+    const wordId=/^word-([a-f0-9-]{36})$/u.exec(id)?.[1];
+    const entry=wordId?vocabularyRecordById(await listVocabularyEntries(),wordId):undefined;
+    const item=wordId?(entry?vocabularyExcerpt(entry):undefined):(await listResearchExcerpts()).find(item=>item.id===id);
     if(!item||item.kind!=='pdf')throw new Error(t('这条资料已移除或无法读取，原有文件未改变。'));
     return item;
   };

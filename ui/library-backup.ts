@@ -40,23 +40,31 @@ export function bindLibraryBackup(options:{status:(message:string,error?:boolean
     void createLibraryBackupFile(originals,progress).then(result=>{
       progress.signal?.throwIfAborted();
       const url=URL.createObjectURL(result.blob),anchor=document.createElement('a');anchor.href=url;anchor.download=result.name;anchor.click();setTimeout(()=>URL.revokeObjectURL(url),30_000);
-      options.status(originals?t('备份已导出，包含本机保留的原 PDF；不含 API 配置或 Key。'):t('数据备份已导出：含译文、公式、修订、笔记、阅读位置和列表设置；不含原 PDF、API 配置或 Key。换设备请另行保留原 PDF。'));
+      options.status(originals?t('备份已导出，包含本机保留的原 PDF；不含 API 配置或 Key。'):t('数据备份已导出：含译文、修订、笔记、生词本和阅读记录；不含原 PDF、API 配置或 Key。换设备请另行保留原 PDF。'));
     }).catch(error=>{if(!(error instanceof DOMException&&error.name==='AbortError'))options.status(errorText(error),true)})
       .finally(()=>finishProgress());
   });
+  const vocabularySummary=(added=0,kept=0,sources=0)=>{
+    const words = msg`生词本新增 ${added} 条，保留本机同名词 ${kept} 条`;
+    return sources ? words + msg`，补充 ${sources} 个出处` : words;
+  };
   function render():void{
     if(!preview)return;const p=preview.library;summary.replaceChildren();
     const lines:string[]=[];
     if(p.addedDocuments+p.mergedDocuments+p.unchangedDocuments)lines.push(msg`新增 ${p.addedDocuments} 份 · 合并 ${p.mergedDocuments} 份 · 保持不变 ${p.unchangedDocuments} 份`);
     if(p.manualCorrectionsKept)lines.push(msg`保留本机人工修正 ${p.manualCorrectionsKept} 处冲突`);
+    if(p.vocabularyAdded||p.vocabularyKept)lines.push(vocabularySummary(p.vocabularyAdded,p.vocabularyKept,p.vocabularySourcesAdded));
     if(p.repairArchives)lines.push(msg`分歧版本存档 ${p.repairArchives} 份`);
     const counts=[p.readingStates?msg`阅读位置 ${p.readingStates} 份`:'',p.bookmarkDocuments?msg`书签 ${p.bookmarkDocuments} 份`:'',p.termDocuments?msg`术语 ${p.termDocuments} 份`:'',p.markerDocuments?msg`PDF 标记 ${p.markerDocuments} 份`:'',p.excerptPages?msg`网页摘录 ${p.excerptPages} 页`:''].filter(Boolean);
     if(counts.length)lines.push(counts.join(' · '));
     lines.push(preview.originals?msg`原 PDF：新增 ${preview.originals.added} 份 · 已有 ${preview.originals.existing} 份 · ${fileSize(preview.originals.bytes)}`:t('此备份不含原 PDF（包括本机副本）、API 配置或 Key。恢复后可选择原 PDF，核验后继续阅读。'));
     if(preview.originals)lines.push(t('已有原 PDF 保持不变；不含 API 配置或 Key。'));
-    if(data&&Number(JSON.parse(data.libraryText).version)>=10)lines.push(t('此备份包含扩展修订或分歧存档；已有项目也会保留。旧版扩展无法恢复，请使用兼容版本。'));
-    else if(data&&Number(JSON.parse(data.libraryText).version)>=9)lines.push(t('此备份包含项目和归属；旧版扩展无法恢复，请使用支持项目的版本。'));
-    else if(data&&Number(JSON.parse(data.libraryText).version)>=8)lines.push(t('此备份使用版本 8，包含标签、区域笔记或完整来源信息；旧版扩展无法恢复，请使用本候选或后续兼容版本。'));
+    const version=data?Number(JSON.parse(data.libraryText).version):0;
+    if(version>=12)lines.push(t('含多出处生词，需使用支持备份格式 12 的版本恢复。'));
+    else if(version>=11)lines.push(t('含生词本的备份需要 0.22.1 或更新版本。'));
+    else if(version>=10)lines.push(t('此备份包含扩展修订或分歧存档；已有项目也会保留。旧版扩展无法恢复，请使用兼容版本。'));
+    else if(version>=9)lines.push(t('此备份包含项目和归属；旧版扩展无法恢复，请使用支持项目的版本。'));
+    else if(version>=8)lines.push(t('此备份使用版本 8，包含标签、区域笔记或完整来源信息；旧版扩展无法恢复，请使用本候选或后续兼容版本。'));
     if(p.organizationItems)lines.push(msg`标签与保存筛选 ${p.organizationItems} 项`);
     if(p.areaNotes)lines.push(msg`区域笔记 ${p.areaNotes} 条`);
     if(p.annotationCount)lines.push(msg`阅读批注 ${p.annotationCount} 条`);
@@ -71,8 +79,15 @@ export function bindLibraryBackup(options:{status:(message:string,error?:boolean
     if(busy||!data)return;const current=data;busy=true;confirm.disabled=true;cancel.disabled=true;
     void(async()=>{
       if(!preview){const progress=beginProgress();try{preview=await previewLibraryBackupFile(current,progress);render();status.textContent='';confirm.textContent=t('确认导入')}finally{finishProgress()}return}
-      const annotations=preview.library.annotationCount,originals=preview.originals;status.classList.remove('error');status.textContent=t('正在恢复，请稍候…');
+      const {annotationCount:annotations,vocabularyAdded,vocabularyKept}=preview.library,originals=preview.originals;status.classList.remove('error');status.textContent=t('正在恢复，请稍候…');
       const count=await importLibraryBackupFile(current,preview);dialog.close();const refreshed=await options.refresh().catch(()=>false);
+      if(vocabularyAdded||vocabularyKept){
+        const words=vocabularySummary(vocabularyAdded,vocabularyKept,preview.library.vocabularySourcesAdded);
+        const files=originals?msg`已恢复原 PDF ${originals.added} 份，已有 ${originals.existing} 份保持不变；API 配置不变。`:'';
+        const updated=refreshed?'':t('资料已恢复，但列表未能完整刷新；请点击刷新查看。');
+        options.status([count?msg`已恢复 ${count} 份文档`:t('备份已合并'),words,files,updated].filter(Boolean).join(' · '),!refreshed);
+        return;
+      }
       options.status(msg`${count?msg`已恢复 ${count} 份文档，网页摘录已合并`:t('备份已合并（含已保存网页摘录）')}；保留较新的记录，未调用翻译接口。`+(annotations?` ${msg`已合并阅读批注 ${annotations} 条。`}`:'')+' '+(originals?msg`已恢复原 PDF ${originals.added} 份，已有 ${originals.existing} 份保持不变；API 配置不变。`:t('原 PDF 和 API 配置未从此备份恢复；本机已有副本与配置不变。'))+(refreshed?'':' '+t('资料已恢复，但列表未能完整刷新；请点击刷新查看。')), !refreshed);
     })().catch(error=>{preview=undefined;status.classList.add('error');status.textContent=error instanceof DOMException&&error.name==='AbortError'?'':errorText(error);confirm.textContent=t('重新预览')})
       .finally(()=>{busy=false;confirm.disabled=false;cancel.disabled=false});
