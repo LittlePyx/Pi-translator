@@ -1,3 +1,4 @@
+import { offlineBrowserArgs } from './support/offline-network';
 import { chromium, expect, test, type BrowserContext, type Page } from '@playwright/test';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -42,6 +43,7 @@ test.beforeAll(async () => {
     executablePath: EDGE_EXECUTABLE,
     headless: process.env.PI_E2E_HEADLESS === '1',
     args: [
+      ...offlineBrowserArgs,
       `--disable-extensions-except=${extensionPath}`,
       `--load-extension=${extensionPath}`,
       '--no-first-run',
@@ -107,10 +109,20 @@ test('makes API setup the only primary popup action without changing saved work'
     await popup.goto(`chrome-extension://${extensionId}/popup.html`);
     await expect(popup.locator('#quick-actions')).toHaveAttribute('data-primary','setup');
     const setup=popup.locator('#popup-setup-primary');
-    await expect(setup).toHaveText('完成配置');
+    await expect(setup).toHaveText('配置翻译 API');
+    await expect(popup.locator('#popup-service-details')).not.toHaveAttribute('open', '');
+    const search = popup.locator('#quick-lookup-input');
+    expect((await setup.boundingBox())!.y).toBeLessThan((await search.boundingBox())!.y);
+    await search.fill('compiler');
+    await expect(popup.locator('#quick-lookup-result')).toContainText('编译器');
+    await expect(popup.locator('#quick-lookup-result')).not.toContainText('AI 精译');
+    await search.press('Enter');
+    await expect(popup.locator('#quick-lookup-result')).not.toHaveAttribute('aria-busy','true');
+    await expect(popup.locator('#quick-lookup-result')).not.toContainText('配置 API');
+    await expect(popup.locator('#quick-lookup-result')).not.toContainText('未配置');
     await expect(popup.locator('.primary-action')).toHaveCount(1);
     await expect(popup.locator('#quick-actions > button')).toHaveCount(1);
-    await expect(popup.locator('#readiness-issues')).not.toContainText('完成配置');
+    await expect(popup.locator('#readiness-issues')).not.toContainText('配置翻译 API');
     await popup.locator('#popup-more-actions > summary').click();
     await expect(popup.locator('#open-pdf')).toBeVisible();
     await expect(popup.locator('#open-settings')).toBeVisible();

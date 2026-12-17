@@ -9,6 +9,7 @@ import {
   mergeDocumentGlossary,
   mergeDocumentGlossaryWithScope,
   rememberDocumentCorrection,
+  removeDocumentTerm,
   rememberDocumentTranslation,
   rollbackDocumentCorrectionChange,
   rollbackDocumentTermChange,
@@ -55,6 +56,58 @@ describe('document translation memory', () => {
     const expectedVersion=documentTermVersion(undefined);await upsertDocumentTerm(identity,{source:'policy',target:'另一窗口新增'});const before=structuredClone(storage);
     await expect(upsertDocumentTerm(identity,{source:'policy',target:'策略',expectedVersion})).rejects.toThrow('其他窗口变化');expect(storage).toEqual(before);
   });
+  it('keeps the language of the suggestion when confirming after switching languages', async () => {
+    const suggested = await rememberDocumentTranslation(identity, {
+      requestId: 'de', originalText: 'The reader.', translatedText: 'Der Leser.', warnings: [],
+      targetLanguage: 'de', termCandidates: [{ source: 'reader', target: 'Leser' }],
+    });
+    await rememberDocumentTranslation(identity, {
+      requestId: 'zh', originalText: 'The reader.', translatedText: '读者。', warnings: [], targetLanguage: 'zh-CN',
+    });
+    const next = await confirmDocumentTerm(identity, suggested.candidateTerms[0]!.id);
+    expect(next.confirmedTerms[0]?.provenance?.confirmed).toMatchObject({
+      documentId: identity.documentId, targetLanguage: 'de',
+    });
+  });
+
+  it('rejects a full list when adopting a suggestion without evicting any manual terms', async () => {
+    for (let i=0; i<100; i++) await upsertDocumentTerm(identity,{ source:'entry '+i, target:'人工 '+i });
+    const pending = await rememberDocumentTranslation(identity, {
+      requestId: 'full', originalText: 'The reader.', translatedText: '读者。', warnings: [],
+      targetLanguage: 'zh-CN', termCandidates: [{ source:'reader', target:'读者' }],
+    });
+    const before = structuredClone(storage);
+    await expect(confirmDocumentTerm(identity,pending.candidateTerms[0]!.id)).rejects.toThrow('100');
+    expect(storage).toEqual(before);
+  });
+
+  it('refuses a deletion based on a stale reading of the same term', async () => {
+    const original = (await upsertDocumentTerm(identity,{source:'CPU',target:'CPU'})).confirmedTerms[0]!;
+    const version = documentTermVersion(original);
+    await upsertDocumentTerm(identity,{source:'CPU',target:'中央处理器'});
+    const before = structuredClone(storage);
+    await expect(removeDocumentTerm(identity,original.id,version)).rejects.toThrow('其他窗口变化');
+    expect(storage).toEqual(before);
+    const latest = (await getDocumentMemory(identity)).confirmedTerms[0]!;
+    await upsertDocumentTerm(identity,{source:'other',target:'其他'});
+    const result = await removeDocumentTerm(identity,latest.id,documentTermVersion(latest));
+    expect(result.confirmedTerms.map(t=>t.source)).toEqual(['other']);
+  });
+
+  it('checks the original row on rename and preserves both terms if names collide', async () => {
+    const first = (await upsertDocumentTerm(identity,{source:'thread',target:'线程'})).confirmedTerms[0]!;
+    const edit = { id:first.id, expectedVersion:documentTermVersion(first) };
+    await upsertDocumentTerm(identity,{source:'process',target:'进程'});
+    const before = structuredClone(storage);
+    await expect(upsertDocumentTerm(identity,{...edit,source:'Process',target:'不同'})).rejects.toThrow();
+    expect(storage).toEqual(before);
+    await upsertDocumentTerm(identity,{...edit,source:'thread pool',target:'线程池'});
+    await expect(upsertDocumentTerm(identity,{...edit,source:'stale',target:'已过期'})).rejects.toThrow();
+    const next = await upsertDocumentTerm(identity,{source:'thread',target:'线程'});
+    expect(next.confirmedTerms.map(t=>t.source).sort()).toEqual(['process','thread','thread pool']);
+    expect(new Set(next.confirmedTerms.map(t=>t.id)).size).toBe(3);
+  });
+
   it('stores bounded translations and promotes confirmed terminology', async () => {
     await rememberDocumentTranslation(identity, {
       requestId: 'request-1',

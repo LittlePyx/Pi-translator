@@ -2,7 +2,7 @@ import type {Page} from '@playwright/test';
 import {delayStorageWrite,releaseStorageWrite} from './support/storage-delay';
 import {readFile,writeFile} from 'node:fs/promises';
 import {context,expect,extensionId,installEdgeExtensionHooks,test,createTwoPageTextPdf,createMultiPageTextPdf,mockControl,textRequests,visionRequests} from './support/edge-extension-fixture';
-import {clickPdfReaderAction} from './support/translation-controls';
+import {clickPdfReaderAction,openPdfReadingSidebar} from './support/translation-controls';
 installEdgeExtensionHooks();
 const key='piPdfReadingAnnotationsV1';
 const buffer=createTwoPageTextPdf('alpha beta independent reading notes','Second page preserves research source');
@@ -44,7 +44,7 @@ async function select(reader:Page,word='alpha',showAction=true,clickCount=2){
 }
 test('switches from continuous translation to annotation-only selection and resumes only on an explicit action',async({},info)=>{
   const restore=await isolate(),reader=await context.newPage();
-  const sidebar=()=>worker().evaluate(async url=>{const c=(globalThis as any).chrome,tab=(await c.tabs.query({})).find((t:any)=>t.url===url);await c.tabs.sendMessage(tab.id,{type:'OPEN_SIDEBAR'})},reader.url());
+  const sidebar=()=>openPdfReadingSidebar(reader);
   try{
     await worker().evaluate(async()=>{const c=(globalThis as any).chrome,s=(await c.storage.local.get('extensionSettings')).extensionSettings;await c.storage.session.set({apiKeysByProfile:{[s.activeApiProfileId]:'e2e-test-key'}})});
     await open(reader);await sidebar();await select(reader,'alpha',false);
@@ -116,7 +116,7 @@ test('cancels an in-flight continuous result before annotating and ignores its l
   const restore=await isolate(),reader=await context.newPage();
   try{
     await worker().evaluate(async()=>{const c=(globalThis as any).chrome,s=(await c.storage.local.get('extensionSettings')).extensionSettings;await c.storage.session.set({apiKeysByProfile:{[s.activeApiProfileId]:'e2e-test-key'}})});await open(reader,'held-source.pdf',createTwoPageTextPdf('alpha Bilingual reading should preserve the original article beta','Second page'));
-    await worker().evaluate(async url=>{const c=(globalThis as any).chrome,tab=(await c.tabs.query({})).find((t:any)=>t.url===url);await c.tabs.sendMessage(tab.id,{type:'OPEN_SIDEBAR'})},reader.url());
+    await openPdfReadingSidebar(reader);
     const started=new Promise<void>(resolve=>{mockControl.interactiveRequestStarted=resolve});mockControl.heldInteractiveRequestGate=new Promise<void>(resolve=>{mockControl.releaseHeldInteractiveRequest=resolve});mockControl.holdNextInteractiveRequest=true;
     await select(reader,'alpha',false,3);await started;const requests=textRequests.length+visionRequests.length;
     await reader.locator('#pdf-annotation-mode').click();mockControl.releaseHeldInteractiveRequest?.();

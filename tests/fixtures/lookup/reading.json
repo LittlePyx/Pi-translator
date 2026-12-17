@@ -1,0 +1,44 @@
+[
+  {
+    "id": "cnp",
+    "file": "conditional-neural-processes.pdf",
+    "sha256": "4b8f0633fff65221863cad9457c7260957bf084fc3b6e0d9f514a1ed088e524e",
+    "baseline": 125,
+    "words": "accurate after algorithm already anew approach appropriate approximating approximation author benefits between both bulk call canonical cast classification combine committing completion complex computation computationally consider conventional costly data dataset datasets deep demonstrate descent description design distribution does domain drawing dynamics each effective effectively efficiency enjoyed entire evaluated evaluations example excel expensive exploit exploiting family figure finite first fitting fixed flexibility framed framework from function functions garnelo generation generic given google gradient hand handful hard have heldout image including infer initialize inputs inspired knowledge large learned learning learns loss machine make making methods minimize mitigate model modeling models networks neural number observations observing only other outputs over paper parametric performance phase phases points practice predictions prior priors problem problems processes propose quickly random randomly range realization recent regime regression remarkable represent require returns routine scale scratch second shape small some space specific spend statistics stochastic structured success such supervised targets task tasks test that them these they this time trained training typically unknown unlabelled using versatility which wide with within without years"
+  },
+  {
+    "id": "flows",
+    "file": "normalizing-flows.pdf",
+    "sha256": "f23313ce8e35165be79324c4490e537dba349e19ff942cf368e6e8333df0c1b6",
+    "baseline": 176,
+    "words": "able address adoption advances advantages allow also alternative amortized applicability applications applying approach approaches approximate approximated approximation approximations arbitrarily asymptotic attained author auto autoregressive based basic been belief best better biases body capacity case categories chemical choice chosen class classification clear combined commonly compared complex complexity constructed constructing core currently data deal decisions deep default demonstrate density dependency describes desired detrimental develop developed disadvantages distribution distributions drives effect efficient employ estimates estimation even ever evidence example experienced explored exposition faithful families field finite first flexible flow flows focusing form generative great hamper have having images impact implying improvement incorporate increasingly inference inferences inferential infinitesimal initial interest into intractable introduce invertible known large larger level lies limit limitations limited made make many match mean meanfield means method methods mixture model modeling models more most much networks normalizing number objection observed often ongoing order other over paper parameters performance physical poor posterior posteriors potentially power powerful predictions probabilistic probability problem problems produce proposals provide provides quality raised realistic recover regime regressive renewed requires resemble restriction result rich richer scalability scalable scale scaling search second semi sequence series sets sigmoid significant simple solution some specify specifying state statistical structure structured successes such supervised systems text that their theoretical there these this those through time tool topic transformations transformed true typically unable under understanding unified unlike unreliable until used using variance variational view volume when whereby which widely wider with within would"
+  },
+  {
+    "id": "git",
+    "file": "missinggit.html",
+    "sha256": "4b9f0cf4a01b235f3a1532d95650aa1282ae61b3c3dacce0c97583e23f5a35d7",
+    "baseline": 80,
+    "words": "above actually acyclic after arrows because before being below blob blobs bold both branches bunch bytes called calls case collaboration collection combining comes commit commits contain contains control corrected correspond create created creating data descend developed development directed directories directory doesn each edits element elements enables enabling entirely example fancy features file files folders follows from future graph have history however immutable incorporates independently individual ingenuity intimidated into itself just level like linear list look looks maintaining many maps math mean means merge merged merging might mistakes model models multiple names newly nice ones order other parallel parent parents point preceded producing rather reasons references refers relate relating relation separate series should shown simple single snapshot snapshots some something sound supporting system terminology than that these third this thought time tracked tree trees updated version well with within word would"
+  },
+  {
+    "id": "vpinns",
+    "file": "FastVPINNs.pdf",
+    "sha256": "495b6fd9ebb32cb121516ded316e8015cb85144000bb2bdb910d7cf79137a416",
+    "baseline": 90,
+    "words": "ability activation author automatic available based biases boundary conditions consider consists constrains containing context coordinate copyright core current data deep defined denoted differential differention dimensional domain driven dynamics efficient electromagnetics equation equations essential example field fluid following follows frameworks function governing gradients heat hidden https idea incorporating informed input introduced joss known layer layers learning library lies linear loss machine mapping mathematical methods modeling network networks neural neurons obtaining output papers parametric partial pescap phenomena physical physics progress reads release represent representation respect respective resulted retain routines scientific shape solution solutions solve solving source spatial such systems takes tensor term this train transfer under using value weights which with within work written"
+  },
+  {
+    "id": "math",
+    "file": "modern-mathematics-v2.pdf",
+    "sha256": "bc2f041e6bb4cc488e3c638ae5231ca6ce7c11b92ca9b88f834fd2c50cdce21f",
+    "baseline": 69,
+    "words": "absence affect analysis answered answers apparent appears approaches architecture architectures around aspects assumption based behavior book bounds chapter classical concern convergence convexity curse deep depth descent describe despite detail dimensionality double emerged exceptionally expressivity features field fine framework functions generalization gradient ideas implicit landscape large learned learning list main margin mathematical modern more need networks neural notions optimization outstanding overcome overparametrized overview paper partial perform performance physical power present problem problems provable questions radial regime regularization research review role sampling selected stochastic successful surprisingly task that theory these this training understanding version well were what which within yield"
+  },
+  {
+    "id": "tex",
+    "file": "showcase-manuscript.tex",
+    "sha256": "05fcd46d8755f6cb1f81d9de7e1338362217a86d6f2cfca1a56f4c0e25b7cf3e",
+    "baseline": 20,
+    "words": "above changes compare cooler describe each effects from help illustrative indicates local measured measurements nearby noon paired pavement points positive readings same sensor separate shade shaded site solar street sunlit surface temperatures using value walk weather with"
+  }
+]

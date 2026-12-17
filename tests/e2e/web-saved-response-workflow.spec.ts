@@ -5,7 +5,7 @@ import {context,expect,extensionId,installEdgeExtensionHooks,page,selectElementT
 const input=process.env.PI_WEB_CORE_REPLAY;
 const bytes=input?readFileSync(input):undefined;
 const replay=bytes?JSON.parse(bytes.toString()):undefined;
-installEdgeExtensionHooks();
+installEdgeExtensionHooks({offline:true});
 test.skip(!replay,'Set PI_WEB_CORE_REPLAY to the sealed six first responses.');
 const notes:Record<string,string>={
   'mdn-sort-cross-code':'阅读笔记：排序会修改原数组，留意方法名和返回值。',
@@ -82,25 +82,39 @@ test('closes copy, readable note, search and source return for all six sealed fi
       await result.locator('.library-select').click();const detail=options.locator('#library-detail');
       await expect(detail.locator('.library-personal-note')).toHaveText(notes[entry.caseId]!);await expect(detail).toContainText(response.translation);
       const href=await detail.locator('.library-source-open').getAttribute('href');expect(href).toContain('/project/pi-translator-e2e#pi-excerpt=');
-      const sourceRoute=async(route:any)=>route.fulfill({contentType:'text/html',body:sourceHtml});
-      await context.route('https://www.overleaf.com/project/pi-translator-e2e',sourceRoute);
+      // Match the fixed origin and path without stripping the excerpt from the actual navigation.
+      const sourceUrl=(url:URL)=>url.origin+url.pathname+url.search==='https://www.overleaf.com/project/pi-translator-e2e';
+      let served=0,attachedReplay=false;
+      const sourceRoute=async(route:any)=>{served++;await route.fulfill({contentType:'text/html',body:sourceHtml})};
+      await context.route(sourceUrl,sourceRoute);
       // This replay verifies a separately reopened document; normal-click reuse
       // and draft protection are covered by reading-navigation.spec.ts.
       const opening=context.waitForEvent('page');await detail.locator('.library-source-open').click({modifiers:['Control']});const returned=await opening;
       try{
         await returned.bringToFront();
         await returned.waitForLoadState('domcontentloaded');
-        await expect(returned).toHaveURL(new RegExp('pi-translator-e2e#pi-excerpt='));
+        // A native Ctrl+click can issue the initial navigation before Playwright
+        // attaches its page routes. No DNS is available. Verify Edge targeted the
+        // exact saved URL before serving the fixture in that same new tab.
+        const navigation=await context.newCDPSession(returned);
+        const {currentIndex,entries}=await navigation.send('Page.getNavigationHistory');
+        await navigation.detach();
+        expect(entries[currentIndex]?.url).toBe(href);
+        if(!served){attachedReplay=true;await returned.goto(href!,{waitUntil:'domcontentloaded'})}
+        // Edge consumes the text-fragment directive but keeps the marker ID.
+        const markerUrl=href!.split(':~:')[0]!;
+        await expect(returned).toHaveURL(url=>url.href===markerUrl||url.href===href);
+        expect(served).toBe(1);
         await expect(returned.locator('#source')).toHaveText(source);
         await expect(returned.locator('#pi-translation-marker-layer .marker').first()).toBeVisible();
         await expect.poll(()=>returned.locator('#source').evaluate(node=>{const rect=node.getBoundingClientRect();return rect.bottom>0&&rect.top<innerHeight})).toBe(true);
         await returned.screenshot({path:info.outputPath(`${entry.caseId}-returned-source.png`)});
-      }finally{await returned.close();await context.unroute('https://www.overleaf.com/project/pi-translator-e2e',sourceRoute)}
+      }finally{await returned.close();await context.unroute(sourceUrl,sourceRoute)}
       const after=await snapshot(),old=Object.values(before.piWebExcerptsV1??{}).flat() as any[],all=Object.values(after.piWebExcerptsV1??{}).flat() as any[];
       for(const item of old)expect(all.find(value=>value.markerId===item.markerId)).toEqual(item);
       const saved=all.find(item=>item.content.note===notes[entry.caseId]);expect(saved.content.translatedText).toBe(response.translation);expect(saved.content.originalText).toBe(active.requestSource);
       expect(attempts-beforeCount).toBe(1);
-      results.push({caseId:entry.caseId,markerId:saved.markerId,source,translation:response.translation,note:notes[entry.caseId],sourceHref:href,copy:'mocked exact clipboard payload',oldSavedRecordsUnchanged:true,replays:1});
+      results.push({caseId:entry.caseId,markerId:saved.markerId,source,translation:response.translation,note:notes[entry.caseId],sourceHref:href,attachedReplay,copy:'mocked exact clipboard payload',oldSavedRecordsUnchanged:true,replays:1});
       await options.screenshot({path:info.outputPath(`${entry.caseId}-saved-note.png`)});
       await page.bringToFront();await overlay.getByRole('button',{name:'返回翻译结果',exact:true}).click();await overlay.getByRole('button',{name:'关闭',exact:true}).click();
       await page.evaluate(()=>{getSelection()?.removeAllRanges();document.dispatchEvent(new Event('selectionchange'))});

@@ -69,7 +69,7 @@ test('explains the Key issuer and allows an Alibaba region or workspace address'
   const options = await openWizard();
   const calls=textRequests.length+visionRequests.length;
   try {
-    await options.locator('#onboarding-next').click();
+    await expect(options.locator('#onboarding-api-key')).toBeVisible();
     await expect(options.locator('#onboarding-preset')).toHaveAccessibleName('服务商');
     await options.locator('#onboarding-preset').selectOption('deepseek');
     await expect(options.locator('#onboarding-key-hint')).toContainText('DeepSeek 官方平台签发的 Key');
@@ -98,7 +98,7 @@ test('finishes text setup with one sample and no image probes while preserving e
   };
   context.on('request', count);
   try {
-    await options.locator('#onboarding-next').click();
+    await expect(options.locator('#onboarding-api-key')).toBeVisible();
     await options.locator('#onboarding-preset').selectOption('custom');
     await options.locator('#onboarding-api-key').fill('e2e-new-text-key');
     await options.locator('#onboarding-base-url').fill('https://www.overleaf.com/pi-translator-e2e-api');
@@ -121,7 +121,7 @@ test('keeps authentication failures on the credentials step instead of suggestin
   const models = 'https://www.overleaf.com/pi-translator-e2e-api/models';
   await context.route(models, route => route.fulfill({ status: 401, contentType: 'application/json', body: '{"error":{"message":"Invalid API key"}}' }));
   try {
-    await options.locator('#onboarding-next').click();
+    await expect(options.locator('#onboarding-api-key')).toBeVisible();
     await options.locator('#onboarding-preset').selectOption('custom');
     await options.locator('#onboarding-api-key').fill('e2e-invalid-key');
     await options.locator('#onboarding-base-url').fill('https://www.overleaf.com/pi-translator-e2e-api');
@@ -129,8 +129,8 @@ test('keeps authentication failures on the credentials step instead of suggestin
     await expect(options.locator('#onboarding-status')).toContainText('服务商');
     await expect(options.locator('#onboarding-key-error')).toContainText('签发');
     await expect(options.locator('#onboarding-api-key')).toHaveAttribute('aria-invalid','true');
-    await expect(options.locator('[data-onboarding-step="2"]')).toBeVisible();
-    await expect(options.locator('[data-onboarding-step="3"]')).toBeHidden();
+    await expect(options.locator('[data-onboarding-step="1"]')).toBeVisible();
+    await expect(options.locator('[data-onboarding-step="2"]')).toBeHidden();
     await options.locator('#onboarding-api-key').fill('corrected-key-draft');
     await expect(options.locator('#onboarding-key-error')).toBeHidden();
     await expect(options.locator('#onboarding-status')).toHaveText('');
@@ -143,12 +143,12 @@ test('allows a manually entered model when discovery is unsupported and saves th
   const models = 'https://www.overleaf.com/pi-translator-e2e-api/models';
   await context.route(models, route => route.fulfill({ status: 404, body: 'Not found' }));
   try {
-    await options.locator('#onboarding-next').click();
+    await expect(options.locator('#onboarding-api-key')).toBeVisible();
     await options.locator('#onboarding-preset').selectOption('custom');
     await options.locator('#onboarding-api-key').fill('e2e-manual-model-key');
     await options.locator('#onboarding-base-url').fill('https://www.overleaf.com/pi-translator-e2e-api');
     await options.locator('#onboarding-next').click();
-    await expect(options.locator('[data-onboarding-step="3"]')).toBeVisible();
+    await expect(options.locator('[data-onboarding-step="2"]')).toBeVisible();
     await expect(options.locator('#onboarding-status')).toContainText('未能读取模型列表');
     await options.locator('#onboarding-model').fill('e2e-model');
     await options.locator('#onboarding-test').click();

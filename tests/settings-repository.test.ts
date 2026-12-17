@@ -7,6 +7,7 @@ import {
   getSettings,
   mutateApiConfiguration,
   mutateSettings,
+  rememberSuccessfulVisionProfile,
   saveApiKey,
   saveSettings,
 } from '../core/settings/repository';
@@ -203,6 +204,40 @@ describe('settings upgrade and browser-restart storage policy', () => {
       id: visionRevision,
       invalidatesTranslationState: true,
     });
+  });
+
+  it('records the working fallback without cancelling requests or rewriting unrelated raw preferences', async () => {
+    const raw = { ...DEFAULT_SETTINGS, visionModel: '', futureOption: {a: 1} };
+    local.values.extensionSettings = raw;
+    const current = await getSettings();
+    await rememberSuccessfulVisionProfile(current);
+    expect(local.values.extensionSettings).toEqual({
+      ...raw, visionApiProfileId: current.activeApiProfileId, visionModel: current.apiProfiles[0]!.model,
+    });
+    expect(local.values[CONFIGURATION_REVISION_STORAGE_KEY]).toMatchObject({invalidatesTranslationState:false});
+    const revision = local.values[CONFIGURATION_REVISION_STORAGE_KEY];
+    await rememberSuccessfulVisionProfile(current);
+    expect(local.values[CONFIGURATION_REVISION_STORAGE_KEY]).toBe(revision);
+  });
+
+  it('leaves a concurrent change of provider, model, endpoint or vision choice untouched', async () => {
+    const first = DEFAULT_SETTINGS.apiProfiles[0]!;
+    const other = {...first, id:'other', model:'second'};
+    const raw = {...DEFAULT_SETTINGS, apiProfiles:[first,other]};
+    local.values.extensionSettings = raw;
+    const used = await getSettings();
+    for (const next of [
+      {...raw, activeApiProfileId:other.id},
+      {...raw, apiProfiles:[{...first,model:'changed'},other]},
+      {...raw, apiProfiles:[{...first,apiBaseUrl:'https://example.org/another'},other]},
+      {...raw, visionApiProfileId:other.id,visionModel:'second'},
+      {...raw, visionModel:'an-unsaved-choice'},
+    ]) {
+      local.values.extensionSettings = next;
+      await rememberSuccessfulVisionProfile(used);
+      expect(local.values.extensionSettings).toBe(next);
+      expect(local.values[CONFIGURATION_REVISION_STORAGE_KEY]).toBeUndefined();
+    }
   });
 
   it('serializes a slow glossary mutation after an ordinary settings save', async () => {

@@ -80,10 +80,14 @@ describe('popup readiness', () => {
 });
 
 describe('popup page state', () => {
-  it('distinguishes supported, disabled, restricted, and extension contexts', () => {
+  it('distinguishes supported, disabled, restricted, new-tab, store, and extension contexts', () => {
     expect(popupPageState('https://example.com/article', 'on-demand')).toBe('supported');
     expect(popupPageState('https://example.com/article', 'off')).toBe('disabled');
     expect(popupPageState('edge://settings/', 'on-demand')).toBe('restricted');
+    expect(popupPageState('https://chromewebstore.google.com/detail/pi-translator/kjmmpddgnleabbdnkbocmpknionejgfd', 'all-sites')).toBe('restricted');
+    expect(popupPageState('chrome://newtab/', 'on-demand')).toBe('neutral');
+    expect(popupPageState('edge://newtab/', 'on-demand')).toBe('neutral');
+    expect(popupPageState('chrome-extension://pi-translator/options.html', 'on-demand')).toBe('neutral');
     expect(popupPageState('chrome-extension://pi-translator/popup.html', 'off')).toBe('neutral');
     expect(popupPageState('edge://pdf-viewer/index.html', 'off', true)).toBe('supported');
   });

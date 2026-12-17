@@ -1,6 +1,9 @@
 {
   "offline": [
+    "tests/e2e/lookup-trust.spec.ts",
+    "tests/e2e/vocabulary-stability.spec.ts",
     "tests/e2e/subpage-refinements-and-features.spec.ts",
+    "tests/e2e/reading-quality.spec.ts",
     "tests/e2e/pdf-default-reader.spec.ts",
     "tests/e2e/theme-preferences.spec.ts",
     "tests/e2e/api-clarity.spec.ts",
@@ -12,9 +15,12 @@
     "tests/e2e/settings-task-organization.spec.ts",
     "tests/e2e/purpose-field-setup.spec.ts",
     "tests/e2e/web-git-prose.spec.ts",
+    "tests/e2e/web-layout-recovery.spec.ts",
+    "tests/e2e/web-dynamic-rows.spec.ts",
     "tests/e2e/onboarding-web-access.spec.ts",
     "tests/e2e/pdf-term-followthrough.spec.ts",
     "tests/e2e/passage-assistance.spec.ts",
+    "tests/e2e/pdf-passage-sources.spec.ts",
     "tests/e2e/native-pdf-reader-tip.spec.ts",
     "tests/e2e/pdf-formula-glossary.spec.ts",
     "tests/e2e/reading-usability.spec.ts",

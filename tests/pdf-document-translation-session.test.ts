@@ -10,6 +10,8 @@ import {
   getRetainedPdfDocumentTranslationStorageSummary,
   getPdfDocumentTranslationSession,
   getPdfDocumentTranslationPlan,
+  readPdfTranslationLanguage,
+  pdfTranslationProfileKey,
   pdfDocumentTranslationSessionBehaviorKey,
   pdfDocumentTranslationSessionBlockSignature,
   pdfDocumentTranslationSessionDocumentKey,
@@ -106,6 +108,27 @@ describe('PDF document translation session repository', () => {
     expect((await getRetainedPdfDocumentTranslationStorageSummary()).translationCharacters).toBe(
       corrected.translatedText.length + oldSplit.translatedText.length + '完整句子的新译文'.length);
   });
+  it('keeps the original key only for the same working fallback on a matching session and retention', async () => {
+    const active = {id:'default', model:'active-model'};
+    const old = pdfDocumentTranslationSessionBehaviorKey(['pdf-semantic-visual-objects-v10','text',active.id,active.model,'','vision-default'].join('\n'));
+    const update = {descriptor:descriptor(),documentSignatures:signatures,activity:'paused' as const,
+      blocks:[{signature:signatures[0]!,translatedText:'人工修正',manualCorrection:true as const}]};
+    await savePdfDocumentTranslationSession(update, old);
+    await saveRetainedPdfDocumentTranslationSession(update, old);
+    const snapshot = await readPdfTranslationLanguage(descriptor());
+    const key = pdfTranslationProfileKey('text',active,active,'vision-default',snapshot.previousBehaviorKey);
+    expect(key).toBe(old);
+    for (const record of snapshot.records(key)) expect(record?.blocks[0]?.translatedText).toBe('人工修正');
+    expect(pdfTranslationProfileKey('text',active,{...active,id:'other'},'vision-default',key)).not.toBe(old);
+    expect(pdfTranslationProfileKey('text',active,{...active,model:'changed'},'vision-default',key)).not.toBe(old);
+    expect(pdfTranslationProfileKey('hybrid-vision',active,active,'vision-default',key)).not.toBe(old);
+    const current = pdfTranslationProfileKey('text',active,active,'vision-default');
+    await savePdfDocumentTranslationSession(update, current);
+    const mixed = await readPdfTranslationLanguage(descriptor());
+    expect(mixed.previousBehaviorKey).toBeUndefined();
+    expect(mixed.records(current)[1]).toBeUndefined();
+  });
+
   it('retains task choices through background checkpoints and restores an independent copy from local retention', async () => {
     const behaviorKey = pdfDocumentTranslationSessionBehaviorKey('task-plan');
     const plan = {mode: 'custom' as const, pages: [2, 3], skipReferences: true, skipAppendix: false, multimodal: false, requestLimit: 10};

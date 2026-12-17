@@ -21,6 +21,20 @@ export async function clickPdfReaderAction(reader:Page,id:string):Promise<void>{
   if(await reader.locator('#pdf-reader-menu').getAttribute('open')!==null)await reader.keyboard.press('Escape');
 }
 
+export async function openPdfReadingSidebar(reader: Page): Promise<void> {
+  // Two readers can have the same URL, and Chromium can omit Tab.url.
+  type ReaderScope = typeof globalThis & { chrome: { tabs: {
+    getCurrent(): Promise<{id?: number} | undefined>;
+    sendMessage(tabId: number, message: { type: 'OPEN_SIDEBAR' }): Promise<unknown>;
+  } } };
+  const tabId = await reader.evaluate(async () => (await (globalThis as ReaderScope).chrome.tabs.getCurrent())?.id);
+  const worker = reader.context().serviceWorkers()[0];
+  if (tabId === undefined || !worker) throw new Error('Missing PDF reader tab or extension worker.');
+  await worker.evaluate(async id => {
+    await (globalThis as ReaderScope).chrome.tabs.sendMessage(id, { type: 'OPEN_SIDEBAR' });
+  }, tabId);
+}
+
 export async function openWebReadingMore(sidePanel:Page):Promise<void>{
   const menu=sidePanel.locator('#bilingual-page-copy-menu');
   if(await menu.getAttribute('open')===null)await menu.locator(':scope > summary').click();

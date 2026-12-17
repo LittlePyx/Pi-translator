@@ -8,9 +8,10 @@ test('continues in the same page and restores only non-secret progress after reo
   try {
     await worker.evaluate(async settings => (globalThis as any).chrome.storage.local.set({extensionSettings:{...settings,onboardingCompleted:false}}),saved);
     await page.setViewportSize({width:360,height:640});await page.goto(`chrome-extension://${extensionId}/options.html`);
+    await page.locator('#onboarding-purpose > summary').click();
     await page.locator('[name="onboarding-purpose-choice"][value="research"]').check();
     await page.locator('#onboarding-research-field').fill('量子材料');
-    await page.locator('#onboarding-next').click();
+    await expect(page.locator('#onboarding-api-key')).toBeVisible();
     await page.locator('#onboarding-preset').selectOption('custom');
     await page.locator('#onboarding-base-url').fill('https://private.example/v1');
     await page.locator('#onboarding-api-key').fill('private-test-key');
@@ -31,6 +32,7 @@ test('continues in the same page and restores only non-secret progress after reo
     await page.close();page=await context.newPage();
     await page.goto(`chrome-extension://${extensionId}/options.html`);
     await expect(page.locator('#onboarding-resume')).toBeVisible();
+    await page.locator('#onboarding-purpose > summary').click();
     await page.locator('[name="onboarding-purpose-choice"][value="learning"]').check();
     await page.locator('#onboarding-resume-button').click();
     await expect(page.locator('#onboarding-status')).toContainText('当前已有未保存输入');
@@ -41,7 +43,7 @@ test('continues in the same page and restores only non-secret progress after reo
     await expect(page.locator('#onboarding-preset')).toHaveValue('custom');
     await expect(page.locator('#onboarding-api-key')).toHaveValue('');
     await expect(page.locator('#onboarding-base-url')).toHaveValue('');
-    await page.locator('#onboarding-back').click();
+    await expect(page.locator('#onboarding-purpose')).toHaveAttribute('open', '');
     await expect(page.locator('#onboarding-research-field')).toHaveValue('量子材料');
     expect(textRequests).toHaveLength(0);
   } finally {
@@ -57,6 +59,7 @@ test('does not restore old purposes over a change made in another window', async
   try {
     await worker.evaluate(async settings => (globalThis as any).chrome.storage.local.set({extensionSettings:{...settings,onboardingCompleted:false}}),saved);
     await page.goto(`chrome-extension://${extensionId}/options.html`);
+    await page.locator('#onboarding-purpose > summary').click();
     await page.locator('[name="onboarding-purpose-choice"][value="research"]').check();
     await page.locator('#onboarding-research-field').fill('原有草稿');
     await page.locator('#onboarding-later').click();await page.locator('#onboarding-later-confirm').click();
@@ -107,7 +110,9 @@ test('separate setup windows save independent progress without overwriting each 
   try {
     await worker.evaluate(async settings => (globalThis as any).chrome.storage.local.set({extensionSettings:{...settings,onboardingCompleted:false}}),saved);
     await first.goto(`chrome-extension://${extensionId}/options.html`);await second.goto(`chrome-extension://${extensionId}/options.html`);
+    await first.locator('#onboarding-purpose > summary').click();
     await first.locator('[name="onboarding-purpose-choice"][value="research"]').check();await first.locator('#onboarding-research-field').fill('领域甲');
+    await second.locator('#onboarding-purpose > summary').click();
     await second.locator('[name="onboarding-purpose-choice"][value="research"]').check();await second.locator('#onboarding-research-field').fill('领域乙');
     await first.locator('#onboarding-later').click();await first.locator('#onboarding-later-confirm').click();
     await second.locator('#onboarding-later').click();await second.locator('#onboarding-later-confirm').click();

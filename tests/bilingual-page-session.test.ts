@@ -11,6 +11,9 @@ import {
   getBilingualPageSession,
   getRetainedBilingualPageSession,
   getRetainedBilingualPageStorageSummary,
+  isBilingualPageSessionUpdate,
+  retainedWebRecordsForBackup,
+  sanitizeRetainedWebRecord,
   saveBilingualPageSession,
   saveRetainedBilingualPageSession,
   type BilingualPageSessionDescriptor,
@@ -72,6 +75,26 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals());
 
 describe('bilingual webpage session repository', () => {
+  it('round-trips unapproved signatures through local retention and backup without adding original text', async () => {
+    const behavior = bilingualPageSessionBehaviorKey('local');
+    const change = {...update(),reviewSignatures:[signatures[1]!]};
+    await saveRetainedBilingualPageSession(change,behavior);
+    change.reviewSignatures.length = 0;
+    const [stored] = await retainedWebRecordsForBackup();
+    expect(sanitizeRetainedWebRecord(stored)?.reviewSignatures).toEqual([signatures[1]]);
+    expect(JSON.stringify(stored)).not.toContain('The first durable');
+    const next = {...update(),reviewSignatures:[signatures[1]!]};
+    const snapshot = await saveBilingualPageSession(9,next,behavior);
+    snapshot.reviewSignatures?.pop();
+    expect((await getBilingualPageSession(9,descriptor(),behavior))?.reviewSignatures).toEqual([signatures[1]]);
+    for (const reviewSignatures of [[signatures[2]],['block-unknown'],[signatures[1],signatures[1]],['page text'],null]) {
+      expect(isBilingualPageSessionUpdate({...update(),reviewSignatures})).toBe(false);
+      expect(sanitizeRetainedWebRecord({...stored,reviewSignatures})).toBeUndefined();
+    }
+    await saveBilingualPageSession(9,update(),behavior);
+    expect((await getBilingualPageSession(9,descriptor(),behavior))?.reviewSignatures).toBeUndefined();
+  });
+
   it('restores exact page, language and behavior without persisting source text or URLs', async () => {
     const behavior = bilingualPageSessionBehaviorKey('model-a\nsettings-a');
     await saveBilingualPageSession(7, update(), behavior);

@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { pdfReviewImageSize } from '../core/pdf/document-visual-capture';
 import {
   isUsableRegion,
   mapRegionToCanvas,
@@ -10,6 +11,29 @@ import {
 } from '../core/pdf/region-capture';
 
 describe('PDF image region geometry', () => {
+  it('reserves the rounded crop and the exact gap for a review spanning unlike pages', () => {
+    const a = { pageNumber: 4, sourceAnchor: { leftRatio:.125, topRatio:.25, widthRatio:.5, heightRatio:.25 } };
+    const b = { pageNumber: 5, sourceAnchor: { leftRatio:.5, topRatio:.25, widthRatio:.25, heightRatio:.5 } };
+    const pages = [
+      { pageNumber: 4, pageWidth:500, pageHeight:800 },
+      { pageNumber: 5, pageWidth:800, pageHeight:400 },
+    ];
+    expect(pdfReviewImageSize([a],pages)).toEqual({width:564,height:450});
+    expect(pdfReviewImageSize([a,b],pages)).toEqual({width:564,height:912});
+    expect(pdfReviewImageSize([a,b],pages.slice(0,1))).toBeUndefined();
+  });
+
+  it('does not reserve a misleading image for invalid, tiny or excessive review crops', () => {
+    const a = { pageNumber: 2, sourceAnchor: { leftRatio:0, topRatio:0, widthRatio:1, heightRatio:1 } };
+    const p = { pageNumber:2, pageWidth:600, pageHeight:900 };
+    expect(pdfReviewImageSize([],[p])).toBeUndefined();
+    expect(pdfReviewImageSize([a],[{...p,pageWidth:0}])).toBeUndefined();
+    expect(pdfReviewImageSize([{...a,sourceAnchor:{...a.sourceAnchor,leftRatio:NaN}}],[p])).toBeUndefined();
+    expect(pdfReviewImageSize([{...a,sourceAnchor:{...a.sourceAnchor,heightRatio:.001}}],[p])).toBeUndefined();
+    expect(pdfReviewImageSize(Array(12).fill(a),[p])).toBeUndefined();
+    expect(pdfReviewImageSize([a,a],[p])).toEqual(scaledImageDimensions(1200,3612));
+  });
+
   it('normalizes forward and reverse drags identically', () => {
     const bounds = { left: 100, top: 50, width: 400, height: 600 };
     const forward = normalizeRegion({ x: 140, y: 110 }, { x: 300, y: 350 }, bounds);

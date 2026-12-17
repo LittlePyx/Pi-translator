@@ -1,3 +1,4 @@
+import {openPdfTranslationOptions} from './support/pdf-controls';
 import {openSettingsSection} from './support/settings-navigation';
 import {openTranslationMore} from './support/translation-controls';
 import {
@@ -6,6 +7,7 @@ import {
   expect,
   extensionId,
   installEdgeExtensionHooks,
+  mockControl,
   page,
   test,
   textRequests,
@@ -106,7 +108,7 @@ test('keeps advanced options collapsed until requested', async ({}, testInfo) =>
   await support.locator('summary').click();
   await reopened.locator('#restart-onboarding').click();
   await expect(reopened.locator('#onboarding-dialog')).toBeVisible();
-  await reopened.locator('#onboarding-next').click();
+  await expect(reopened.locator('#onboarding-api-key')).toBeVisible();
   const onboardingPreset = reopened.locator('#onboarding-preset');
   await expect(onboardingPreset).toBeFocused();
   await expect(onboardingPreset.locator('option')).toHaveCount(8);
@@ -170,7 +172,7 @@ test('keeps advanced options collapsed until requested', async ({}, testInfo) =>
     await reopened.emulateMedia({ colorScheme: 'light' });
   }
   await expect(onboardingPreset).toBeFocused();
-  await expect(reopened.locator('#onboarding-back')).toBeVisible();
+  await expect(reopened.locator('#onboarding-back')).toBeHidden();
   await expect(reopened.locator('#onboarding-open-key-page')).toBeVisible();
   await expect(reopened.locator('#onboarding-open-key-page')).toHaveAttribute(
     'data-key-url',
@@ -179,9 +181,9 @@ test('keeps advanced options collapsed until requested', async ({}, testInfo) =>
   if (process.env.PI_VISUAL_QA) {
     await reopened.screenshot({ path: testInfo.outputPath('onboarding-key-360-light.png') });
   }
-  await reopened.locator('#onboarding-back').click();
-  await expect(reopened.locator('[name="onboarding-purpose-choice"]').first()).toBeFocused();
-  await reopened.locator('#onboarding-next').click();
+  await reopened.locator('#onboarding-purpose > summary').click();
+  await expect(reopened.locator('[name="onboarding-purpose-choice"]').first()).toBeVisible();
+  await reopened.locator('#onboarding-purpose > summary').click();
   await onboardingPreset.selectOption('custom');
   await expect(reopened.locator('#onboarding-base-url-field')).toBeVisible();
   await expect(reopened.locator('#onboarding-base-url')).toHaveValue(initialOnboardingBase);
@@ -193,6 +195,15 @@ test('keeps advanced options collapsed until requested', async ({}, testInfo) =>
   await reopened.locator('#onboarding-next').click();
   await expect(reopened.locator('#onboarding-model')).toBeFocused();
   await expect(reopened.locator('#onboarding-model')).toHaveValue('e2e-model');
+  await reopened.locator('#onboarding-model').fill('personal-model-id');
+  await reopened.locator('#onboarding-back').click();
+  await expect(onboardingPreset).toBeFocused();
+  await expect(reopened.locator('#onboarding-api-key')).toHaveValue('e2e-onboarding-key');
+  await reopened.locator('#onboarding-next').click();
+  await expect(reopened.locator('#onboarding-model')).toBeFocused();
+  await expect(reopened.locator('#onboarding-model')).toHaveValue('personal-model-id');
+  await reopened.locator('#onboarding-model').fill('e2e-model');
+  await expect(reopened.locator('#onboarding-model-panel')).toBeVisible();
   await expect(reopened.locator('#onboarding-model-list option')).toHaveCount(2);
   await expect(reopened.locator('#onboarding-status')).toBeEmpty();
   if (process.env.PI_VISUAL_QA) {
@@ -338,7 +349,7 @@ test('keeps the text API active while a second profile is configured for PDF ima
 test('uses and remembers a visual-capable active API on the first image translation', async () => {
   const extensionPage = await context.newPage();
   await extensionPage.goto(`chrome-extension://${extensionId}/options.html`);
-  const response = await extensionPage.evaluate(async () => {
+  const initialRevision = await extensionPage.evaluate(async () => {
     const extensionChrome = (
       globalThis as typeof globalThis & { chrome: TestChromeApi }
     ).chrome;
@@ -366,41 +377,81 @@ test('uses and remembers a visual-capable active API on the first image translat
       await new Promise((resolve) => window.setTimeout(resolve, 10));
       if (attempt === 79) throw new Error('Configuration revision was not applied.');
     }
-    const canvas = document.createElement('canvas');
-    canvas.width = 16;
-    canvas.height = 16;
-    const context = canvas.getContext('2d');
-    if (!context) throw new Error('Canvas context unavailable');
-    context.fillStyle = '#fff';
-    context.fillRect(0, 0, 16, 16);
-    context.fillStyle = '#111';
-    context.fillRect(3, 3, 10, 10);
-    return extensionChrome.runtime.sendMessage({
-      type: 'TRANSLATE_IMAGE_REGION',
-      payload: {
-        requestId: crypto.randomUUID(),
-        imageDataUrl: canvas.toDataURL('image/png'),
-        imageWidth: 16,
-        imageHeight: 16,
-        pageUrl: 'https://www.overleaf.com/project/auto-vision-e2e',
-        targetLanguage: '简体中文',
-        sourceLanguage: 'auto',
-        style: 'academic',
-      },
+    return configurationRevision;
+  });
+
+  // Remembering the *same* provider must not interrupt a different lookup or
+  // rebuild another reader's setup while the user is editing the page range.
+  const lookup = await context.newPage();
+  const reader = await context.newPage();
+  try {
+    await reader.goto(`chrome-extension://${extensionId}/pdf.html`);
+    await reader.locator('#file-input').setInputFiles({
+      name: 'pending-range.pdf', mimeType: 'application/pdf', buffer: createTextPdf('A draft must survive a successful selection.'),
     });
-  }) as { ok?: boolean };
-  expect(response.ok).toBe(true);
-  await expect.poll(() => extensionPage.evaluate(async () => {
-    const extensionChrome = (
-      globalThis as typeof globalThis & { chrome: TestChromeApi }
-    ).chrome;
-    const stored = await extensionChrome.storage.local.get('extensionSettings');
-    return {
-      profileId: stored.extensionSettings?.visionApiProfileId,
-      model: stored.extensionSettings?.visionModel,
-    };
-  })).toEqual({ profileId: 'default', model: 'e2e-model' });
-  await extensionPage.close();
+    await reader.locator('#translate-document').click();
+    await openPdfTranslationOptions(reader);
+    await reader.locator('#pdf-document-translation-range').selectOption('custom');
+    const draft = reader.locator('#pdf-document-translation-custom-pages');
+    await draft.fill('1,');
+    await lookup.goto(`chrome-extension://${extensionId}/popup.html`);
+    mockControl.holdNextInteractiveRequest = true;
+    mockControl.heldInteractiveRequestGate = new Promise(resolve => { mockControl.releaseHeldInteractiveRequest = resolve; });
+    const input = lookup.locator('#quick-lookup-input');
+    await input.fill('Bilingual reading should preserve the original article.');
+    await input.press('Enter');
+    await expect.poll(() => mockControl.holdNextInteractiveRequest).toBe(false);
+    const response = await extensionPage.evaluate(async () => {
+      const extensionChrome = (globalThis as typeof globalThis & { chrome: TestChromeApi }).chrome;
+      const canvas = document.createElement('canvas');
+      canvas.width = 16;
+      canvas.height = 16;
+      const context = canvas.getContext('2d');
+      if (!context) throw new Error('Canvas context unavailable');
+      context.fillStyle = '#fff';
+      context.fillRect(0, 0, 16, 16);
+      context.fillStyle = '#111';
+      context.fillRect(3, 3, 10, 10);
+      return extensionChrome.runtime.sendMessage({
+        type: 'TRANSLATE_IMAGE_REGION',
+        payload: {
+          requestId: crypto.randomUUID(),
+          imageDataUrl: canvas.toDataURL('image/png'),
+          imageWidth: 16,
+          imageHeight: 16,
+          pageUrl: 'https://www.overleaf.com/project/auto-vision-e2e',
+          targetLanguage: '简体中文',
+          sourceLanguage: 'auto',
+          style: 'academic',
+        },
+      });
+    }) as { ok?: boolean };
+    expect(response.ok).toBe(true);
+    await expect.poll(() => extensionPage.evaluate(async () => {
+      const extensionChrome = (
+        globalThis as typeof globalThis & { chrome: TestChromeApi }
+      ).chrome;
+      const stored = await extensionChrome.storage.local.get('extensionSettings');
+      return {
+        profileId: stored.extensionSettings?.visionApiProfileId,
+        model: stored.extensionSettings?.visionModel,
+      };
+    })).toEqual({ profileId: 'default', model: 'e2e-model' });
+    const revision = await extensionPage.evaluate(async () => {
+      const api = (globalThis as typeof globalThis & { chrome: TestChromeApi }).chrome;
+      return (await api.storage.local.get('configurationRevision')).configurationRevision;
+    });
+    expect(revision?.id).not.toBe(initialRevision);
+    expect.soft(revision?.invalidatesTranslationState).toBe(false);
+    mockControl.releaseHeldInteractiveRequest?.();
+    const result = lookup.locator('#quick-lookup-result');
+    await expect(result.locator('.pi-quick-lookup-body, .pi-quick-lookup-error')).toBeVisible();
+    await expect.soft(result.locator('.pi-quick-lookup-error')).toHaveCount(0);
+    await expect(draft).toHaveValue('1,');
+  } finally {
+    mockControl.releaseHeldInteractiveRequest?.();
+    await Promise.all([reader.close(), lookup.close(), extensionPage.close()]);
+  }
 });
 
 test('persists and undoes a native PDF correction through the real background session', async ({}, testInfo) => {

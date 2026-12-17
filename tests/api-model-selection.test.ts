@@ -12,8 +12,11 @@ describe('API model recommendation', () => {
     for (const [id, family] of [
       ['openai/gpt-6-astra', 'gpt'], ['o3', 'gpt'], ['anthropic/claude-opus-5-5', 'claude'],
       ['google/gemini-3.8-flash', 'gemini'], ['qwen3.8-max', 'qwen'],
-      ['vanchin/deepseek-v4-pro', 'deepseek'], ['moonshot-v1', 'kimi'],
-      ['ZHIPU/GLM-5.3', 'glm'], ['MiniMax-M3', 'minimax'], ['new-provider/model-a', 'other'],
+      ['qwq-plus', 'qwen'], ['qvq-max', 'qwen'],
+      ['vanchin/deepseek-v4-pro', 'deepseek'], ['deepseek-r1-distill-qwen-32b', 'deepseek'],
+      ['moonshot-v1', 'kimi'],
+      ['ZHIPU/GLM-5.3', 'glm'], ['MiniMax-M3', 'minimax'], ['abab6.5s-chat', 'minimax'],
+      ['new-provider/model-a', 'other'],
     ]) expect(modelFamily(id!)).toBe(family);
     expect(translationModelChoices([' qwen3.8-max ', 'qwen3.8-max', 'new-provider/model-a']))
       .toEqual(['qwen3.8-max', 'new-provider/model-a']);

@@ -68,6 +68,40 @@ describe('recent reading without translation',()=>{
     await savePdfReadingState(`pdf-content:${fingerprint}`,{...state,updatedAt:201},{title:'Saved translation'});expect(stored[RECENT_PDF_DOCUMENTS_KEY][id].pageCount).toBe(4);
     expect(stored.savedWork).toEqual(snapshot.savedWork);expect(JSON.stringify(stored[RECENT_PDF_DOCUMENTS_KEY])).not.toContain(fingerprint);
   });
+  it('keeps the original file and source view when only the library translation is open', async () => {
+    const identity = `pdf-content:${fingerprint}`;
+    const id = await pdfReadingStateId(identity);
+    const original = {...state, rotation: 90 as const, sidebarExpanded: true, fitPage: true as const};
+    await savePdfReadingState(identity, original, {title:'Source paper.pdf', pageCount:9}, true);
+    const translation = {mode:'reading' as const, signature:'block-a1', pageNumber:8, offsetRatio:.4};
+    const cached = {...state, pageNumber:1, pageRatio:0, zoomLevel:1, updatedAt:300, translation};
+    await savePdfReadingState(identity, cached, {title:'First line of the translated abstract'});
+    expect(stored[RECENT_PDF_DOCUMENTS_KEY][id]).toEqual({title:'Source paper.pdf', pageCount:9, updatedAt:300});
+    expect(stored[PDF_READING_STATES_KEY][id]).toEqual({...original, updatedAt:300, translation});
+    const snapshot = structuredClone(stored);
+    await savePdfReadingState(identity, {...cached, updatedAt:250}, {title:'Stale title'});
+    expect(stored).toEqual(snapshot);
+    await savePdfReadingState(identity, {...state, pageNumber:4, updatedAt:400}, {title:'Renamed.pdf', pageCount:9}, true);
+    expect(stored[RECENT_PDF_DOCUMENTS_KEY][id].title).toBe('Renamed.pdf');
+    expect(stored[PDF_READING_STATES_KEY][id].pageNumber).toBe(4);
+  });
+
+  it('uses the translated page until there is a source view and never reverts a newer original window', async () => {
+    const identity = `pdf-content:${fingerprint}`;
+    const id = await pdfReadingStateId(identity);
+    const translation = {mode:'reading' as const, signature:'block-b', pageNumber:6, offsetRatio:.2};
+    const cached = {...state, pageNumber:1, pageRatio:0, translation};
+    await savePdfReadingState(identity, cached, {title:'Saved translation'});
+    expect(stored[PDF_READING_STATES_KEY][id]).toMatchObject({pageNumber:6, translation});
+    expect(stored[RECENT_PDF_DOCUMENTS_KEY][id]).toEqual({title:'Saved translation', updatedAt:200});
+    await Promise.all([
+      savePdfReadingState(identity, {...state, updatedAt:301}, {title:'Actual paper.pdf', pageCount:8}, true),
+      savePdfReadingState(identity, {...cached, updatedAt:302}, {title:'Temporary caption'}),
+    ]);
+    expect(stored[PDF_READING_STATES_KEY][id]).toEqual({...state, translation, updatedAt:302});
+    expect(stored[RECENT_PDF_DOCUMENTS_KEY][id]).toEqual({title:'Actual paper.pdf', pageCount:8, updatedAt:302});
+  });
+
   it('lists existing note-only PDFs read-only and leaves unidentifiable old positions intact',async()=>{
     const id=await pdfReadingStateId(`pdf-content:${fingerprint}`);
     stored[PDF_READING_ANNOTATIONS_KEY]={[id]:{updatedAt:150,annotations:[{id:'note',kind:'highlight',anchor:{kind:'text-quote',pageNumber:2,sourceText:'Original source',prefix:'',suffix:''},sourceTitle:'Existing note paper',note:'Manual note',createdAt:1,updatedAt:150}]}};

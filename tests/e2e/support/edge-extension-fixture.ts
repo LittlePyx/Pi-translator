@@ -1,3 +1,4 @@
+import { offlineBrowserArgs } from './offline-network';
 import {
   expect,
   test,
@@ -24,8 +25,9 @@ export const MEDIAWIKI_MATH_FIXTURE_URL =
   'https://www.overleaf.com/pi-translator-mediawiki-math-e2e';
 
 export const TARGET_E2E_BROWSER = process.env.PI_E2E_BROWSER?.trim().toLowerCase() === 'chrome' ? 'chrome' : 'edge';
+// The lightweight headless shell does not start MV3 extension workers.
 export const BROWSER_EXECUTABLE = TARGET_E2E_BROWSER === 'chrome'
-  ? (process.env.PI_E2E_CHROME_EXECUTABLE || undefined)
+  ? (process.env.PI_E2E_CHROME_EXECUTABLE || chromium.executablePath())
   : EDGE_EXECUTABLE;
 export let context: BrowserContext;
 export let page: Page;
@@ -359,7 +361,9 @@ export function createCaptionedTableAndTextPdf(
   return Buffer.from(body);
 }
 
-export function createTwoPageTextPdf(firstText: string, secondText: string): Buffer {
+export function createTwoPageTextPdf(
+  firstText: string, secondText: string, citationNames: readonly string[] = [],
+): Buffer {
   const content = (text: string) => {
     const escaped = text.replaceAll('\\', '\\\\').replaceAll('(', '\\(').replaceAll(')', '\\)');
     return `BT\n/F1 18 Tf\n72 720 Td\n(${escaped}) Tj\nET`;
@@ -375,6 +379,15 @@ export function createTwoPageTextPdf(firstText: string, secondText: string): Buf
     `<< /Length ${Buffer.byteLength(firstStream)} >>\nstream\n${firstStream}\nendstream`,
     `<< /Length ${Buffer.byteLength(secondStream)} >>\nstream\n${secondStream}\nendstream`,
   ];
+  if (citationNames.length) {
+    const destinations = citationNames.map((name, i) => `/${name} [4 0 R /XYZ 72 ${720 - 20 * i} null]`);
+    const references = citationNames.map(name => {
+      objects.push(`<< /Type /Annot /Subtype /Link /Rect [163 716 292 734] /Dest /${name} >>`);
+      return `${objects.length} 0 R`;
+    });
+    objects[0] = `<< /Type /Catalog /Pages 2 0 R /Dests << ${destinations.join(' ')} >> >>`;
+    objects[2] = objects[2]!.replace(' /Contents', ` /Annots [${references.join(' ')}] /Contents`);
+  }
   let body = '%PDF-1.4\n';
   const offsets = [0];
   objects.forEach((object, index) => {
@@ -391,6 +404,7 @@ export function createTwoPageTextPdf(firstText: string, secondText: string): Buf
 
 export function createMultiPageTextPdf(
   pages: Array<{ text: string; width?: number; height?: number; top?: number }>,
+  internalLink?: { fromPage: number; toPage: number; name: string; targetTop: number },
 ): Buffer {
   const pageCount = pages.length;
   const fontObject = 3 + pageCount;
@@ -398,7 +412,11 @@ export function createMultiPageTextPdf(
   const pageObjects = pages.map((page, index) => {
     const width = page.width ?? 612;
     const height = page.height ?? 792;
-    return `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${width} ${height}] /Resources << /Font << /F1 ${fontObject} 0 R >> >> /Contents ${firstContentObject + index} 0 R >>`;
+    const baseline = height - (page.top ?? 72);
+    const link = internalLink?.fromPage === index + 1
+      ? ` /Annots [<< /Type /Annot /Subtype /Link /Rect [72 ${baseline - 2} 165 ${baseline + 17}] /Dest (${internalLink.name}) >>]`
+      : '';
+    return `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${width} ${height}] /Resources << /Font << /F1 ${fontObject} 0 R >> >> /Contents ${firstContentObject + index} 0 R${link} >>`;
   });
   const streams = pages.map((page) => {
     const escaped = page.text.replaceAll('\\', '\\\\').replaceAll('(', '\\(').replaceAll(')', '\\)');
@@ -406,8 +424,11 @@ export function createMultiPageTextPdf(
     return `<< /Length ${Buffer.byteLength(stream)} >>\nstream\n${stream}\nendstream`;
   });
   const kids = pages.map((_, index) => `${3 + index} 0 R`).join(' ');
+  const names = internalLink
+    ? ` /Names << /Dests << /Names [(${internalLink.name}) [${2 + internalLink.toPage} 0 R /XYZ 72 ${(pages[internalLink.toPage-1]?.height ?? 792) - internalLink.targetTop} null]] >> >>`
+    : '';
   const objects = [
-    '<< /Type /Catalog /Pages 2 0 R >>',
+    `<< /Type /Catalog /Pages 2 0 R${names} >>`,
     `<< /Type /Pages /Kids [${kids}] /Count ${pageCount} >>`,
     ...pageObjects,
     '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
@@ -692,7 +713,8 @@ export async function setStoredSidebarMode(mode: 'floating' | 'browser'): Promis
   }
 }
 
-export function installEdgeExtensionHooks(): void {
+export function installEdgeExtensionHooks({ offline = false }: { offline?: boolean } = {}): void {
+  const localOnly = offline || process.env.PI_E2E_OFFLINE === '1';
   test.beforeAll(async () => {
     resetMockControl();
     textRequests.length = 0;
@@ -707,20 +729,29 @@ export function installEdgeExtensionHooks(): void {
     locale: process.env.PI_E2E_LOCALE ?? 'zh-CN',
     headless: process.env.PI_E2E_HEADLESS === '1',
     args: [
+      ...(localOnly ? offlineBrowserArgs : []),
       `--disable-extensions-except=${extensionPath}`,
       `--load-extension=${extensionPath}`,
       '--no-first-run',
       '--no-default-browser-check',
     ],
   });
+  if (localOnly) {
+    // Later per-test handlers take precedence over this fallback.
+    await context.route(/^https?:\/\//u, route => {
+      const host = new URL(route.request().url()).hostname;
+      return ['127.0.0.1','localhost','[::1]'].includes(host) ? route.continue() : route.abort('blockedbyclient');
+    });
+  }
   let serviceWorker = context.serviceWorkers()[0];
   if (!serviceWorker) {
     serviceWorker = await context.waitForEvent('serviceworker');
   }
   extensionId = new URL(serviceWorker.url()).host;
-  await serviceWorker.evaluate(async () => {
+  const setTestLanguage = async () => {
     await (globalThis as any).chrome.storage.local.set({ uiLanguagePreference: 'zh-CN' });
-  });
+  };
+  if (TARGET_E2E_BROWSER === 'edge') await serviceWorker.evaluate(setTestLanguage);
 
   const bootstrapPages = context.pages();
   const bootstrapPage = bootstrapPages[0] ?? await context.newPage();
@@ -738,6 +769,15 @@ export function installEdgeExtensionHooks(): void {
     await bootstrapPage.waitForLoadState('domcontentloaded');
   }
   await expect(bootstrapPage.locator('#api-profile option')).not.toHaveCount(0);
+  if (TARGET_E2E_BROWSER === 'chrome') {
+    // Chromium can open the installed page before the worker's evaluation
+    // channel is ready. Use that real extension page for the same local seed.
+    await bootstrapPage.evaluate(setTestLanguage);
+    if (await bootstrapPage.locator('html').getAttribute('lang') !== 'zh-CN') {
+      await bootstrapPage.reload();
+      await expect(bootstrapPage.locator('#api-profile option')).not.toHaveCount(0);
+    }
+  }
   const onboarding = bootstrapPage.locator('#onboarding-dialog');
   // This is a fresh profile. Wait for onboarding and its asynchronous settings
   // write to finish before seeding the test configuration into the same store.
@@ -982,7 +1022,14 @@ export function installEdgeExtensionHooks(): void {
               recognizedText: 'Automatically recognized image text.',
               uncertainSpans: [],
             } : documentBatchResponse ? documentBatchResponse
-            : isTranslationRevision ? {
+            : requestedText.includes('本文提出了一种自适应') && requestedText.includes('用于最小化') ? {
+              translation: serializedBody.includes('to ja.')
+                ? '誤差を最小化します。' + requiredPlaceholderTokens.join(' ')
+                : 'We propose an adaptive method to minimize the error. ' + requiredPlaceholderTokens.join(' '),
+              detectedLanguage: 'zh',
+              warnings: [],
+              segments: [],
+            } : isTranslationRevision ? {
               translation: '经用户调整后，更忠实地保留原文限定条件。',
               detectedLanguage: 'en',
               warnings: [],

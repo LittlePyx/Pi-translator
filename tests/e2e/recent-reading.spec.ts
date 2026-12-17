@@ -98,6 +98,23 @@ test('merges recent reading with a retained translation and keeps formulas, corr
     await worker().evaluate(async({recentKey,stateKey,noteKey,retainedKey,id,record,note})=>{await(globalThis as any).chrome.storage.local.set({[recentKey]:{[id]:{title:'Original source file.pdf',pageCount:2,updatedAt:10}},[stateKey]:{[id]:{pageNumber:2,pageRatio:.2,zoomLevel:1,fitWidth:false,sidebarExpanded:false,updatedAt:10}},[noteKey]:{[id]:{annotations:[note],updatedAt:2}},[retainedKey]:[record]})},{recentKey,stateKey,noteKey,retainedKey,id,record,note});
     await options.goto(`chrome-extension://${extensionId}/options.html#storage`);await expect(options.locator('#retained-document-library > .library-entry')).toHaveCount(2);await expect(options.locator('[data-recent-id]')).toHaveCount(0);const row=options.locator('#retained-document-library > .library-entry[data-library-id]');await expect(row).toHaveCount(1);await row.locator('.library-select').click();await expect(options.locator('#library-detail')).toContainText('可直接阅读译文');await expect(options.locator('#library-detail')).toContainText('上次第 2 页');await expect(options.locator('#library-detail')).toContainText('1 条批注');
     const opening=options.waitForEvent('popup');await row.locator('.library-open').click();reader=await opening;await expect(reader.locator('#pdf-document-translation')).toHaveAttribute('data-phase','complete');await expect(reader.locator('[data-translation-block]')).toContainText('Manual corrected translation');await expect(reader.locator('math')).toHaveCount(1);expect((await stored())[retainedKey]).toEqual([record]);
+    // A cached reader writes its paragraph asynchronously. Searching before the
+    // worker has committed the anchor can pass even if that write loses the filename.
+    await expect.poll(async () => (await stored())[stateKey]?.[id]?.translation?.signature).toBe(sig);
+    const persisted = await stored();
+    expect(persisted[recentKey][id]).toMatchObject({title:'Original source file.pdf', pageCount:2});
+    expect(persisted[stateKey][id]).toMatchObject({pageNumber:2, pageRatio:.2, zoomLevel:1, translation:{pageNumber:2, signature:sig}});
+    expect(persisted[noteKey][id].annotations).toEqual([note]);
+    expect(persisted[retainedKey]).toEqual([record]);
+    await options.locator('#retained-library-search').fill('Original source file');
+    await expect(options.locator('.library-open')).toHaveCount(1);
+    // Source and translated pages can differ. This row opens the translated paragraph.
+    await worker().evaluate(async ({stateKey, id, state}) => {
+      await (globalThis as any).chrome.storage.local.set({[stateKey]:{[id]:{...state, pageNumber:1}}});
+    }, {stateKey, id, state:persisted[stateKey][id]});
+    await options.reload();
+    await expect(options.locator('#retained-document-library > .library-entry[data-library-id]')).toHaveCount(1);
+    await expect(options.locator('[data-library-id] .library-access')).toContainText('上次第 2 页');
     await options.locator('#retained-library-search').fill('Original source file');await expect(options.locator('.library-open')).toHaveCount(1);expect(textRequests.length+visionRequests.length).toBe(calls);await reader.screenshot({path:info.outputPath('retained-translation-unchanged.png')});
   }finally{await reader?.close();await options.close();await restore()}
 });

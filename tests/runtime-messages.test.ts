@@ -441,6 +441,14 @@ describe('runtime message guard', () => {
 
   it('validates correction receipts including their scope and term rollback', () => {
     expect(isTranslationCorrectionReceipt(correctionReceipt())).toBe(true);
+    const previousLookup = {
+      documentId: 'doc-test', source:'kernel', target:'核函数', targetLanguage:'zh-CN', sourceLanguage:'en',
+    };
+    expect(isTranslationCorrectionReceipt({...correctionReceipt(), previousLookup})).toBe(true);
+    expect(isTranslationCorrectionReceipt({...correctionReceipt(), scope:'current', previousLookup})).toBe(false);
+    for (const patch of [{source:''}, {target:'x'.repeat(121)}, {sourceLanguage: []}, {targetLanguage:'unknown'}]) {
+      expect(isTranslationCorrectionReceipt({...correctionReceipt(), previousLookup:{...previousLookup,...patch}})).toBe(false);
+    }
     expect(isTranslationCorrectionReceipt({
       ...correctionReceipt(),
       documentTermChange: {
@@ -636,6 +644,16 @@ describe('runtime message guard', () => {
 
   it('accepts a top-frame PDF preview source query', () => {
     expect(isRuntimeMessage({ type: 'GET_ACTIVE_PDF_SOURCE' })).toBe(true);
+  });
+
+  it('allows only the vocabulary book and opaque references to leave a word card', () => {
+    const open=(vocabulary:unknown, extra={}) => isRuntimeMessage({
+      type:'OPEN_OPTIONS_PAGE', payload:{focus:'storage',vocabulary,...extra},
+    });
+    for (const value of ['book', 'ab'.repeat(32), 'e36ad241-7bd1-435d-be57-67322e5ce5ae']) expect(open(value)).toBe(true);
+    for (const value of ['reader', 'https://example.org/notes', 'book?text=private', '', 1]) expect(open(value)).toBe(false);
+    expect(open('book',{word:'reader'})).toBe(false);
+    expect(open('book',{focus:'api'})).toBe(false);
   });
 
   it('accepts the settings recovery lifecycle messages', () => {

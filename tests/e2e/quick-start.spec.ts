@@ -11,7 +11,7 @@ test('offers optional enhancement after setup without sending an image', async (
     await options.addInitScript(() => { (globalThis as any).chrome.permissions.request = async () => true; });
     await options.setViewportSize({width:360,height:640});
     await options.goto(`chrome-extension://${extensionId}/options.html`);
-    await options.locator('#onboarding-next').click();
+    await expect(options.locator('#onboarding-api-key')).toBeVisible();
     await options.locator('#onboarding-preset').selectOption('custom');
     await options.locator('#onboarding-api-key').fill('isolated-test-key');
     await options.locator('#onboarding-base-url').fill('https://www.overleaf.com/pi-translator-e2e-api');
@@ -48,8 +48,16 @@ for (const testFirst of [false, true]) test(`quick start ${testFirst ? 'tests ex
     await options.goto(`chrome-extension://${extensionId}/options.html`);
     const dialog = options.locator('#onboarding-dialog');
     await expect(dialog).toBeVisible();
+    await expect(options.locator('#onboarding-preset')).toBeVisible();
+    await expect(options.locator('#onboarding-api-key')).toBeVisible();
+    await expect(options.locator('#onboarding-back')).toBeHidden();
+    await expect(options.locator('#onboarding-model')).toBeHidden();
+    await expect(options.locator('#onboarding-purpose')).not.toHaveAttribute('open', '');
+    await expect(options.locator('[name="onboarding-purpose-choice"][value="research"]')).toBeHidden();
+    await expect(options.locator('#onboarding-next')).toHaveText('连接并读取模型');
+    await dialog.screenshot({path: info.outputPath('first-api.png')});
+    await options.locator('#onboarding-purpose > summary').click();
     await expect(options.locator('[name="onboarding-purpose-choice"][value="research"]')).toBeVisible();
-    await expect(options.locator('#onboarding-preset')).toBeHidden();
     await options.locator('[name="onboarding-purpose-choice"][value="research"]').check();
     await options.locator('#onboarding-research-field').fill('统计学');
     await dialog.screenshot({path: info.outputPath('purpose.png')});
@@ -60,7 +68,7 @@ for (const testFirst of [false, true]) test(`quick start ${testFirst ? 'tests ex
     await dialog.screenshot({path: info.outputPath('purpose-dark.png')});
     expect(await options.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(1);
     await options.emulateMedia({colorScheme: 'light'});
-    await options.locator('#onboarding-next').click();
+    await options.locator('#onboarding-purpose > summary').click();
     await options.locator('#onboarding-preset').selectOption('custom');
     await options.locator('#onboarding-api-key').fill('isolated-test-key');
     await options.locator('#onboarding-base-url').fill('https://www.overleaf.com/pi-translator-e2e-api');
@@ -100,7 +108,7 @@ test('can save a manually entered model when model discovery is offline', async 
         : send(message, ...args);
     });
     await options.goto(`chrome-extension://${extensionId}/options.html`);
-    await options.locator('#onboarding-next').click();
+    await expect(options.locator('#onboarding-api-key')).toBeVisible();
     await options.locator('#onboarding-preset').selectOption('custom');
     await options.locator('#onboarding-base-url').fill('https://example.invalid/v1');
     await options.locator('#onboarding-api-key').fill('offline-test-key');
@@ -131,7 +139,7 @@ test('pairs formula and image region translation in one step for multimodal mode
         : send(message, ...args);
     });
     await options.goto(`chrome-extension://${extensionId}/options.html`);
-    await options.locator('#onboarding-next').click();
+    await expect(options.locator('#onboarding-api-key')).toBeVisible();
     await options.locator('#onboarding-preset').selectOption('custom');
     await options.locator('#onboarding-base-url').fill('https://www.overleaf.com/pi-translator-e2e-api');
     await options.locator('#onboarding-api-key').fill('multimodal-pair-key');

@@ -8,8 +8,8 @@ import {pdfDocumentTranslationSessionDocumentKey,pdfDocumentTranslationSessionBl
 installEdgeExtensionHooks();
 const memoryKey='documentTranslationMemoryV1';
 async function preserve(){const w=context.serviceWorkers()[0]!,saved=await w.evaluate(async()=>{const s=(globalThis as any).chrome.storage;return{local:await s.local.get(null),session:await s.session.get(null)}});return()=>w.evaluate(async saved=>{const s=(globalThis as any).chrome.storage;await s.local.clear();await s.session.clear();await s.local.set(saved.local);await s.session.set(saved.session)},saved)}
-function paper(name:string,manual=false){
- const texts=['The kernel describes the sample.','The calibration describes observations.'],buffer=createTwoPageTextPdf(...texts as [string,string]);
+function paper(name:string,manual=false,texts:[string,string]=['The kernel describes the sample.','The calibration describes observations.']){
+ const buffer=createTwoPageTextPdf(...texts);
  const signatures=texts.map((text,i)=>pdfDocumentTranslationSessionBlockSignature(i+1,text,0));
  const formula=parseFormulaDocument({recognizedText:'{{m1}}',translation:'演示文本：内核描述样本 {{m1}}。',formulas:[{id:'m1',latex:'x=y',display:false}]});
  const record={documentKey:pdfDocumentTranslationSessionDocumentKey(name),targetLanguage:'zh-CN',sourceLanguage:'auto',style:'academic',contentMode:'auto',activity:'complete',updatedAt:Date.now(),behaviorKey:pdfDocumentTranslationSessionBehaviorKey('old'),sourceFingerprint:createHash('sha256').update(buffer).digest('hex'),documentSignatures:signatures,scopeSignatures:signatures,preservedSignatures:[],blocks:[{signature:signatures[0],pageNumber:1,translatedText:formula.translationTemplate,formulaDocument:formula,revisions:[{id:'revision-demo',createdAt:1,reason:'correction',translatedText:'旧历史译文'}]},{signature:signatures[1],pageNumber:2,translatedText:'人工修正的校准说明。',...(manual?{manualCorrection:true}:{})}]};
@@ -17,6 +17,104 @@ function paper(name:string,manual=false){
 }
 async function open(reader:Page,p:ReturnType<typeof paper>){const id=JSON.stringify(['pdf',p.record.documentKey,'zh-CN','auto','academic','auto']);await reader.goto(`chrome-extension://${extensionId}/pdf.html?restore=${encodeURIComponent(id)}`);await reader.locator('#file-input').setInputFiles(p.file??{name:p.name,mimeType:'application/pdf',buffer:p.buffer});await expect(reader.locator('.pdf-page[data-page-number="1"]')).toHaveAttribute('data-rendered','ready',{timeout:30000});await expect(reader.locator('#pdf-document-translation')).toHaveAttribute('data-phase','complete');await reader.locator('#pdf-document-translation-copy-menu > summary').click();await reader.locator('#pdf-document-terms').click()}
 async function add(reader:Page,source:string,target:string){const manage=reader.locator('#pdf-terms-manage');if(!await manage.evaluate((e:HTMLDetailsElement)=>e.open))await manage.locator('summary').first().click();await reader.locator('#pdf-term-source').fill(source);await reader.locator('#pdf-term-target').fill(target);await reader.locator('#pdf-terms-add button').click();await expect(reader.locator('#pdf-term-source')).toHaveValue('')}
+
+test('shared project suggests only relevant PDF terms and rechecks the project without losing a draft',async({},info)=>{
+  test.setTimeout(90000);
+  const restore=await preserve(),worker=context.serviceWorkers()[0]!,reader=await context.newPage();
+  const src=paper('Kernel Methods.pdf');
+  const dest=paper('Conditional Models.pdf',true,[
+    'The kernel describes the sample in a new architecture.','The calibration describes observations here.',
+  ]);
+  const id=(doc:typeof src)=>JSON.stringify(['pdf',doc.record.documentKey,'zh-CN','auto','academic','auto']);
+  const changeMembership=async(shared:boolean,at:number)=>worker.evaluate(async ({first,second,shared,at})=>{
+    await (globalThis as any).chrome.storage.local.set({piLibraryProjectsV1:{
+      projects:{study:{name:'核方法',updatedAt:1}},
+      members:{[first]:{projects:shared?['study']:[],updatedAt:at},[second]:{projects:['study'],updatedAt:1}},
+    }});
+  },{first:id(src),second:id(dest),shared,at});
+  const readSaved=()=>worker.evaluate(async()=>{
+    const local=(globalThis as any).chrome.storage.local;
+    return local.get(['pdfDocumentTranslationRetainedV1','documentTranslationMemoryV1']);
+  });
+  try{
+    const calls=textRequests.length+visionRequests.length;
+    for(const doc of [src,dest]){doc.file=info.outputPath(doc.name);await writeFile(doc.file,doc.buffer);}
+    await worker.evaluate(async records=>{await (globalThis as any).chrome.storage.local.set({
+      pdfDocumentTranslationRetainedV1:records,documentTranslationMemoryV1:{},
+    })},[src.record,dest.record]);
+    await changeMembership(true,1);
+    await open(reader,src);
+    await add(reader,'kernel','核函数');
+    await add(reader,'calibration','标定');
+    await add(reader,'neural network','神经网络');
+    await reader.locator('#pdf-terms-close').click();
+    await open(reader,dest);
+    await add(reader,'calibration','本文校准');
+    const draft=reader.locator('#pdf-term-target');
+    await reader.locator('#pdf-term-source').fill('architecture');
+    await draft.fill('未保存的译法');
+    const before=await readSaved();
+    const source=reader.locator('#pdf-term-reuse-source'), rows=reader.locator('.pdf-term-reuse-row');
+    const confirm=reader.locator('#pdf-term-reuse-confirm'), apply=reader.locator('#pdf-term-reuse-apply');
+    const status=reader.locator('#pdf-term-reuse-status');
+    await reader.locator('#pdf-term-reuse > summary').click();
+    await expect(source).toHaveValue('project');
+    await expect(source.locator('option:checked')).toHaveText('同项目 · 本文用到 1 条');
+    await expect(rows).toHaveCount(1);
+    await expect(rows).toContainText('kernel → 核函数');
+    await expect(rows).toContainText(src.name);
+    await expect(rows).toContainText('第 1 页');
+    await expect(rows.locator('input')).not.toBeChecked();
+    await expect(confirm).toBeHidden();
+    await expect(apply).toBeHidden();
+    expect(await readSaved()).toEqual(before);
+    await rows.locator('input').check();
+    await expect(confirm).toBeVisible();
+    await expect(apply).toBeVisible();
+    await expect(apply).toBeDisabled();
+    await confirm.check();
+    for(const [width,colorScheme] of [[980,'light'],[360,'dark']] as const){
+      await reader.setViewportSize({width,height:860});
+      await reader.emulateMedia({colorScheme});
+      await rows.scrollIntoViewIfNeeded();
+      const dialog=reader.locator('#pdf-terms-dialog');
+      expect(await dialog.evaluate(el=>el.scrollWidth-el.clientWidth)).toBeLessThanOrEqual(1);
+      await dialog.screenshot({path:info.outputPath('project-'+colorScheme+'.png')});
+    }
+    await changeMembership(false,2);
+    await apply.click();
+    await expect(status).toContainText('项目归属已变化');
+    await expect(apply).toBeDisabled();
+    await expect(confirm).not.toBeChecked();
+    await expect(draft).toHaveValue('未保存的译法');
+    expect(await readSaved()).toEqual(before);
+    const refresh=reader.locator('#pdf-term-reuse-refresh');
+    await refresh.click();
+    await expect(rows).toHaveCount(3);
+    await expect(source.locator('option[value="project"]')).toHaveCount(0);
+    await changeMembership(true,3);
+    await refresh.click();
+    await expect(source).toHaveValue('project');
+    await expect(rows).toHaveCount(1);
+    await rows.locator('input').check();await confirm.check();
+    await apply.click();
+    await expect(status).toContainText('旧译文未改变');
+    await expect(source.locator('option:checked')).toHaveText('同项目 · 暂无新词条');
+    await expect(apply).toBeHidden();
+    await expect(confirm).toBeHidden();
+    await expect(rows).toHaveCount(0);
+    await expect(draft).toHaveValue('未保存的译法');
+    const after=await readSaved();
+    expect(after.pdfDocumentTranslationRetainedV1).toEqual(before.pdfDocumentTranslationRetainedV1);
+    const records=Object.values(after.documentTranslationMemoryV1) as any[];
+    const target=records.find(item=>item.confirmedTerms.some((term:any)=>term.target==='本文校准'));
+    expect(target.confirmedTerms).toHaveLength(2);
+    expect(target.confirmedTerms.find((term:any)=>term.source==='kernel').provenance).toMatchObject({
+      origin:{title:src.name},confirmed:{title:dest.name,targetLanguage:'zh-CN'},
+    });
+    expect(textRequests.length+visionRequests.length).toBe(calls);
+  }finally{await reader.close();await restore();}
+});
 
 test('explicitly reuses confirmed paper terms with provenance, preserves all old paragraphs and restores evidence from backup',async({},info)=>{
  test.setTimeout(120000);const restore=await preserve(),worker=context.serviceWorkers()[0]!,reader=await context.newPage(),options=await context.newPage();
@@ -60,7 +158,25 @@ test('rejects stale source choices without overwriting paper wording, and requir
  try{
   await worker.evaluate(async({record,key,term})=>{await(globalThis as any).chrome.storage.local.set({pdfDocumentTranslationRetainedV1:[record],[key]:{'doc-old':{schemaVersion:1,documentId:'doc-old',label:'历史论文',updatedAt:1,confirmedTerms:[term],candidateTerms:[{id:'candidate',source:'not confirmed',target:'不可复用',createdAt:1}],recentTranslations:[],dismissedTermKeys:[]}}})},{record:p.record,key:memoryKey,term});
   await open(reader,p);const before=await worker.evaluate(async()=>(await(globalThis as any).chrome.storage.local.get('pdfDocumentTranslationRetainedV1')).pdfDocumentTranslationRetainedV1[0]);const requests=textRequests.length+visionRequests.length;await reader.locator('#pdf-term-reuse > summary').click();const row=reader.locator('.pdf-term-reuse-row');await expect(row).toHaveCount(1);await expect(row).toContainText('未记录语言');await row.locator('input').check();await reader.locator('#pdf-term-reuse-confirm').check();
+  // Complete the adjacent glossary refresh before pressing Apply. The active
+  // paper did not change. The selected source still needs the commit-time check.
+  await reader.evaluate(()=>{
+    const scope=globalThis as any,runtime=scope.chrome.runtime,send=runtime.sendMessage;
+    const expected=new Set(['GET_DOCUMENT_MEMORY','GET_DOCUMENT_GLOSSARY']);
+    scope.reuseRefreshDone=false;
+    runtime.sendMessage=async(...args:any[])=>{
+      const reply=await send.apply(runtime,args);
+      if(expected.delete(args[0]?.type)&&!expected.size){
+        runtime.sendMessage=send;
+        requestAnimationFrame(()=>requestAnimationFrame(()=>{scope.reuseRefreshDone=true}));
+      }
+      return reply;
+    };
+  });
   await worker.evaluate(async key=>{const s=(globalThis as any).chrome.storage.local,m=(await s.get(key))[key];m['doc-old'].confirmedTerms[0].target='来源后来修改';m['doc-old'].confirmedTerms[0].updatedAt=2;await s.set({[key]:m})},memoryKey);
+  await expect.poll(()=>reader.evaluate(()=>(globalThis as any).reuseRefreshDone)).toBe(true);
+  await expect(reader.locator('#pdf-term-reuse-confirm')).toBeChecked();
+  await expect(reader.locator('#pdf-term-reuse-apply')).toBeEnabled();
   await reader.locator('#pdf-term-reuse-apply').click();await expect(reader.locator('#pdf-term-reuse-status')).toContainText('已变化');await expect(reader.locator('#pdf-term-reuse-confirm')).not.toBeChecked();
   await reader.locator('#pdf-term-reuse-refresh').click();await expect(row).toContainText('来源后来修改');await expect(reader.locator('#pdf-term-reuse-apply')).toBeDisabled();expect(textRequests.length+visionRequests.length).toBe(requests);
   const kept=await worker.evaluate(async()=>(await(globalThis as any).chrome.storage.local.get('pdfDocumentTranslationRetainedV1')).pdfDocumentTranslationRetainedV1[0]);expect(kept.blocks).toEqual(before.blocks);const memories=await worker.evaluate(async key=>(await(globalThis as any).chrome.storage.local.get(key))[key],memoryKey);expect(Object.keys(memories)).toEqual(['doc-old']);
@@ -187,4 +303,41 @@ test('keeps a PDF pinned scheme and unsaved term draft after accepting a field r
   await reader.bringToFront();await expect(choice).toHaveValue('statistics');await expect(reader.locator('#pdf-term-source')).toHaveValue('unsaved source');await expect(reader.locator('#pdf-term-target')).toHaveValue('保留的人工草稿');
   const after=await w.evaluate(async()=>await(globalThis as any).chrome.storage.local.get(null));expect((after.extensionSettings as any).activeGlossaryProfileId).toBe('energy');expect((after.extensionSettings as any).documentGlossaryProfiles).toEqual((before.extensionSettings as any).documentGlossaryProfiles);expect(after[memoryKey]).toEqual(before[memoryKey]);expect(after.pdfDocumentTranslationRetainedV1).toEqual(before.pdfDocumentTranslationRetainedV1);expect(textRequests.length+visionRequests.length).toBe(calls);
  }finally{await reader.close();await options.close();await restore()}
+});
+
+test('checks only uninterrupted phrase occurrences around PDF formulas and keeps a protected manual paragraph',async()=>{
+  const restore = await preserve();
+  const worker = context.serviceWorkers()[0]!;
+  const reader = await context.newPage();
+  const doc = paper('Term boundaries.pdf',true,[
+    'The neural $x$ network is a separate example.',
+    'A neural network describes the sample.',
+  ]);
+  const calls = textRequests.length + visionRequests.length;
+  const read = () => worker.evaluate(async () => {
+    const local = (globalThis as any).chrome.storage.local;
+    return (await local.get('pdfDocumentTranslationRetainedV1')).pdfDocumentTranslationRetainedV1;
+  });
+  try {
+    await worker.evaluate(async record=>{
+      await (globalThis as any).chrome.storage.local.set({
+        pdfDocumentTranslationRetainedV1:[record],documentTranslationMemoryV1:{},
+      });
+    },doc.record);
+    await open(reader,doc);
+    const before = await read();
+    await add(reader,'neural network','神经网络');
+    const candidates = reader.locator('#pdf-terms-candidate option');
+    await expect(candidates).toHaveCount(1);
+    await expect(candidates).toHaveText('第 2 页 · neural network · 已校订');
+    await expect(reader.locator('#pdf-terms-context')).toContainText('A neural network describes the sample.');
+    await expect(reader.locator('#pdf-terms-explanation')).toContainText('本段已人工校订');
+    await expect(reader.locator('#pdf-terms-apply')).toBeDisabled();
+    await expect(reader.locator('#pdf-terms-current')).toContainText('人工修正的校准说明。');
+    expect(await read()).toEqual(before);
+    expect(textRequests.length + visionRequests.length).toBe(calls);
+  } finally {
+    await reader.close();
+    await restore();
+  }
 });

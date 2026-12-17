@@ -141,7 +141,14 @@ test('uses one PDF recovery entry when both scheme and suggestion reads fail',as
  }finally{await reader.close()}
 }));
 test('captures alternate webpage bibliography without fetching metadata services',async()=>preserve(async()=>{
- await page.goto(OVERLEAF_FIXTURE_URL);await page.evaluate(()=>{for(const [name,content] of [['DC.Title','A local source title'],['DC.Creator','Doe, Jane'],['DC.Date.issued','2024-06-01'],['DC.Identifier','https://doi.org/10.1234/web-local']]){const node=document.createElement('meta');node.name=name!;node.content=content!;document.head.append(node)}});await selectElementText('#source');const overlay=page.locator('#tex-selection-translator-root');await overlay.locator('.trigger').click();await expect(overlay.locator('.body')).toBeVisible();const calls=textRequests.length+visionRequests.length;await overlay.getByRole('button',{name:'标记原文，悬停查看译文'}).click();await openTranslationMore(overlay);await overlay.getByRole('button',{name:/查看本文标记/}).click();await overlay.locator('.marker-note-more > summary').click();await overlay.getByRole('button',{name:'保存或取消保存这条网页摘录'}).click();await expect.poll(async()=>Object.values((await snapshot()).piWebExcerptsV1 as any).flat().length).toBe(1);const note=Object.values((await snapshot()).piWebExcerptsV1 as any).flat()[0] as any;expect(note.content).toMatchObject({sourceTitle:'A local source title',authors:'Doe, Jane',year:'2024',doi:'10.1234/web-local',sourceUrl:OVERLEAF_FIXTURE_URL});expect(textRequests.length+visionRequests.length).toBe(calls);
+ await page.goto(OVERLEAF_FIXTURE_URL);await page.evaluate(()=>{for(const [name,content] of [['DC.Title','A local source title'],['DC.Creator','Doe, Jane'],['DC.Date.issued','2024-06-01'],['DC.Identifier','https://doi.org/10.1234/web-local']]){const node=document.createElement('meta');node.name=name!;node.content=content!;document.head.append(node)}});await selectElementText('#source');const overlay=page.locator('#tex-selection-translator-root');await overlay.locator('.trigger').click();await expect(overlay.locator('.body')).toBeVisible();const calls=textRequests.length+visionRequests.length;await overlay.getByRole('button',{name:'标记原文，悬停查看译文'}).click();await openTranslationMore(overlay);await overlay.getByRole('button',{name:/查看本文标记/}).click();await overlay.locator('.marker-note-more > summary').click();await overlay.getByRole('button',{name:'保存或取消保存这条网页摘录'}).click();
+ // A first save creates this key asynchronously. Inspect the completed list,
+ // keeping the exact count and metadata checks even when the first read is early.
+ const excerpts=async()=>Object.values((await snapshot()).piWebExcerptsV1??{}).flat();
+ await expect.poll(excerpts).toHaveLength(1);
+ const [note]=await excerpts();
+ expect(note).toMatchObject({content:{sourceTitle:'A local source title',authors:'Doe, Jane',year:'2024',doi:'10.1234/web-local',sourceUrl:OVERLEAF_FIXTURE_URL}});
+ expect(textRequests.length+visionRequests.length).toBe(calls);
 }));
 test('prepares a mapped term inside the existing web correction and preserves its atomic undo',async({},info)=>preserve(async()=>{
  const originalViewport=page.viewportSize()!;

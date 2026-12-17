@@ -1,3 +1,4 @@
+import { offlineBrowserArgs } from './support/offline-network';
 import {test,expect,chromium,type BrowserContext} from '@playwright/test';
 import {mkdtemp,rm,readFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
@@ -13,7 +14,7 @@ test('keeps an optional original across Edge restart and removes only the copy w
   const fingerprint=createHash('sha256').update(pdf).digest('hex'),id=createHash('sha256').update(`pdf-content:${fingerprint}`).digest('hex').slice(0,32);
   let context:BrowserContext|undefined;const providerAttempts:string[]=[];
   const launch=async()=>{
-    context=await chromium.launchPersistentContext(profile,{executablePath:'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',headless:process.env.PI_E2E_HEADLESS==='1',viewport:{width:1150,height:900},args:[`--disable-extensions-except=${extension}`,`--load-extension=${extension}`,'--no-first-run','--no-default-browser-check']});
+    context=await chromium.launchPersistentContext(profile,{executablePath:'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',headless:process.env.PI_E2E_HEADLESS==='1',viewport:{width:1150,height:900},args:[...offlineBrowserArgs, `--disable-extensions-except=${extension}`,`--load-extension=${extension}`,'--no-first-run','--no-default-browser-check']});
     context.setDefaultTimeout(12000);
     const worker=context.serviceWorkers()[0]||await context.waitForEvent('serviceworker');
     await worker.evaluate(()=>{const original=fetch.bind(globalThis);globalThis.fetch=async(input,init)=>{const url=typeof input==='string'?input:input instanceof URL?input.href:input.url;if(/^https?:/.test(url))throw Error('No provider calls in original-file reading acceptance');return original(input,init)}});

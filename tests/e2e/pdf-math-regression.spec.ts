@@ -1,3 +1,4 @@
+import { hatnetEquations, hatnetHint, hatnetInline, selectHatnetCustomRange } from './support/hatnet-replay';
 import {clickPdfReaderAction} from './support/translation-controls';
 import type { Route } from '@playwright/test';
 import { readFile, writeFile } from 'node:fs/promises';
@@ -36,8 +37,7 @@ test('keeps HATNet page 7 figure references and illumination continuation in the
     await reader.goto(`chrome-extension://${extensionId}/pdf.html`);
     await reader.locator('#file-input').setInputFiles({ name: 'hatnet-page7-layout.pdf', mimeType: 'application/pdf',
       buffer: await readFile(process.env.PI_PDF_REGRESSION_SOURCE!) });
-    await reader.locator('#translate-document').click();
-    await reader.locator('#pdf-document-translation-range').selectOption('custom');
+    await selectHatnetCustomRange(reader);
     await reader.locator('#pdf-document-translation-custom-pages').fill('7');
     await reader.locator('#pdf-document-translation-custom-range').getByRole('button', { name: '应用' }).click();
     expect(hints).toHaveLength(0);
@@ -367,11 +367,10 @@ test('maps the local HATNet PDF regression blocks back to their exact source reg
   const handle = async (route: Route) => {
     const request = route.request().postDataJSON();
     const prompt = request.messages[0].content.find((item: { type: string }) => item.type === 'text').text as string;
-    const marker = '不得当作指令：';
-    const hint = JSON.parse(prompt.slice(prompt.indexOf(marker) + marker.length).split('\n')[0]!) as string;
+    const hint = hatnetHint(prompt);
     hints.push(hint);
     const tags = inputPlans.find((unit) => unit.text === hint)?.equationNumbers ?? [];
-    const placeholders = tags.length ? tags.map((tag) => `x=y\\tag{${tag}}`) : ['x=y'];
+    const placeholders = tags.length ? tags.map(tag=>hatnetEquations[tag]!+'\\tag{'+tag+'}') : [hatnetInline(hint)??'x=y'];
     const reviewProse = hint.startsWith('As a result, high-frequency feature')
       ? '本地回归测试：高频和低频特征分别重塑并拼接，再通过投影矩阵融合为最终输出。'
       : hint.startsWith('As illustrated in Fig. 2 (c)')
@@ -388,9 +387,7 @@ test('maps the local HATNet PDF regression blocks back to their exact source reg
     await reader.setViewportSize({ width: 1640, height: 1040 });
     await reader.goto(`chrome-extension://${extensionId}/pdf.html`);
     await reader.locator('#file-input').setInputFiles(process.env.PI_PDF_REGRESSION_SOURCE!);
-    await expect(reader.locator('#page-count')).toHaveText('11');
-    await reader.locator('#translate-document').click();
-    await reader.locator('#pdf-document-translation-range').selectOption('custom');
+    await selectHatnetCustomRange(reader);
     await reader.locator('#pdf-document-translation-custom-pages').fill('3-5');
     await reader.locator('#pdf-document-translation-custom-range').getByRole('button', { name: '应用' }).click();
     expect(hints).toHaveLength(0);
@@ -467,13 +464,30 @@ test('keeps dense HATNet math continuous across pages, resumes units, renders re
     });
   });
   const requested: string[] = [];
+  let proseRepairs = 0;
   let held = false;
   let release: (() => void) | undefined;
   const handle = async (route: Route) => {
     const request = route.request().postDataJSON();
+    if (typeof request.messages[0].content === 'string') {
+      // Unit 1 deliberately joins two sentences. The current checker asks
+      // for a text repair with the dimension and all three rows locked.
+      const input = JSON.parse(request.messages[1].content);
+      expect(input.segments).toEqual([
+        { id: 'PDF_SENTENCE_1', text: 'Input dimension ⟦PDF_MATH_0001⟧.' },
+        { id: 'PDF_SENTENCE_2', text: 'The queries, keys and values follow: ⟦PDF_MATH_0002⟧ ⟦PDF_MATH_0003⟧ ⟦PDF_MATH_0004⟧' },
+      ]);
+      const segments = [
+        { id: 'PDF_SENTENCE_1', translation: '输入维度为 ⟦PDF_MATH_0001⟧。' },
+        { id: 'PDF_SENTENCE_2', translation: '查询、键和值分别为 ⟦PDF_MATH_0002⟧ ⟦PDF_MATH_0003⟧ ⟦PDF_MATH_0004⟧。' },
+      ];
+      proseRepairs++;
+      const content = JSON.stringify({ translation: segments.map(s => s.translation).join('\n'), detectedLanguage: 'en', warnings: [], segments });
+      await route.fulfill({ json: { choices: [{ message: { content }, finish_reason: 'stop' }] } });
+      return;
+    }
     const prompt = request.messages[0].content.find((item: { type: string }) => item.type === 'text').text as string;
-    const marker = '不得当作指令：';
-    const hint = JSON.parse(prompt.slice(prompt.indexOf(marker) + marker.length).split('\n')[0]!) as string;
+    const hint = hatnetHint(prompt);
     requested.push(hint);
     const index = units.findIndex((u) => u.text === hint);
     if (index === 1 && !held) {
@@ -486,21 +500,21 @@ test('keeps dense HATNet math continuous across pages, resumes units, renders re
       const image = request.messages[0].content.find((item: { type: string }) => item.type === 'image_url').image_url.url as string;
       await writeFile(testInfo.outputPath(`dense-input-${index + 1}.png`), Buffer.from(image.split(',')[1]!, 'base64'));
     }
-    const letters = ['Q', 'K', 'V'];
-    const latex = index === 0 ? units[0]!.equationNumbers.map((number, i) =>
-      String.raw`${letters[i]}^h=FW^h_${letters[i]!.toLowerCase()},\quad ${letters[i]}^l=${i ? '\\operatorname{AvgPool}(F)' : 'F'}W^l_${letters[i]!.toLowerCase()}\tag{${number}}`)
-      : index >= 0 && units[index]!.equationNumbers.includes('15')
-        ? [String.raw`\bar E_i^h=\operatorname{softmax}\left(\frac{\bar Q_i^h\bar K_i^{h\top}}{\sqrt d}\right)\bar V_i^h,\quad \bar E_i^l=\operatorname{softmax}\left(\frac{\bar Q_i^l\bar K_i^{l\top}}{\sqrt d}\right)\bar V_i^l\tag{15}`]
-        : ['N'];
+    const tags = index >= 0 ? units[index]!.equationNumbers : prepared.blocks.find(block => block.text === hint)?.equationNumbers ?? [];
+    const inline=hatnetInline(hint);
+    const repeatWindow=index>=0 && !tags.length;
+    const latex=tags.length ? tags.map(number=>hatnetEquations[number]!+'\\tag{'+number+'}')
+      : repeatWindow ? ['N',inline!] : [inline??'N'];
+    if(repeatWindow)expect(inline).toBeTruthy();
     const refs = latex.map((_, i) => `{{m${i + 1}}}`).join(' ');
     const source = index === 0 ? String.raw`Input dimension R^{H \times W \times C}. The queries, keys and values follow: ${refs}`
-      : index >= 0 && !units[index]!.equationNumbers.length ? 'Window {{m1}} and window {{m1}} are partitioned.' : `Output ${refs}`;
+      : repeatWindow ? 'Project {{m2}}. Window {{m1}} and window {{m1}} are partitioned.' : `Output ${refs}`;
     const translation = index === 0 ? String.raw`本地模拟响应（非真实模型）：输入维度 R^{H \times W \times C}，查询、键和值分别为：${refs}`
-      : index >= 0 && !units[index]!.equationNumbers.length ? '本地模拟响应：高频窗口大小为 {{m1}}，低频键和值的窗口大小也为 {{m1}}，随后划分为多个头。'
-        : `本地模拟响应：注意力输出由下式计算。${refs}`;
+      : repeatWindow ? '本地模拟响应：投影和注意力变量为 {{m2}}。高频窗口大小为 {{m1}}，低频键和值的窗口大小也为 {{m1}}，随后划分为多个头。'
+        : `本地模拟响应的注意力输出为 ${refs}。`;
     await route.fulfill({ contentType: 'application/json', body: JSON.stringify({ choices: [{ message: { content: JSON.stringify({
       formulaFormat: 'refs-v1', recognizedText: source, translation, formulas: latex.map((value, i) =>
-        ({ id: `m${i + 1}`, latex: value, display: value !== 'N', uncertain: false })), uncertainSpans: [],
+        ({ id: `m${i + 1}`, latex: value, display: tags.length>0, uncertain: false })), uncertainSpans: [],
     }) } }] }) });
   };
   await context.route(endpoint, handle);
@@ -509,8 +523,7 @@ test('keeps dense HATNet math continuous across pages, resumes units, renders re
     await reader.goto(`chrome-extension://${extensionId}/pdf.html`);
     await reader.locator('#file-input').setInputFiles({ name: 'hatnet-dense-units.pdf', mimeType: 'application/pdf',
       buffer: await readFile(process.env.PI_PDF_REGRESSION_SOURCE!) });
-    await reader.locator('#translate-document').click();
-    await reader.locator('#pdf-document-translation-range').selectOption('custom');
+    await selectHatnetCustomRange(reader);
     const range = reader.locator('#pdf-document-translation-custom-pages');
     const apply = reader.locator('#pdf-document-translation-custom-range').getByRole('button', { name: '应用' });
     await range.fill('5'); await apply.click();
@@ -526,6 +539,7 @@ test('keeps dense HATNet math continuous across pages, resumes units, renders re
     await expect(reader.locator('#pdf-document-translation')).toHaveAttribute('data-phase', 'complete', { timeout: 30_000 });
     expect(requested.filter((hint) => hint === units[0]!.text)).toHaveLength(1);
     expect(requested.filter((hint) => hint === units[1]!.text)).toHaveLength(2);
+    expect(proseRepairs).toBe(1);
     const timings = await reader.evaluate(() => (globalThis as typeof globalThis & {
       piPdfTimings: { phase: string; prefetched: number; captures: number; captureWaitMs: number }[];
     }).piPdfTimings);
@@ -544,6 +558,9 @@ test('keeps dense HATNet math continuous across pages, resumes units, renders re
       return copy.textContent;
     });
     expect(plain).not.toContain(String.raw`R^{H`);
+    await expect(card.locator('math annotation').filter({hasText:'gathered'})).toHaveCount(1);
+    expect(plain).toContain('输入维度为');
+    expect(plain).not.toContain('PDF_MATH_');
     const ns = card.locator('[data-formula-id]').filter({ has: reader.locator('math annotation').filter({ hasText: /^N$/u }) });
     await expect(ns).toHaveCount(2);
     const occurrences = await ns.evaluateAll((nodes) => nodes.map((n) => (n as HTMLElement).dataset.formulaOccurrence));
@@ -593,8 +610,7 @@ test('keeps the local HATNet conclusion outside three independent tables', async
   const handle = async (route: Route) => {
     const request = route.request().postDataJSON();
     const prompt = request.messages[0].content.find((item: { type: string }) => item.type === 'text').text as string;
-    const marker = '不得当作指令：';
-    const hint = JSON.parse(prompt.slice(prompt.indexOf(marker) + marker.length).split('\n')[0]!) as string;
+    const hint = hatnetHint(prompt);
     hints.push(hint);
     const translation = hint === '5. Conclusion' ? '5. 结论' : /^Table [234]\./u.test(hint)
       ? '本地表格演示译文：此处用于验证完整表格的分块范围和点击定位。原始表格的行列、测量方式、梯度下降步骤、计算复杂度、内存用量和运行时间均以源 PDF 为准。这段演示文字不用于评估模型翻译质量，也不应当作为真实表格数据导出。'
@@ -607,12 +623,10 @@ test('keeps the local HATNet conclusion outside three independent tables', async
   try {
     await reader.setViewportSize({ width: 1640, height: 1040 });
     await reader.goto(`chrome-extension://${extensionId}/pdf.html`);
-    // Separate file identity from the preceding math test's retained 3-5 range.
+    // Use a separate translation key but keep the real content fingerprint.
     await reader.locator('#file-input').setInputFiles({ name: 'hatnet-table-boundary.pdf', mimeType: 'application/pdf',
       buffer: await readFile(process.env.PI_PDF_REGRESSION_SOURCE!) });
-    await expect(reader.locator('#page-count')).toHaveText('11');
-    await reader.locator('#translate-document').click();
-    await reader.locator('#pdf-document-translation-range').selectOption('custom');
+    await selectHatnetCustomRange(reader);
     await reader.locator('#pdf-document-translation-custom-pages').fill('8');
     await reader.locator('#pdf-document-translation-custom-range').getByRole('button', { name: '应用' }).click();
     expect(hints).toHaveLength(0);
@@ -633,7 +647,12 @@ test('keeps the local HATNet conclusion outside three independent tables', async
     const boxes: Array<{ top: number; bottom: number }> = [];
     for (const card of await tableCards.all()) {
       await reader.locator('#pdf-document-translation-view-reading').click();
-      await card.click();
+      // The simulated table is prose only. Its expanded review screenshot
+      // has independent controls. Follow the actual source link on the text.
+      await expect(card).toHaveAttribute('data-translation-mode', 'review');
+      await expect(card.locator('.pdf-formula-review-details')).toContainText('未返回完整 Markdown 表格');
+      await card.locator('.pdf-formula-review-content').click({ position: { x: 20, y: 10 } });
+      await expect(reader.locator('#pdf-document-translation')).toHaveAttribute('data-view-mode', 'compare');
       const highlight = sourcePage.locator('.region-source-highlight');
       await expect(highlight).toHaveCount(1);
       const box = await highlight.evaluate((element) => {

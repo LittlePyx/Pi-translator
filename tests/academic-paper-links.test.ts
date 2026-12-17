@@ -4,7 +4,11 @@ import {
   enhanceAcademicPaperLinks,
   resolveAcademicPaperPdfTarget,
 } from '../core/content/academic-paper-links';
-import { isLikelyPdfDocumentUrl, isLikelyPdfUrl } from '../core/pdf/source';
+import {
+  isLikelyPdfDocumentUrl,
+  isLikelyPdfUrl,
+  resolveAcademicPdfInput,
+} from '../core/pdf/source';
 
 interface FakeNode {
   tagName: string;
@@ -113,6 +117,15 @@ function createFakeElement(tagName: string): FakeNode {
 }
 
 function matchesSingleSelector(node: FakeNode, selector: string): boolean {
+  if (selector === 'meta[name="citation_pdf_url"]') {
+    return node.tagName === 'meta' && node.getAttribute('name') === 'citation_pdf_url';
+  }
+  if (selector === 'a[href*="/pdf?"]') {
+    return node.tagName === 'a' && Boolean(node.getAttribute('href')?.includes('/pdf?'));
+  }
+  if (selector === 'a[href]') {
+    return node.tagName === 'a' && node.attributes.has('href');
+  }
   if (selector === 'a.download-pdf[href]') {
     return node.tagName === 'a' && node.classes.has('download-pdf') && node.attributes.has('href');
   }
@@ -122,11 +135,12 @@ function matchesSingleSelector(node: FakeNode, selector: string): boolean {
   if (selector === 'button[data-pi-academic-pdf-entry]') {
     return node.tagName === 'button' && node.attributes.has('data-pi-academic-pdf-entry');
   }
-  if (selector === 'button[data-pi-academic-pdf-entry="arxiv"]') {
-    return node.tagName === 'button' && node.getAttribute('data-pi-academic-pdf-entry') === 'arxiv';
-  }
-  if (selector === 'button[data-pi-academic-pdf-entry="openreview"]') {
-    return node.tagName === 'button' && node.getAttribute('data-pi-academic-pdf-entry') === 'openreview';
+  const platformButtonMatch = /^button\[data-pi-academic-pdf-entry="([a-z]+)"\]$/u.exec(selector);
+  if (platformButtonMatch) {
+    return (
+      node.tagName === 'button' &&
+      node.getAttribute('data-pi-academic-pdf-entry') === platformButtonMatch[1]
+    );
   }
   if (selector === '[data-pi-academic-pdf-item]') {
     return node.attributes.has('data-pi-academic-pdf-item');
@@ -244,5 +258,189 @@ describe('academic paper direct Pi PDF entry (arXiv and OpenReview)', () => {
     button!.click();
     expect(onOpenPdf).toHaveBeenCalledWith('https://openreview.net/pdf?id=xyz987');
     controller.cleanup();
+  });
+
+  const documentWithLinks = (links: string[], metadata?: string) =>
+    createFakeDocument((body, create) => {
+      if (metadata) {
+        const meta = create('meta');
+        meta.setAttribute('name', 'citation_pdf_url');
+        meta.setAttribute('content', metadata);
+        body.append(meta);
+      }
+      for (const href of links) {
+        const a = create('a');
+        a.setAttribute('href', href);
+        body.append(a);
+      }
+    });
+
+  it.each([
+    ['https://huggingface.co/papers/2312.00752', 'https://arxiv.org/pdf/2201.00001', 'https://arxiv.org/pdf/2312.00752'],
+    ['https://aclanthology.org/2023.acl-long.1/', '/2023.acl-long.2.pdf', '/2023.acl-long.1.pdf'],
+    ['https://openaccess.thecvf.com/content/CVPR2024/html/Demo.html', '../papers/Other.pdf', '../papers/Demo.pdf'],
+    ['https://proceedings.mlr.press/v202/demo.html', 'demo/demo-supplement.pdf', 'demo/demo.pdf'],
+    ['https://pmc.ncbi.nlm.nih.gov/articles/PMC1234567/', '/articles/PMC7654321/pdf/other.pdf', 'pdf/paper.pdf'],
+  ])('requires the current article even when other PDFs precede it on %s', (page, extra, main) => {
+    const doc = documentWithLinks([extra, 'https://example.org/unrelated.pdf', main]);
+    expect(resolveAcademicPaperPdfTarget(page, doc)?.pdfUrl).toBe(new URL(main, page).href);
+    expect(resolveAcademicPaperPdfTarget(page, documentWithLinks([extra]))).toBeUndefined();
+    expect(resolveAcademicPaperPdfTarget(page, documentWithLinks(['https://example.org/other.pdf']))).toBeUndefined();
+  });
+
+  it('checks arXiv download IDs including explicit versions and legacy categories', () => {
+    const resolve = (id: string, href: string) => {
+      const doc = createFakeDocument((body, create) => {
+        const a = create('a');
+        a.setAttribute('class', 'download-pdf');
+        a.setAttribute('href', href);
+        body.append(a);
+      });
+      return resolveAcademicPaperPdfTarget('https://arxiv.org/abs/' + id, doc)?.pdfUrl;
+    };
+    expect(resolve('2312.00752', '/pdf/2312.00752v2.pdf')).toBe('https://arxiv.org/pdf/2312.00752v2.pdf');
+    expect(resolve('cs.CL/0601001', '/pdf/cs.CL/0601001')).toBe('https://arxiv.org/pdf/cs.CL/0601001');
+    expect(resolve('2312.00752', 'https://arxiv.org.example.org/pdf/2312.00752')).toBeUndefined();
+    expect(resolve('2312.00752', '/pdf/1001.00001')).toBeUndefined();
+    expect(resolve('2312.00752v2', '/pdf/2312.00752v1')).toBeUndefined();
+  });
+
+  it('keeps unrelated OpenReview links in the discussion out of the primary action', () => {
+    const page = 'https://openreview.net/forum?id=paper';
+    expect(resolveAcademicPaperPdfTarget(page, documentWithLinks(['/pdf?id=other']))).toBeUndefined();
+    expect(resolveAcademicPaperPdfTarget(page, documentWithLinks(['/pdf?id=other', '/pdf?id=paper']))?.pdfUrl)
+      .toBe('https://openreview.net/pdf?id=paper');
+  });
+
+  it('does not promote a foreign or empty OpenReview citation link to the primary PDF', () => {
+    for (const href of ['https://example.org/pdf?id=first', '/forum?id=first', '/pdf?id=']) {
+      const doc = createFakeDocument((body, create) => {
+        const a = create('a');
+        a.setAttribute('class', 'citation_pdf_url');
+        a.setAttribute('href', href);
+        body.append(a);
+      });
+      expect(resolveAcademicPaperPdfTarget('https://openreview.net/forum?id=first', doc)).toBeUndefined();
+    }
+  });
+
+  it('accepts the PMC download route but not similarly named files or papers from other meetings', () => {
+    const pmc = 'https://pmc.ncbi.nlm.nih.gov/articles/PMC1234567/';
+    for (const href of ['pdf/', 'pdf', 'pdf/?download=1']) {
+      expect(resolveAcademicPaperPdfTarget(pmc, documentWithLinks([href]))?.pdfUrl).toBe(pmc + href);
+    }
+    expect(resolveAcademicPaperPdfTarget(pmc, documentWithLinks(['pdfextra.pdf']))).toBeUndefined();
+    const cvf = 'https://openaccess.thecvf.com/content/CVPR2024/html/Paper.html';
+    expect(resolveAcademicPaperPdfTarget(cvf, documentWithLinks(['/content/ICCV2023/papers/Paper.pdf']))).toBeUndefined();
+  });
+
+  it('uses the current article metadata only to disambiguate known candidates', () => {
+    const page = 'https://pmc.ncbi.nlm.nih.gov/articles/PMC1234567/';
+    const links = ['pdf/paper-one.pdf', 'pdf/paper-two.pdf'];
+    expect(resolveAcademicPaperPdfTarget(page, documentWithLinks(links))).toBeUndefined();
+    expect(resolveAcademicPaperPdfTarget(page, documentWithLinks(links, links[1]))?.pdfUrl)
+      .toBe(new URL(links[1]!, page).href);
+    expect(resolveAcademicPaperPdfTarget(page, documentWithLinks(links, 'https://example.org/paper.pdf'))).toBeUndefined();
+    expect(resolveAcademicPaperPdfTarget(page, documentWithLinks(['pdf/paper-suppl.pdf']))).toBeUndefined();
+    expect(resolveAcademicPaperPdfTarget(page, documentWithLinks(['pdf/paper.pdf', 'pdf/paper.pdf']))?.pdfUrl)
+      .toBe(page + 'pdf/paper.pdf');
+  });
+
+  it('keeps arXiv versions and ignores nonmatching versions or credentialed destinations', () => {
+    const page = 'https://huggingface.co/papers/2312.00752v2';
+    const expected = 'https://arxiv.org/pdf/2312.00752v2.pdf';
+    const doc = documentWithLinks(['https://arxiv.org/pdf/2312.00752v3', expected]);
+    expect(resolveAcademicPaperPdfTarget(page, doc)?.pdfUrl).toBe(expected);
+    expect(resolveAcademicPaperPdfTarget(page, documentWithLinks(['https://user@arxiv.org/pdf/2312.00752v2'])))
+      .toBeUndefined();
+    expect(resolveAcademicPaperPdfTarget(page, documentWithLinks(['https://arxiv.org/abs/2312.00752v2']))?.pdfUrl)
+      .toBe('https://arxiv.org/pdf/2312.00752v2');
+    const current = 'https://huggingface.co/papers/2312.00752';
+    const versions = ['https://arxiv.org/pdf/2312.00752v1', 'https://arxiv.org/abs/2312.00752'];
+    expect(resolveAcademicPaperPdfTarget(current, documentWithLinks(versions))?.pdfUrl)
+      .toBe('https://arxiv.org/pdf/2312.00752');
+  });
+
+  it('supports Hugging Face Papers, ACL Anthology, CVF OpenAccess, PMLR, and PubMed Central paper pages', () => {
+    expect(detectAcademicPaperPlatform('https://huggingface.co/papers/2312.00752')).toBe('huggingface');
+    expect(detectAcademicPaperPlatform('https://aclanthology.org/2023.acl-long.1/')).toBe('acl');
+    expect(detectAcademicPaperPlatform('https://aclanthology.org/venues/acl/')).toBeUndefined();
+    expect(
+      detectAcademicPaperPlatform(
+        'https://openaccess.thecvf.com/content/CVPR2024/html/Smith_Paper_CVPR_2024_paper.html',
+      ),
+    ).toBe('cvf');
+    expect(detectAcademicPaperPlatform('https://proceedings.mlr.press/v202/smith23a.html')).toBe('pmlr');
+    expect(detectAcademicPaperPlatform('https://pmc.ncbi.nlm.nih.gov/articles/PMC10987654/')).toBe('pmc');
+    expect(resolveAcademicPdfInput('https://huggingface.co/papers/2312.00752')?.href).toBe(
+      'https://arxiv.org/pdf/2312.00752',
+    );
+    expect(isLikelyPdfUrl('https://pmc.ncbi.nlm.nih.gov/articles/PMC10987654/pdf/')).toBe(true);
+
+    const cases: Array<{
+      platform: string;
+      pageUrl: string;
+      links: string[];
+      expectedPdf: string;
+    }> = [
+      {
+        platform: 'huggingface',
+        pageUrl: 'https://huggingface.co/papers/2312.00752',
+        links: ['https://arxiv.org/pdf/2312.00752'],
+        expectedPdf: 'https://arxiv.org/pdf/2312.00752',
+      },
+      {
+        platform: 'acl',
+        pageUrl: 'https://aclanthology.org/2023.acl-long.1/',
+        links: ['https://aclanthology.org/2023.acl-long.1.pdf'],
+        expectedPdf: 'https://aclanthology.org/2023.acl-long.1.pdf',
+      },
+      {
+        platform: 'cvf',
+        pageUrl: 'https://openaccess.thecvf.com/content/CVPR2024/html/Smith_CVPR_2024_paper.html',
+        links: [
+          '../../supplemental/Smith_CVPR_2024_supplemental.pdf',
+          '../../papers/Smith_CVPR_2024_paper.pdf',
+        ],
+        expectedPdf: 'https://openaccess.thecvf.com/content/papers/Smith_CVPR_2024_paper.pdf',
+      },
+      {
+        platform: 'pmlr',
+        pageUrl: 'https://proceedings.mlr.press/v202/smith23a.html',
+        links: ['smith23a-supp.pdf', 'smith23a.pdf'],
+        expectedPdf: 'https://proceedings.mlr.press/v202/smith23a.pdf',
+      },
+      {
+        platform: 'pmc',
+        pageUrl: 'https://pmc.ncbi.nlm.nih.gov/articles/PMC10987654/',
+        links: ['/articles/PMC10987654/pdf/main.pdf'],
+        expectedPdf: 'https://pmc.ncbi.nlm.nih.gov/articles/PMC10987654/pdf/main.pdf',
+      },
+    ];
+
+    for (const item of cases) {
+      const doc = createFakeDocument((body, create) => {
+        const div = create('div');
+        for (const href of item.links) {
+          const a = create('a');
+          a.setAttribute('href', href);
+          div.append(a);
+        }
+        body.append(div);
+      });
+      const opened: string[] = [];
+      const controller = enhanceAcademicPaperLinks({
+        doc,
+        pageUrl: item.pageUrl,
+        onOpenPdf: (url) => opened.push(url),
+      });
+      const btn = doc.querySelector<HTMLButtonElement>(
+        `button[data-pi-academic-pdf-entry="${item.platform}"]`,
+      );
+      expect(btn).not.toBeNull();
+      btn!.click();
+      expect(opened).toEqual([item.expectedPdf]);
+      controller.cleanup();
+    }
   });
 });

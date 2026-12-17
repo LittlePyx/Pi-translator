@@ -54,6 +54,12 @@ describe('passive selection translation intent', () => {
     expect(isLikelyLatexStructure(
       String.raw`This method uses \alpha and \beta variables in the final expression.`,
     )).toBe(false);
+    expect(isLikelyLatexStructure(
+      String.raw`本文提出了一种自适应感知策略~\cite{smith2024}，用于最小化 $\mathcal{L}(x_i)$。`,
+    )).toBe(false);
+    expect(isLikelySourceCode(
+      String.raw`本文提出了一种自适应感知策略~\cite{smith2024}，用于最小化 $\mathcal{L}(x_i)$。`,
+    )).toBe(false);
   });
 
   it('uses DOM context on ordinary pages without hiding Overleaf prose', () => {

@@ -1,3 +1,4 @@
+import { offlineBrowserArgs } from './support/offline-network';
 import { chromium, expect, test, type BrowserContext } from '@playwright/test';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -12,7 +13,7 @@ test('keeps opt-in site language, pause and prior content through a real Edge re
       executablePath: 'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe',
       headless: process.env.PI_E2E_HEADLESS === '1',
       locale: 'zh-CN',
-      args: [`--disable-extensions-except=${extension}`, `--load-extension=${extension}`, '--no-first-run', '--no-default-browser-check'],
+      args: [...offlineBrowserArgs, `--disable-extensions-except=${extension}`, `--load-extension=${extension}`, '--no-first-run', '--no-default-browser-check'],
     });
     const worker = context.serviceWorkers()[0] ?? await context.waitForEvent('serviceworker');
     return { worker, id: new URL(worker.url()).host };

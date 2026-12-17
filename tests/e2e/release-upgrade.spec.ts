@@ -1,3 +1,4 @@
+import { offlineBrowserArgs } from './support/offline-network';
 import { chromium, expect, test, type BrowserContext, type Page } from '@playwright/test';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -26,6 +27,7 @@ async function launchExtension(userDataDirectory: string): Promise<{
     executablePath: EDGE_EXECUTABLE,
     headless: process.env.PI_E2E_HEADLESS === '1',
     args: [
+      ...offlineBrowserArgs,
       `--disable-extensions-except=${extensionPath}`,
       `--load-extension=${extensionPath}`,
       '--no-first-run',

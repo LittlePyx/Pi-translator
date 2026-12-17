@@ -140,12 +140,23 @@ test('does not consume the summary return or replace an unsaved reading draft',a
   await seed();await openPdf(page);const before=await local(),dialog=await openSummary(page);
   await dialog.getByRole('button',{name:'生成小结',exact:true}).click();await expect(dialog.locator('.note-summary-result')).toBeVisible();
   await dialog.locator('.note-summary-sources a').first().click();await expect(dialog).toBeHidden();
-  // A dirty, visible page field exercises the shared draft guard without saving it.
-  await page.evaluate(()=>{const draft=document.createElement('textarea');draft.id='summary-reading-draft';draft.ariaLabel='Unsubmitted reading draft';draft.style.cssText='position:fixed;top:0;left:0;z-index:100';document.body.append(draft);draft.value='保留未保存的阅读草稿'});
-  await page.locator('#pdf-link-return').evaluate((button:HTMLButtonElement)=>button.click());
-  await expect(dialog).toBeHidden();await expect(page.locator('#summary-reading-draft')).toHaveValue('保留未保存的阅读草稿');
-  await expect(page.locator('#pdf-link-return')).toHaveText('← 返回小结');
-  await page.locator('#summary-reading-draft').fill('');await page.locator('#pdf-link-return').click();await expect(dialog).toBeVisible();
+  // Keep a real, visible dirty field away from the toolbar so both attempts
+  // use pointer input and exercise the same return action.
+  await page.evaluate(()=>{
+    const draft=document.createElement('textarea');
+    draft.id='summary-reading-draft';
+    draft.ariaLabel='Unsubmitted reading draft';
+    draft.style.cssText='position:fixed;top:50%;left:50%;z-index:100';
+    document.body.append(draft);
+    draft.value='保留未保存的阅读草稿';
+  });
+  const back=page.locator('#pdf-link-return'),draft=page.locator('#summary-reading-draft');
+  await expect(draft).toBeVisible();
+  await back.click();
+  await expect(page.locator('#notice')).toContainText('请先保存或取消未完成的编辑，再返回小结');
+  await expect(dialog).toBeHidden();await expect(draft).toHaveValue('保留未保存的阅读草稿');
+  await expect(back).toHaveText('← 返回小结');
+  await draft.fill('');await back.click();await expect(dialog).toBeVisible();
   expect(mock.attempts).toHaveLength(1);assertSaved(before,await local());
  }finally{await page.close();await mock.dispose()}
 }));
@@ -204,7 +215,15 @@ for(const language of ['zh-CN','en'])test(`returns to the same summary in a dark
  try{
   await seed();await worker().evaluate(async language=>await(globalThis as any).chrome.storage.local.set({uiLanguagePreference:language}),language);
   await page.setViewportSize({width:300,height:480});await page.emulateMedia({colorScheme:'dark'});await openPdf(page);
-  const menu=page.locator('#pdf-document-translation-copy-menu');await menu.locator(':scope > summary').click();await page.locator('#pdf-note-summary').click();
+  const menu=page.locator('#pdf-document-translation-copy-menu');
+  const hint=page.locator('.pi-reading-hint');
+  await expect(hint).toBeVisible();
+  await menu.locator(':scope > summary').click();
+  await expect(hint).toBeHidden();
+  await page.keyboard.press('Escape');
+  await expect(menu).toHaveJSProperty('open',false);
+  await expect(hint).toBeVisible();
+  await menu.locator(':scope > summary').click();await page.locator('#pdf-note-summary').click();
   const dialog=page.locator('.pi-note-summary');await expect(dialog.locator('.primary')).toBeEnabled();await dialog.locator('.primary').click();await expect(dialog.locator('.note-summary-result')).toBeVisible();
   await dialog.locator('.note-summary-sources a').first().click();await expect(dialog).toBeHidden();
   if(language==='en')await expect(page.locator('#pdf-link-return')).toHaveText('← Back to summary');

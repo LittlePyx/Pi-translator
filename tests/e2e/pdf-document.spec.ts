@@ -425,6 +425,10 @@ test('previews and batch-translates a complete PDF in the reader panel', async (
 
     await panel.locator('#pdf-document-translation-view-reading').click();
     await expect(panel.locator('.pdf-document-translation-page:visible')).toHaveCount(2);
+    // The reading switch restores the translation while the PDF stays on
+    // the inspected page. Selecting text below must also leave it there.
+    await expect(pdfPage.locator('#page-number')).toHaveValue('2');
+    await expect(pdfPage.locator('#pdf-link-return')).toBeHidden();
     await firstTranslation.evaluate((block) => {
       const selection = window.getSelection();
       const range = document.createRange();
@@ -898,7 +902,31 @@ for(const failure of ['concurrent correction','term settings change','unrelated 
     await block.locator('.pdf-paragraph-edit-action').click();const editor=reader.locator('#pdf-paragraph-editor'),draft=editor.locator('textarea').first();await draft.fill('保留的人工草稿');await editor.locator('#pdf-paragraph-editor-save').click();await expect(editor.locator('#pdf-paragraph-editor-status')).toContainText('当前草稿仍在这里');await editor.locator('#pdf-paragraph-editor-check').click();await expect(editor.locator('#pdf-paragraph-editor-status')).toContainText('保存版本不一致');await expect(draft).toHaveValue('保留的人工草稿');
     await worker.evaluate(async state=>{const s=(globalThis as any).chrome.storage;await s.local.set(state.local);await s.session.set(state.session)},before);await expect(reader.locator('.pdf-repair-versions')).toBeHidden();await expect(reader.locator('#pdf-document-translation-status')).toContainText('保存内容已变化');await editor.locator('#pdf-paragraph-editor-check').click();await expect(editor.locator('#pdf-paragraph-editor-status')).toContainText('保存状态已核对');await expect(draft).toHaveValue('保留的人工草稿');await expect(reader.locator('#pdf-document-translation-retention-toggle')).toBeEnabled();await editor.locator('#pdf-paragraph-editor-save').click();await expect(editor).not.toHaveAttribute('open');await expect(block).toContainText('保留的人工草稿');
   }else{
-    await block.locator('.pdf-pending-repair summary').click();await expect(block.locator('.pdf-pending-repair')).toContainText('能量关系');await expect(block.locator('.pdf-pending-repair math')).toHaveCount(1);expect(await reader.evaluate(()=>document.documentElement.scrollWidth-innerWidth)).toBeLessThanOrEqual(1);await block.screenshot({path:info.outputPath(`pending-${failure}.png`)});
+    const pending = block.locator('.pdf-pending-repair');
+    const summary = pending.locator('summary');
+    if (failure === 'term settings change') {
+      // The original crop finishes separately from the local repair result.
+      // Neither showing it nor hiding it should displace a pending decision.
+      const source = block.locator('.pdf-formula-review-details:not(.pdf-pending-repair)');
+      await expect(source.locator('img')).toBeVisible();
+      const top = await summary.evaluate(el => el.getBoundingClientRect().top);
+      await source.locator('summary').click();
+      await expect(source.locator('img')).toBeHidden();
+      expect(await summary.evaluate(el => el.getBoundingClientRect().top)).toBe(top);
+      await source.locator('summary').click();
+      const bounds = await summary.boundingBox();
+      expect(bounds?.y).toBe(top);
+      await reader.mouse.click(bounds!.x + 6, top - 5);
+      await expect(reader.locator('#pdf-link-return')).toBeHidden();
+      await expect(summary).toBeVisible();
+    }
+    await summary.click();
+    await expect(pending).toHaveJSProperty('open', true);
+    await expect(pending).toContainText('能量关系');
+    await expect(pending.locator('math')).toBeVisible();
+    await expect(pending.locator('math')).toHaveCount(1);
+    expect(await reader.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(1);
+    await block.screenshot({path:info.outputPath(`pending-${failure}.png`)});
     await block.getByRole('button',{name:'重新核对并保存'}).click();
     if(failure==='second storage failure')await expect(block).toContainText('能量关系');
     else{await expect(reader.locator('#pdf-document-translation-status')).toContainText(failure==='term settings change'?'术语或设置已变化':'本段已在其他窗口变化');await expect(block.locator('.pdf-formula-review-content')).not.toContainText('能量关系')}

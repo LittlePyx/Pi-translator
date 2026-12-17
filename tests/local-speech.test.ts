@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { normalizedSpeechLanguage, selectLocalSpeechVoice } from '../ui/local-speech';
+import { lookupSpeechLanguage, normalizedSpeechLanguage, selectLocalSpeechVoice } from '../ui/local-speech';
 
 describe('local speech voice selection', () => {
   const voices = [
@@ -16,5 +16,17 @@ describe('local speech voice selection', () => {
     expect(selectLocalSpeechVoice([
       { name: 'Online only', lang: 'en-US', localService: false },
     ], 'en-US')).toBeUndefined();
+  });
+
+  it('uses the source language and stops on an unrelated local voice',()=>{
+    expect(selectLocalSpeechVoice(voices, 'fr-FR')).toBeUndefined();
+    expect(lookupSpeechLanguage('kernel')).toBe('en-US');
+    expect(lookupSpeechLanguage('卷积核')).toBe('zh-CN');
+    expect(lookupSpeechLanguage('核関数です')).toBe('ja-JP');
+    expect(lookupSpeechLanguage('합성곱')).toBe('ko-KR');
+    expect(lookupSpeechLanguage('variational inference','auto')).toBe('en-US');
+    expect(lookupSpeechLanguage('kernel','nl')).toBe('nl');
+    expect(lookupSpeechLanguage('residual','es')).toBe('es-ES');
+    expect(lookupSpeechLanguage('123')).toBeUndefined();
   });
 });

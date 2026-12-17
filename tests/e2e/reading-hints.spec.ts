@@ -1,7 +1,7 @@
 import {createHash} from 'node:crypto';
 import type {Page,Route} from '@playwright/test';
 import {context,expect,extensionId,installEdgeExtensionHooks,test,createTwoPageTextPdf,createMultiPageTextPdf,textRequests,visionRequests} from './support/edge-extension-fixture';
-import {clickPdfReaderAction} from './support/translation-controls';
+import {clickPdfReaderAction,openPdfReadingSidebar} from './support/translation-controls';
 installEdgeExtensionHooks();
 const worker=()=>context.serviceWorkers()[0]!;
 const local=()=>worker().evaluate(async()=>await(globalThis as any).chrome.storage.local.get(null));
@@ -174,11 +174,30 @@ for(const language of ['zh-CN','en'])test(`keeps nearby and recent-note reasons 
  }finally{await page.close()}
 }));
 
+test('lets the reader menu temporarily take priority over a visible recap on a narrow screen',async()=>preserve(async()=>{
+  const page=await context.newPage(),calls=textRequests.length+visionRequests.length;
+  try{
+    await seedNotes();
+    await page.setViewportSize({width:300,height:480});
+    await open(page);
+    const hint=page.locator('.pi-reading-hint'),menu=page.locator('#pdf-reader-menu');
+    await expect(hint).toBeVisible();
+    await menu.locator(':scope > summary').click();
+    await expect(hint).toBeHidden();
+    await page.locator('#fit-page').click();
+    await expect(page.locator('#fit-page')).toHaveAttribute('aria-pressed','true');
+    await expect(menu).toHaveJSProperty('open',false);
+    await expect(hint).toBeVisible();
+    await hint.locator('button').first().click();
+    await expect(page.locator('.pi-reading-recap')).toBeVisible();
+    expect(textRequests.length+visionRequests.length).toBe(calls);
+  }finally{await page.close()}
+}));
 test('closes the active PDF menu on Escape before the restored reading sidebar can consume it',async()=>preserve(async()=>{
  const page=await context.newPage(),calls=textRequests.length+visionRequests.length;try{
   await seedNotes();const saved=(await local()).piPdfReadingAnnotationsV1;await page.setViewportSize({width:360,height:700});await open(page);
   await expect(page.locator('#tex-selection-translator-root')).toBeAttached();
-  await worker().evaluate(async url=>{const c=(globalThis as any).chrome,tab=(await c.tabs.query({})).find((tab:any)=>tab.url===url);await c.tabs.sendMessage(tab.id,{type:'OPEN_SIDEBAR'})},page.url());
+  await openPdfReadingSidebar(page);
   const overlay=page.locator('#tex-selection-translator-root'),menu=page.locator('#pdf-reader-menu'),toggle=menu.locator(':scope > summary');await expect(overlay).toHaveAttribute('data-pi-view','sidebar');
   await toggle.click();await page.locator('#fit-width').focus();await page.keyboard.press('Escape');
   await expect(menu).toHaveJSProperty('open',false);await expect(toggle).toBeFocused();await expect(overlay).toHaveAttribute('data-pi-view','sidebar');

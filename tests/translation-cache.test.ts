@@ -33,6 +33,31 @@ const request = {
 };
 
 describe('translation cache key', () => {
+  it('separates two readings of the same word in a paragraph without caching a DOM identifier', () => {
+    const provider = { apiBaseUrl:'https://api.example.com/v1',model:'a',glossary:[] };
+    const contextText = 'The Linux kernel starts. A convolution kernel slides.';
+    const word = {...request, text:'kernel', contextText};
+    const first = translationCacheKey({...word, contextOffset:contextText.indexOf('kernel')}, provider);
+    const second = translationCacheKey({...word, contextOffset:contextText.lastIndexOf('kernel')}, provider);
+    expect(first).not.toBe(second);
+    expect(first).not.toContain('kernel');
+  });
+  it('isolates a short lookup across papers in one tab while keeping same-page navigation cacheable', async () => {
+    const provider = { apiBaseUrl:'https://api.example.com/v1',model:'a',glossary:[] };
+    const key=(pageUrl:string,documentId?:string)=>translationCacheKey({
+      ...request, text:'kernel', pageUrl, ...(documentId?{documentId}:{}),
+    },provider);
+    const first='https://example.org/project/first';
+    const second='https://example.org/project/second';
+    await cacheTranslation(11,key(first),{requestId:'a',originalText:'kernel',translatedText:'内核',warnings:[]});
+    expect(await getCachedTranslation(11,key(first+'?utm_source=mail#s2'),'b')).toMatchObject({cached:true,translatedText:'内核'});
+    expect(await getCachedTranslation(11,key(second),'b')).toBeUndefined();
+    expect(await getCachedTranslation(11,key('chrome-extension://pi-quick-lookup/'),'c')).toBeUndefined();
+    expect(key(first,'doc-pdf1')).toBe(key(second,'doc-pdf1'));
+    expect(key(first,'doc-pdf1')).not.toBe(key(first,'doc-pdf2'));
+    expect(JSON.stringify(storage)).not.toContain('example.org');
+  });
+
   it('ignores request ids but includes translation behavior', () => {
     const provider = { apiBaseUrl: 'https://api.example.com/v1', model: 'a', glossary: [] };
     expect(translationCacheKey(request, provider)).toBe(

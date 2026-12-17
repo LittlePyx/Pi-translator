@@ -85,8 +85,8 @@ test('renders English setup, popup, sidebar and PDF reader at narrow widths with
         await openSettingsSection(surface,'support');
         await surface.locator('details.support-disclosure').filter({has:surface.locator('#restart-onboarding')}).locator('summary').click();
         await surface.locator('#restart-onboarding').click();
-        await expect(surface.locator('#onboarding-title')).toHaveText('Get started in three steps');
-        await surface.locator('#onboarding-next').click();
+        await expect(surface.locator('#onboarding-title')).toHaveText('Set up the translation API');
+        await expect(surface.locator('#onboarding-api-key')).toBeVisible();
         await surface.locator('#onboarding-preset').selectOption('openai');
         await expect(surface.locator('#onboarding-api-key')).toBeVisible();
       }

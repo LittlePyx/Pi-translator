@@ -1,3 +1,4 @@
+import { offlineBrowserArgs } from './support/offline-network';
 import { chromium, expect, test, type BrowserContext } from '@playwright/test';
 import { execFileSync } from 'node:child_process';
 import {readFileSync} from 'node:fs';
@@ -14,7 +15,7 @@ const targetVersion=JSON.parse(readFileSync(path.resolve('package.json'),'utf8')
 const baselineVersion=process.env.PI_RELEASE_BASELINE_VERSION??'0.16.0';
 const baselines = [
   ['archived', process.env.PI_RELEASE_ARCHIVED_BASELINE_ZIP ?? process.env.PI_RELEASE_PUBLISHED_BASELINE_ZIP,baselineVersion],
-  ['development', process.env.PI_RELEASE_DEVELOPMENT_BASELINE_ZIP,baselineVersion],
+  ['development', process.env.PI_RELEASE_DEVELOPMENT_BASELINE_ZIP,process.env.PI_RELEASE_DEVELOPMENT_BASELINE_VERSION??baselineVersion],
   ['recent',process.env.PI_RELEASE_RECENT_BASELINE_ZIP,'0.17.0'],
 ] as const;
 const edge = 'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe';
@@ -47,7 +48,7 @@ async function launch(profile: string, install: string) {
     executablePath: edge,
     locale:'zh-CN',
     headless: process.env.PI_E2E_HEADLESS==='1',
-    args: [`--disable-extensions-except=${install}`, `--load-extension=${install}`,
+    args: [...offlineBrowserArgs, `--disable-extensions-except=${install}`, `--load-extension=${install}`,
       '--no-first-run', '--no-default-browser-check'],
   });
   context.setDefaultTimeout(15_000);
@@ -175,13 +176,19 @@ test(`fresh installation loads the exact ${targetVersion} ZIP without provider c
 
 test('version 7 list choices survive same-ID reload, two restarts and fresh-profile restore with saved research intact',async({},info)=>{
   test.skip(!packageZip||!fixturePath,'Set final ZIP and storage fixture paths.');test.setTimeout(240_000);
-  const fixture=JSON.parse(await readFile(fixturePath!,'utf8')),root=await mkdtemp(path.join(tmpdir(),'pi-release-v7-'));
+  const fixture = JSON.parse(await readFile(fixturePath!, 'utf8'));
+  const local = { ...fixture.local, ...fixture.developmentAdditions };
+  const hiddenId = Object.keys(local.piPdfReadingAnnotationsV1 ?? {}).find(id =>
+    local.piPdfReadingAnnotationsV1[id]?.annotations?.length > 0);
+  if (!hiddenId) {
+    throw new Error('PI_RELEASE_STORAGE_FIXTURE must include a PDF with saved annotations in piPdfReadingAnnotationsV1 for the v7 list and restore test.');
+  }
+  const root = await mkdtemp(path.join(tmpdir(), 'pi-release-v7-'));
   const install=path.join(root,'extension'),profile=path.join(root,'profile'),visibleId='c'.repeat(32);
   let context:BrowserContext|undefined;
   try{
     await extract(packageZip!,install,root);const app=await launch(profile,install);context=app.context;
     await app.page.locator('#onboarding-skip').click();await expect(app.page.locator('#onboarding-dialog')).not.toBeVisible();
-    const local={...fixture.local,...fixture.developmentAdditions},hiddenId=Object.keys(local.piPdfReadingAnnotationsV1)[0]!;
     const recent={ [visibleId]:{title:'Visible original title',pageCount:2,updatedAt:100},[hiddenId]:{title:'Note original title',pageCount:1,updatedAt:101}};
     await app.worker.evaluate(async({local,recent,visibleId})=>{await(globalThis as any).chrome.storage.local.set({...local,piRecentPdfDocumentsV1:recent,piPdfReadingStatesV1:{...local.piPdfReadingStatesV1,[visibleId]:{pageNumber:2,pageRatio:.25,zoomLevel:1.25,fitWidth:false,sidebarExpanded:false,updatedAt:100}}})},{local,recent,visibleId});
     await app.page.locator('[data-settings-target="storage"]').click();
@@ -365,6 +372,83 @@ for (const [name, baseline,fromVersion] of baselines) {
     }
   });
 }
+
+test('vocabulary saved by 0.22.0 survives a same-ID reload, restart and a version 11 backup',async({},info)=>{
+  const baseline=baselines.find(([,file,version])=>file&&version==='0.22.0')?.[1];
+  test.skip(!packageZip||!baseline,'Provide the 0.22.0 baseline and the candidate ZIP.');
+  test.setTimeout(120_000);
+  const root=await mkdtemp(path.join(tmpdir(),'pi-release-vocabulary-'));
+  const install=path.join(root,'extension'),profile=path.join(root,'profile');
+  let active:Awaited<ReturnType<typeof launch>>|undefined;
+  try{
+    expect((await extract(baseline!,install,root)).version).toBe('0.22.0');
+    const old=active=await launch(profile,install);
+    await expect(old.page.locator('#onboarding-dialog')).toBeVisible();
+    await old.page.locator('#onboarding-skip').click();
+    await expect(old.page.locator('#status')).toContainText('已进入完整设置');
+    const popup=await old.context.newPage();
+    await popup.goto(`chrome-extension://${old.extensionId}/popup.html`);
+    await popup.locator('#quick-lookup-input').fill('convergence');
+    await popup.locator('.pi-quick-lookup-vocab').click();
+    await expect(popup.locator('.pi-quick-lookup-vocab')).toContainText('已收藏');
+    await popup.close();
+    const keys=['extensionSettings','piVocabularyBookV1'];
+    const read=(worker:import('@playwright/test').Worker)=>worker.evaluate(async keys=>
+      await (globalThis as any).chrome.storage.local.get(keys),keys);
+    const before=await read(old.worker);
+    expect(before.piVocabularyBookV1).toMatchObject([{word:'convergence'}]);
+    expect(await old.attempts()).toBe(0);
+    expect((await extract(packageZip!,install,root)).version).toBe(targetVersion);
+    const reloading=old.context.waitForEvent('serviceworker',worker=>worker!==old.worker);
+    await old.worker.evaluate(()=>(globalThis as any).chrome.runtime.reload()).catch(error=>{
+      if(!(error instanceof Error)||!/closed|destroyed/i.test(error.message))throw error;
+    });
+    const next=await reloading;
+    expect(await next.evaluate(()=>(globalThis as any).chrome.runtime.getManifest().version)).toBe(targetVersion);
+    expect(await read(next)).toEqual(before);
+    await old.context.close();active=undefined;
+    const app=active=await launch(profile,install);
+    expect(app.extensionId).toBe(old.extensionId);
+    expect(await read(app.worker)).toEqual(before);
+    await app.page.locator('[data-settings-target="storage"]').click();
+    await app.page.locator('#vocabulary-book-library > summary').click();
+    const row=app.page.locator('.vocabulary-book-item');
+    await expect(row).toContainText('convergence');
+    await expect(row.locator('a.vocabulary-book-source')).toHaveCount(0);
+    await expect(row.getByRole('button',{name:'写笔记'})).toHaveCount(0);
+    await app.page.locator('#library-storage-tools > summary').click();
+    const saving=app.page.waitForEvent('download');
+    await app.page.locator('#export-library-backup').click();
+    const pathToBackup=info.outputPath('legacy-vocabulary.json');
+    await (await saving).saveAs(pathToBackup);
+    const backup=JSON.parse(await readFile(pathToBackup,'utf8'));
+    expect(backup.version).toBe(11);
+    expect(backup.vocabulary).toEqual(before.piVocabularyBookV1);
+    expect(backup).not.toHaveProperty('extensionSettings');
+    expect(await app.attempts()).toBe(0);
+    await app.context.close();active=undefined;
+    const restored=active=await launch(path.join(root,'fresh-profile'),install);
+    await expect(restored.page.locator('#onboarding-dialog')).toBeVisible();
+    await restored.page.locator('#onboarding-skip').click();
+    await expect(restored.page.locator('#status')).toContainText('已进入完整设置');
+    await restored.page.locator('[data-settings-target="storage"]').click();
+    await restored.page.locator('#library-backup-input').setInputFiles(pathToBackup);
+    await expect(restored.page.locator('#library-import-summary')).toContainText('生词本新增 1 条');
+    expect((await read(restored.worker)).piVocabularyBookV1).toBeUndefined();
+    await restored.page.locator('#library-import-confirm').click();
+    await expect(restored.page.locator('#library-import-dialog')).not.toBeVisible();
+    expect((await read(restored.worker)).piVocabularyBookV1).toEqual(before.piVocabularyBookV1);
+    expect(await restored.attempts()).toBe(0);
+    await writeFile(info.outputPath('report.json'),JSON.stringify({
+      baseline:'0.22.0',targetVersion,sameId:true,restarted:true,freshProfileRestore:true,backupVersion:11,
+      baselineSha256:createHash('sha256').update(await readFile(baseline!)).digest('hex'),
+      packageSha256:createHash('sha256').update(await readFile(packageZip!)).digest('hex'),
+    },null,2));
+  }finally{
+    await active?.context.close();
+    await removeTemporaryRoot(root);
+  }
+});
 
 test('keeps glossary schemes, purpose preferences and document bindings across restart and settings backup restore',async({},info)=>{
   test.skip(!packageZip||!fixturePath,'Set the exact package and storage fixture.');test.setTimeout(120000);

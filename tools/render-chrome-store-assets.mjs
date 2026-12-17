@@ -95,9 +95,10 @@ async function captureLiveV021Ui() {
     const dialog = optionsPage.locator('#onboarding-dialog');
     await dialog.waitFor({ state: 'visible' });
 
+    await optionsPage.locator('#onboarding-purpose > summary').click();
     await optionsPage.locator('[name="onboarding-purpose-choice"][value="daily"]').check();
     await optionsPage.locator('[name="onboarding-purpose-choice"][value="research"]').check();
-    await optionsPage.locator('#onboarding-next').click();
+    await optionsPage.locator('#onboarding-purpose > summary').click();
 
     const presetOptions = await optionsPage.locator('#onboarding-preset option').evaluateAll((opts) =>
       opts.map((o) => ({ value: o.getAttribute('value'), text: o.textContent })),

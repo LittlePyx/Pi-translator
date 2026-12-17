@@ -1,3 +1,4 @@
+import { attentionRows, hatnetEquations, hatnetHint, hatnetInline, selectHatnetCustomRange } from './support/hatnet-replay';
 import type { Route } from '@playwright/test';
 import { readFile, writeFile } from 'node:fs/promises';
 import type { SourceEquation } from '../../core/translation/source-equations';
@@ -6,19 +7,6 @@ import { createNumberedPdf } from '../support/numbered-pdf';
 
 installEdgeExtensionHooks();
 const endpoint = 'https://www.overleaf.com/pi-translator-e2e-vision/**';
-const equations: Record<string, string> = {
-  '1': String.raw`y=Ax,`,
-  '2': String.raw`\hat{x}=\operatorname*{arg\,min}_x\frac12\|y-Ax\|_2^2+\lambda R(x),`,
-  '3': String.raw`z_k=x_{k-1}+\rho A^\top(y-Ax_{k-1}),`,
-  '4': String.raw`x_k=\operatorname*{arg\,min}_x\frac{1}{2\sigma^2}\|z_k-x\|_2^2+R(x),`,
-  '12': String.raw`Q^h=FW_q^h,\quad Q^l=FW_q^l,`,
-  '13': String.raw`K^h=FW_k^h,\quad K^l=\mathrm{AvgPool}(F)W_k^l,`,
-  '14': String.raw`V^h=FW_v^h,\quad V^l=\mathrm{AvgPool}(F)W_v^l,`,
-  '15': String.raw`\begin{aligned}\bar E_i^h&=\mathrm{softmax}(\frac{\bar Q_i^h\bar K_i^{h\top}}{\sqrt d})\bar V_i^h,\\\bar E_i^l&=\mathrm{softmax}(\frac{\bar Q_i^l\bar K_i^{l\top}}{\sqrt d})\bar V_i^l.\end{aligned}`,
-  '16': String.raw`\mathrm{S-SA}(\mathbf F)=\mathrm{Concat}(\mathbf E^h\mathbf W_h,\mathbf E^l\mathbf W_l),`,
-  '17': String.raw`\mathrm{C-SA}(F)=F*\mathrm{Sigmoid}(\mathrm{ReLU}(\mathrm{GAP}(F)W_1)W_2),`,
-};
-
 test('binds portable PDF equation labels without a local paper or model tags', async () => {
   const reader = await context.newPage();
   await reader.addInitScript(() => { Object.defineProperty(File.prototype, 'lastModified', { get: () => 1_700_000_000_000 }); });
@@ -72,15 +60,13 @@ test(`binds real HATNet source labels with tag-free simulated replies, conflict=
     const line = prompt.split('\n').find((line) => line.startsWith('sourceEquations='));
     const rows = line ? JSON.parse(line.slice('sourceEquations='.length)) as SourceEquation[] : [];
     sentRows.push(...rows);
+    const hint = hatnetHint(prompt);
     const formulas = rows.length ? rows.filter((row) => conflict || row.number !== '4').flatMap((row) => (!conflict && row.number === '3' ? [
-      `\\left\\{\\begin{aligned}${equations['3']}\\\\${equations['4']}\\end{aligned}\\right.`,
-    ] : row.number === '15' ? [
-      String.raw`\bar E_i^h=\mathrm{softmax}(\frac{\bar Q_i^h\bar K_i^{h\top}}{\sqrt d})\bar V_i^h,`,
-      String.raw`\bar E_i^l=\mathrm{softmax}(\frac{\bar Q_i^l\bar K_i^{l\top}}{\sqrt d})\bar V_i^l.`,
-    ] : [equations[row.number] ?? 'x=y']).map((latex) => ({ display: true, latex,
+      `\\left\\{\\begin{aligned}${hatnetEquations['3']}\\\\${hatnetEquations['4']}\\end{aligned}\\right.`,
+    ] : row.number === '15' ? attentionRows : [hatnetEquations[row.number]!]).map((latex) => ({ display: true, latex,
       sourceEquationId: conflict && row.number === '16' ? 'eq-p99-x1-y1' : row.id })))
       .map((entry, i) => ({ ...entry, id: `m${i + 1}` }))
-      : [{ id: 'm1', display: false, latex: 'N' }];
+      : [{ id: 'm1', display: false, latex: hatnetInline(hint) ?? 'N' }];
     const refs = formulas.map((entry) => `{{${entry.id}}}`).join('\n');
     // Deliberately reverse the registry and omit EVERY tag. Template order and
     // source identities, not array positions, must determine visible numbers.
@@ -95,8 +81,7 @@ test(`binds real HATNet source labels with tag-free simulated replies, conflict=
     await reader.setViewportSize({ width: 1520, height: 1040 });
     await reader.goto(`chrome-extension://${extensionId}/pdf.html`);
     await reader.locator('#file-input').setInputFiles(file);
-    await reader.locator('#translate-document').click();
-    await reader.locator('#pdf-document-translation-range').selectOption('custom');
+    await selectHatnetCustomRange(reader);
     await reader.locator('#pdf-document-translation-custom-pages').fill('2,4-5');
     await reader.locator('#pdf-document-translation-custom-range').getByRole('button', { name: '应用' }).click();
     expect(requests).toBe(0);
@@ -105,6 +90,8 @@ test(`binds real HATNet source labels with tag-free simulated replies, conflict=
     await reader.locator('#pdf-document-translation-view-reading').click();
     const card = reader.locator('[data-translation-block="P2B1"]');
     await expect(card).toHaveAttribute('data-translation-mode', 'vision');
+    await expect(card.locator('math annotation').filter({hasText:String.raw`\mathbf{A}`}).first()).toBeAttached();
+    await expect(card.locator('math annotation').filter({hasText:String.raw`\mathcal{R}`}).first()).toBeAttached();
     await expect(card.locator('.pi-equation-tag')).toHaveText(['(1)', '(2)', '(3)', '(4)']);
     await expect(card.locator('.pdf-equation-row-group')).toHaveCount(1);
     await expect(card.locator('.pdf-equation-row-group .pi-equation-tag')).toHaveText(['(3)', '(4)']);
@@ -112,8 +99,8 @@ test(`binds real HATNet source labels with tag-free simulated replies, conflict=
     const formula15 = reader.locator('[data-source-equation-id]').filter({ has: reader.locator('.pi-equation-tag').filter({ hasText: '(15)' }) });
     await expect(formula15).toHaveCount(1);
     await expect(formula15.locator('annotation')).toContainText('gathered');
-    await expect(formula15.locator('annotation')).toContainText(String.raw`\bar E_i^h`);
-    await expect(formula15.locator('annotation')).toContainText(String.raw`\bar E_i^l`);
+    await expect(formula15.locator('annotation')).toContainText(String.raw`\bar{\mathbf{E}}_i^h`);
+    await expect(formula15.locator('annotation')).toContainText(String.raw`\bar{\mathbf{E}}_i^l`);
     await formula15.screenshot({ path: testInfo.outputPath('equation15-shared-number.png') });
     await expect(formula16).toHaveAttribute('data-translation-mode', conflict ? 'review' : 'vision');
     if (conflict) {
@@ -161,10 +148,20 @@ test(`binds real HATNet source labels with tag-free simulated replies, conflict=
     expect(placement.every((gap) => gap >= 6)).toBe(true);
     await reader.reload();
     await reader.locator('#file-input').setInputFiles(file);
+    const restoreStarted = Date.now();
     await reader.locator('#translate-document').click();
+    // Reload rebuilds the text layer for all 11 pages before restoring the
+    // original session. Check completion separately from equation rendering.
+    await expect(reader.locator('#pdf-document-translation')).toHaveAttribute('data-phase', 'complete', { timeout: 35_000 });
     await expect(card.locator('.pi-equation-tag')).toHaveText(['(1)', '(2)', '(3)', '(4)']);
     await expect(formula15).toHaveCount(1);
     expect(requests).toBe(beforeLocal);
+    await writeFile(testInfo.outputPath('numbered-restore.json'), JSON.stringify({
+      simulated: true, conflict, restoredInMs: Date.now() - restoreStarted,
+      phase: await reader.locator('#pdf-document-translation').getAttribute('data-phase'),
+      labels: await card.locator('.pi-equation-tag').allTextContents(),
+      extraRequests: requests - beforeLocal,
+    }, null, 2));
     for (const number of ['1', '2', '3', '4', '12', '13', '14', '15', '16', '17']) expect(sentRows.filter((row) => row.number === number)).toHaveLength(1);
   } finally { await reader.close(); await context.unroute(endpoint, handle); }
 });

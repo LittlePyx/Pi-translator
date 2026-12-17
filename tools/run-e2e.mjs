@@ -12,6 +12,6 @@ if(unknown.length||missing.length||new Set(declared).size!==declared.length||gro
   console.error(JSON.stringify({message:'Every browser spec must belong to the offline suite or an explicitly documented opt-in group.',unknown,missing}));process.exit(1);
 }
 if(process.argv.includes('--check')){console.log(JSON.stringify({offline:groups.offline.length,optIn:groups.optIn.length,total:actual.length}));process.exit(0)}
-const result=spawnSync(process.execPath,[path.join(root,'node_modules/@playwright/test/cli.js'),'test',...groups.offline,...process.argv.slice(2)],{cwd:root,stdio:'inherit',env:process.env});
+const result=spawnSync(process.execPath,[path.join(root,'node_modules/@playwright/test/cli.js'),'test',...groups.offline,...process.argv.slice(2)],{cwd:root,stdio:'inherit',env:{...process.env,PI_E2E_OFFLINE:'1'}});
 if(result.error)throw result.error;
 process.exit(result.status??1);

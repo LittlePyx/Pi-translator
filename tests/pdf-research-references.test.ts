@@ -2,6 +2,17 @@ import {describe,it,expect} from 'vitest';
 import {buildResearchReferenceIndex,researchReferenceMatches,type ResearchReferenceBlock as Block} from '../core/pdf/research-references';
 const equation:Block={id:'equation',pageNumber:2,text:'energy',sourceEquations:[{id:'eq-p2-x90-y200',number:'15',rowHint:'E = mc2'}]};
 describe('source-derived research references',()=>{
+  it('keeps a chapter label distinct from its numeric prefix and surrounding punctuation', () => {
+    const index = buildResearchReferenceIndex([
+      {id:'chart',kind:'figure',pageNumber:12,text:'Figure 5.3: Accuracy.'},
+      {id:'table',kind:'table',pageNumber:13,text:'Table 5.3. Data.'},
+      {id:'other',kind:'figure',pageNumber:14,text:'Figure 6.123: Unsupported.'},
+    ]);
+    const text = 'Figure 5. Table 5. (see Figure 5.3). Table 5.3, Fig. 5.30, Fig. 6.12.';
+    expect(researchReferenceMatches(text,index).map(m=>[text.slice(m.start,m.end),m.target.blockId]))
+      .toEqual([['Figure 5.3','chart'],['Table 5.3','table']]);
+    expect(index.size).toBe(2);
+  });
   it('links explicit references to unique source equation, figure, table and section identities',()=>{
     const blocks:Block[]=[equation,{id:'figure',pageNumber:3,kind:'figure',text:'Figure 2. The result.'},{id:'table',pageNumber:4,kind:'table',text:'Table 1: Results'},{id:'section',pageNumber:5,text:'3.1 Method',headingLevel:2}];
     const index=buildResearchReferenceIndex(blocks),text='参见式（15）所示、图 2、表 1，以及 Section 3.1. Eq. (15) agrees. 详见第 3.1 节。';

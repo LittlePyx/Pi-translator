@@ -5,7 +5,7 @@ import {context,expect,installEdgeExtensionHooks,page,selectElementText,test} fr
 const replayFile=process.env.PI_WEB_CORE_REPLAY;
 const bytes=replayFile?readFileSync(replayFile):undefined;
 const replay=bytes?JSON.parse(bytes.toString()):undefined;
-installEdgeExtensionHooks();
+installEdgeExtensionHooks({offline:true});
 test.skip(!replay,'Opt-in exact historical real responses, replayed without external model requests.');
 
 test('replays every fixed real response with complete meanings and no new model generation',async({},info)=>{
@@ -36,11 +36,17 @@ test('replays every fixed real response with complete meanings and no new model 
       const senses=(response.lookup?.senses??[]).filter((sense:any)=>sense.meaning.trim().replace(/\s+/gu,' ').toLocaleLowerCase()!==response.translation.trim().replace(/\s+/gu,' ').toLocaleLowerCase());
       if(senses.length){
         await expect(details).not.toHaveAttribute('open','');
-        await expect(overlay.locator('.lexical-sense')).toBeHidden();
+        // The local dictionary supplements the sealed provider definition.
+        // Snapshot's local sense duplicates the primary meaning and is omitted.
+        const meanings=senses.map((sense:any)=>sense.meaning);
+        if(entry.caseId==='python-approximation-term')meanings.push('近似；逼近');
+        const rows=overlay.locator('.lexical-sense');
+        await expect(rows).toHaveCount(meanings.length);
+        for(let i=0;i<meanings.length;i++)await expect(rows.nth(i)).toBeHidden();
         await overlay.locator('.surface').screenshot({path:info.outputPath(`${entry.caseId}-collapsed.png`)});
         await details.locator('summary').focus();await page.keyboard.press('Enter');
-        await expect(overlay.locator('.lexical-sense-meaning')).toHaveText(senses.map((sense:any)=>sense.meaning));
-        await expect(overlay.locator('.lexical-sense').first()).toBeVisible();
+        await expect(overlay.locator('.lexical-sense-meaning')).toHaveText(meanings);
+        for(let i=0;i<meanings.length;i++)await expect(rows.nth(i)).toBeVisible();
         await overlay.locator('.surface').screenshot({path:info.outputPath(`${entry.caseId}-expanded.png`)});
       }else await expect(details).toHaveCount(0);
       expect(await overlay.locator('.surface').evaluate(node=>node.scrollWidth-node.clientWidth)).toBeLessThanOrEqual(1);

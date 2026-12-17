@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   pdfDestinationTopCoordinate,
+  resolvePdfLinkDestination,
   safePdfExternalUrl,
   safePdfLinkAnnotation,
   safePdfLinkAnnotations,
@@ -48,6 +49,32 @@ describe('Pi PDF safe link annotations', () => {
       .toEqual({ kind: 'named', action: 'NextPage' });
     expect(safePdfLinkAnnotation({ ...link({ dest: 'methods' }), rect: [0, 0, 0, 20] }, LINK_TYPE))
       .toBeUndefined();
+  });
+
+  it('keeps the actual destination column and rotates the point with the PDF', async () => {
+    const pdf = {
+      numPages: 2,
+      getDestination: async () => [1, { name: 'FitH' }, 620],
+      getPage: async () => ({
+        rotate: 0,
+        getViewport: ({ rotation }: { rotation: number }) => rotation === 90
+          ? { width: 800, height: 600, convertToViewportPoint: (x: number, y: number) => [y, x] }
+          : { width: 600, height: 800, convertToViewportPoint: (x: number, y: number) => [x, 800 - y] },
+      }),
+    } as unknown as Parameters<typeof resolvePdfLinkDestination>[0];
+    for (const destination of [[1, { name: 'XYZ' }, 330, 620, null], [1, { name: 'FitR' }, 330, 390, 500, 620]]) {
+      await expect(resolvePdfLinkDestination(pdf, destination)).resolves.toMatchObject({
+        pageNumber: 2, ratio: 180 / 800, leftRatio: 330 / 600,
+      });
+      await expect(resolvePdfLinkDestination(pdf, destination, 90)).resolves.toMatchObject({
+        pageNumber: 2, ratio: 330 / 600, leftRatio: 620 / 800,
+      });
+    }
+    const byName = await resolvePdfLinkDestination(pdf, 'cite.lake2017building');
+    expect(byName).toMatchObject({ pageNumber: 2, ratio: 180 / 800, citationHint: 'lake' });
+    expect(byName).not.toHaveProperty('leftRatio');
+    expect(await resolvePdfLinkDestination(pdf, [1, { name: 'XYZ' }, null, 620, null]))
+      .not.toHaveProperty('leftRatio');
   });
 
   it('bounds pathological pages and extracts supported destination top coordinates', () => {

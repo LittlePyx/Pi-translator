@@ -13,6 +13,7 @@ import {
   setStoredSidebarMode,
   test,
   textRequests,
+  visionRequests,
   type TestChromeApi,
   type TestChromeStorageArea,
 } from './support/edge-extension-fixture';
@@ -1261,16 +1262,264 @@ test('keeps missing configured terminology as a quiet local review', async ({}, 
   }
 });
 
-test('skips sensitive form fields during continuous translation', async () => {
+async function openFixtureCard() {
+  await setStoredSidebarMode('floating');
+  await page.bringToFront();
+  await page.goto(OVERLEAF_FIXTURE_URL);
   const overlay = page.locator('#tex-selection-translator-root');
-  await page.locator('#payment').evaluate((element) => {
+  await selectElementText('#source');
+  await overlay.locator('.trigger').click();
+  await expect(overlay.locator('.body')).toContainText('一致的学术翻译');
+  return overlay;
+}
+
+async function selectProtectedField(sameAsSource = false) {
+  await page.locator('#payment').evaluate((element, sameAsSource) => {
     const input = element as HTMLInputElement;
-    input.focus();
+    if (sameAsSource) input.value = document.querySelector('#source')!.textContent!;
+    input.focus({preventScroll: true});
     input.setSelectionRange(0, input.value.length);
     document.dispatchEvent(new Event('selectionchange'));
+  }, sameAsSource);
+}
+
+for (const target of ['an open menu', 'a correction and both term fields'] as const)
+test(`keeps ${target} when the final history arrives after the visible translation`, async () => {
+  const worker = context.serviceWorkers()[0]!;
+  try {
+    // Deliver the real result to the content script first and hold only its
+    // acknowledgement. No extra translation or mock UI is involved.
+    await worker.evaluate(() => {
+      const scope = globalThis as any;
+      const tabs = scope.chrome.tabs, send = tabs.sendMessage;
+      let release!: () => void;
+      const pending = new Promise<void>(resolve => { release = resolve; });
+      scope.historyDelivery = {
+        waiting: false,
+        finish: () => { tabs.sendMessage = send; release(); },
+      };
+      tabs.sendMessage = async (...args: any[]) => {
+        const reply = await send.apply(tabs, args);
+        if (args[1]?.type === 'TRANSLATION_PROGRESS' && args[1]?.payload?.result) {
+          scope.historyDelivery.waiting = true;
+          await pending;
+        }
+        return reply;
+      };
+    });
+    const overlay = await openFixtureCard();
+    await expect.poll(() => worker.evaluate(() => (globalThis as any).historyDelivery.waiting)).toBe(true);
+    await openTranslationMore(overlay);
+    if (target === 'an open menu') {
+      const item = overlay.getByRole('button', {name: '在浏览器侧栏中显示', exact: true});
+      await item.focus();
+      const calls = textRequests.length + visionRequests.length;
+      await worker.evaluate(() => (globalThis as any).historyDelivery.finish());
+      await page.waitForTimeout(500);
+      await expect(item).toBeVisible();
+      await expect(item).toBeFocused();
+      await item.click();
+      await expect(overlay).toHaveAttribute('data-pi-view', 'hidden');
+      expect(textRequests.length + visionRequests.length).toBe(calls);
+      return;
+    }
+    await overlay.locator('.correction-action').click();
+    const editor = overlay.locator('.correction-text-part').first();
+    await editor.fill('尚未提交的修正');
+    await overlay.locator('details.correction-term-disclosure > summary').click();
+    const fields = overlay.locator('.correction-term-fields input');
+    await fields.first().fill('translation');
+    await fields.last().fill('保留的术语');
+    const calls = textRequests.length + visionRequests.length;
+    await worker.evaluate(() => (globalThis as any).historyDelivery.finish());
+    await page.waitForTimeout(500);
+    await expect(editor).toHaveValue('尚未提交的修正');
+    await expect(fields.first()).toHaveValue('translation');
+    await expect(fields.last()).toHaveValue('保留的术语');
+    await expect(fields.last()).toBeFocused();
+    await overlay.getByRole('button', {name: '取消', exact: true}).click();
+    await expect(overlay.locator('.body')).toContainText('一致的学术翻译');
+    expect(textRequests.length + visionRequests.length).toBe(calls);
+  } finally {
+    await worker.evaluate(() => {
+      const scope = globalThis as any;
+      scope.historyDelivery?.finish();
+      delete scope.historyDelivery;
+    });
+    await closeVisibleTranslationSurfaceForCleanup();
+    await clearBrowserSelection();
+  }
+});
+
+test('skips sensitive form fields during continuous translation even for matching text', async () => {
+  try {
+    const overlay = await openFixtureCard();
+    await overlay.getByTitle('在页面侧栏中显示').click();
+    await expect(overlay).toHaveAttribute('data-pi-view', 'sidebar');
+    const calls = textRequests.length + visionRequests.length;
+    await selectProtectedField(true);
+    await expect(overlay.locator('.notice')).toContainText('已跳过敏感输入区域');
+    await page.waitForTimeout(450);
+    expect(textRequests.length + visionRequests.length).toBe(calls);
+  } finally {
+    await closeVisibleTranslationSurfaceForCleanup();
+    await clearBrowserSelection();
+  }
+});
+
+for (const surface of ['card', 'sidebar', 'browser'] as const) {
+  test(`keeps an unsaved ${surface} correction through other selections without issuing or replaying requests`, async () => {
+    let panel: Page | undefined;
+    try {
+      const overlay = await openFixtureCard();
+      if (surface === 'sidebar') {
+        await overlay.getByTitle('在页面侧栏中显示').click();
+        await expect(overlay).toHaveAttribute('data-pi-view', 'sidebar');
+      } else if (surface === 'browser') {
+        await openTranslationMore(overlay);
+        await overlay.getByRole('button', {name: '在浏览器侧栏中显示', exact: true}).click();
+        panel = await context.newPage();
+        await panel.goto(`chrome-extension://${extensionId}/sidepanel.html`);
+        await page.bringToFront();
+        await expect(panel.locator('#translation-text')).toContainText('一致的学术翻译');
+      }
+      const host = panel ?? overlay;
+      await openTranslationMore(host);
+      await (panel ? panel.locator('#correct') : overlay.getByRole('button', {name: '修正译文'})).click();
+      const input = host.locator('.correction-text-part').first();
+      await input.fill('保留尚未保存的译文');
+      const calls = textRequests.length + visionRequests.length;
+      await selectProtectedField();
+      await page.waitForTimeout(450);
+      await expect(input).toHaveValue('保留尚未保存的译文');
+      await page.locator('#payment').blur();
+      await selectElementText('#global-term-source');
+      await page.waitForTimeout(450);
+      await expect(input).toHaveValue('保留尚未保存的译文');
+      expect(textRequests.length + visionRequests.length).toBe(calls);
+      if (panel) {
+        const other = await context.newPage();
+        try {
+          await other.bringToFront();
+          await expect(panel.locator('#status')).toContainText('请先完成或取消当前编辑');
+          await expect(input).toHaveValue('保留尚未保存的译文');
+          await page.bringToFront();
+          await expect(panel.locator('#status')).toBeEmpty();
+          await expect(input).toHaveValue('保留尚未保存的译文');
+        } finally { await other.close(); }
+      }
+      const save = surface === 'sidebar';
+      await host.getByRole('button', {name: save ? '保存' : '取消', exact: true}).click();
+      await expect(input).toHaveCount(0);
+      await page.evaluate(() => window.dispatchEvent(new Event('scroll')));
+      await page.waitForTimeout(450);
+      const body = panel ? panel.locator('#translation-text') : overlay.locator('.body');
+      await expect(body).toContainText(save ? '保留尚未保存的译文' : '一致的学术翻译');
+      expect(textRequests.length + visionRequests.length).toBe(calls);
+      if (save) {
+        await overlay.getByRole('button', {name: '撤销上次译文修正'}).click();
+        await expect(body).toContainText('一致的学术翻译');
+      }
+      await selectElementText('#lookup-source');
+      if (surface === 'card') await overlay.locator('.trigger').click();
+      await expect(panel ? body : overlay.locator('.lexical-meaning')).toHaveText('连续性');
+    } finally {
+      await panel?.close();
+      await page.bringToFront();
+      await closeVisibleTranslationSurfaceForCleanup();
+      await clearBrowserSelection();
+      await setStoredSidebarMode('floating');
+    }
   });
-  await expect(overlay).toHaveAttribute('data-pi-view', 'sidebar');
-  await expect(overlay.locator('.notice')).toContainText('已跳过敏感输入区域');
+}
+
+test('keeps the reading edge through cancel, save and undo in the browser correction editor', async () => {
+  const panel = await context.newPage();
+  try {
+    const overlay = await openFixtureCard();
+    await openTranslationMore(overlay);
+    await overlay.getByRole('button', {name: '在浏览器侧栏中显示', exact: true}).click();
+    await panel.setViewportSize({width: 300, height: 420});
+    await panel.goto(`chrome-extension://${extensionId}/sidepanel.html`);
+    await page.bringToFront();
+    const body = panel.locator('#translation-text'), progress = panel.locator('#reading-progress');
+    await expect(body).toContainText('一致的学术翻译');
+    await selectElementText('#browser-long-source');
+    await expect(body).toContainText('只有确实超出一屏的结果');
+    await expect(progress).toHaveText('顶部');
+    const requests = textRequests.length + visionRequests.length;
+    const atEnd = async () => {
+      await expect(progress).toHaveText('底部');
+      await panelLayoutFrames(panel);
+      await expect.poll(() => panel.evaluate(() => {
+        const scroll = document.scrollingElement!;
+        return scroll.scrollHeight - scroll.clientHeight - scroll.scrollTop;
+      })).toBeLessThanOrEqual(2);
+    };
+    const edited = '这是本次手动补充。';
+    for (const action of ['取消','保存']) {
+      await panel.locator('#reading-bottom').evaluate((button: HTMLButtonElement) => button.click());
+      await atEnd();
+      await openTranslationMore(panel);
+      await panel.locator('#correct').click();
+      const input = panel.locator('.correction-text-part').first();
+      await input.fill(edited + await input.inputValue());
+      await expect(input).toBeFocused();
+      await panel.getByRole('button', {name: action, exact: true}).click();
+      await expect(input).toHaveCount(0);
+      if (action === '保存') await expect(body).toContainText(edited);
+      else await expect(body).not.toContainText(edited);
+      await atEnd();
+    }
+    await panel.locator('#undo-correction').click();
+    await expect(body).not.toContainText(edited);
+    await expect(body).toContainText('只有确实超出一屏的结果');
+    await expect(panel.locator('#status')).toContainText('已撤销修正');
+    await atEnd();
+
+    // Commit the undo, but hold its direct acknowledgement after the session
+    // broadcast. Scrolling and moving focus in the meantime must take priority.
+    await openTranslationMore(panel);
+    await panel.locator('#correct').click();
+    const draft = panel.locator('.correction-text-part').first();
+    await draft.fill(edited + await draft.inputValue());
+    await panel.getByRole('button', {name: '保存', exact: true}).click();
+    await expect(body).toContainText(edited);
+    await atEnd();
+    await panel.evaluate(() => {
+      const scope = globalThis as any;
+      const runtime = scope.chrome.runtime;
+      const send = runtime.sendMessage.bind(runtime);
+      runtime.sendMessage = async (message: any, ...args: any[]) => {
+        if (message.type !== 'UNDO_PDF_SIDE_PANEL_TRANSLATION_RESULT') return send(message, ...args);
+        runtime.sendMessage = send;
+        const response = await send(message, ...args);
+        await new Promise<void>(resolve => scope.releaseUndo = resolve);
+        return response;
+      };
+    });
+    await panel.locator('#undo-correction').click();
+    await expect.poll(() => panel.evaluate(() => typeof (globalThis as any).releaseUndo)).toBe('function');
+    await expect(body).not.toContainText(edited);
+    await atEnd();
+    await setPanelReadingFraction(panel, .4);
+    await panel.locator('#copy').focus();
+    const beforeReply = await panelReadingGeometry(panel);
+    expect(beforeReply.progress).toBeCloseTo(.4, 1);
+    await panel.evaluate(() => (globalThis as any).releaseUndo());
+    await expect(panel.locator('#status')).toContainText('已撤销修正');
+    await panelLayoutFrames(panel);
+    await expect(panel.locator('#copy')).toBeFocused();
+    expect((await panelReadingGeometry(panel)).top).toBe(beforeReply.top);
+    await expect(body).not.toContainText(edited);
+    expect(textRequests.length + visionRequests.length).toBe(requests);
+  } finally {
+    await panel.close();
+    await page.bringToFront();
+    await closeVisibleTranslationSurfaceForCleanup();
+    await clearBrowserSelection();
+    await setStoredSidebarMode('floating');
+  }
 });
 
 // Hold only the next local MathML reply. No translation or OCR request is added.

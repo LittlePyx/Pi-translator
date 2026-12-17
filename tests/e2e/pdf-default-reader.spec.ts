@@ -1,3 +1,4 @@
+import { offlineBrowserArgs } from './support/offline-network';
 import { createServer, type Server } from 'node:http';
 import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -78,7 +79,7 @@ test('routes real PDF responses and local files while preserving native escape, 
     const launch = () => chromium.launchPersistentContext(profile, {
       ...(BROWSER_EXECUTABLE ? { executablePath: BROWSER_EXECUTABLE } : {}),
       headless: process.env.PI_E2E_HEADLESS === '1', locale: 'zh-CN',
-      args: [`--disable-extensions-except=${isolated}`, `--load-extension=${isolated}`, '--no-first-run', '--no-default-browser-check', '--allow-file-access-from-files'],
+      args: [...offlineBrowserArgs, `--disable-extensions-except=${isolated}`, `--load-extension=${isolated}`, '--no-first-run', '--no-default-browser-check', '--allow-file-access-from-files'],
     });
     browser = await launch();
     let worker = browser.serviceWorkers()[0] ?? await browser.waitForEvent('serviceworker');

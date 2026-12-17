@@ -57,6 +57,10 @@ async function jump(reader: Page, pageNumber: number) {
   await input.fill(String(pageNumber));
   await input.press('Enter');
   await expect(reader.locator(`.pdf-page[data-page-number="${pageNumber}"]`)).toHaveAttribute('data-rendered', 'ready', { timeout: 30_000 });
+  await expectRenderQueueSettled(reader);
+}
+
+async function expectRenderQueueSettled(reader: Page) {
   await expect.poll(() => reader.locator('.pdf-page[data-rendered="queued"], .pdf-page[data-rendered="loading"]').count()).toBe(0);
   await expect.poll(() => reader.locator('.pdf-page[data-rendered]').count()).toBeLessThanOrEqual(5);
 }
@@ -185,13 +189,28 @@ for (const sample of plan?.samples ?? [{ id: 'requires-plan' } as Sample]) {
       if (sample.id === 'long' || sample.id === 'columns') {
         await reader.setViewportSize({ width: 360, height: 780 });
         await reader.locator('#pdf-reader-menu > summary').click();
+        // A correct first-page width can precede seconds of text-layer work.
+        // Measure the full retained window, with the same limits as page jumps.
+        await cdp.send('Performance.enable');
+        const styleSeconds = async () => (await cdp.send('Performance.getMetrics')).metrics
+          .find(metric => metric.name === 'RecalcStyleDuration')?.value;
+        const stylesBefore = await styleSeconds();
+        const fitStart = performance.now();
         await reader.locator('#fit-width').click();
         await reader.keyboard.press('Escape');
         await expect.poll(() => reader.locator('.pdf-page').first().evaluate(page => Math.abs(page.getBoundingClientRect().width - (document.querySelector<HTMLElement>('#document-stage')!.clientWidth - 30)))).toBeLessThanOrEqual(1);
         const current = await reader.locator('#page-number').inputValue();
         await expect(reader.locator(`.pdf-page[data-page-number="${current}"]`)).toHaveAttribute('data-rendered', 'ready');
-        measurements.narrow = await reader.evaluate(() => ({ overflow: document.documentElement.scrollWidth - innerWidth }));
-        expect((measurements.narrow as { overflow: number }).overflow).toBeLessThanOrEqual(1);
+        await expectRenderQueueSettled(reader);
+        const fitMs = Math.round(performance.now() - fitStart);
+        const stylesAfter = await styleSeconds();
+        const overflow = await reader.evaluate(() => document.documentElement.scrollWidth - innerWidth);
+        measurements.narrow = {
+          overflow, fitMs,
+          styleMs: stylesBefore !== undefined && stylesAfter !== undefined
+            ? Math.round((stylesAfter - stylesBefore) * 1000) : undefined,
+        };
+        expect(overflow).toBeLessThanOrEqual(1);
         await reader.screenshot({ path: info.outputPath('reading-narrow.png') });
       }
       expect(textRequests.length + visionRequests.length).toBe(callsBefore);

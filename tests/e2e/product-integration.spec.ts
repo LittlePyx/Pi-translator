@@ -21,7 +21,19 @@ test('keeps absolutely positioned sidenotes apart while translations expand and 
  const first=page.locator('.sidenote-margin').first(),second=page.locator('.sidenote-margin').nth(1);
  const tabId=await worker().evaluate(async url=>(await(globalThis as any).chrome.tabs.query({url}))[0].id,ARTICLE_FIXTURE_URL);await popupExtensionMessage({type:'START_BILINGUAL_PAGE',payload:{tabId,targetLanguage:'zh-CN'}});await expect(first.locator('[data-pi-bilingual-translation]')).toBeVisible();
  await expect.poll(async()=>{const a=await first.boundingBox(),b=await second.boundingBox();return b!.y-(a!.y+a!.height)}).toBeGreaterThanOrEqual(9);
- await expect(page.locator('#pi-translator-bilingual-page-control .bar')).toHaveAttribute('data-phase','complete');await page.locator('.sidenote-column').evaluate(e=>e.querySelectorAll('[data-pi-bilingual-translation]').forEach(node=>node.remove()));await expect.poll(()=>second.evaluate(e=>(e as HTMLElement).style.top)).toBe('100px');
+ const bar=page.locator('#pi-translator-bilingual-page-control .bar');
+ await expect(bar).toHaveAttribute('data-phase','complete');
+ const before=textRequests.length;
+ const column=page.locator('.sidenote-column');
+ await column.evaluate(e=>e.querySelectorAll('[data-pi-bilingual-translation]').forEach(node=>node.remove()));
+ await expect(column.locator('[data-pi-bilingual-translation]')).toHaveCount(2);
+ await expect.poll(async()=>{const a=await first.boundingBox(),b=await second.boundingBox();return b!.y-(a!.y+a!.height)}).toBeGreaterThanOrEqual(9);
+ if(await bar.getAttribute('data-collapsed')==='true') await bar.locator('[data-action="compact"]').click();
+ await bar.locator('summary').click();
+ await bar.locator('[data-action="clear"]').click();
+ await expect(column.locator('[data-pi-bilingual-translation]')).toHaveCount(0);
+ await expect.poll(()=>second.evaluate(e=>(e as HTMLElement).style.top)).toBe('100px');
+ expect(textRequests).toHaveLength(before);
 });
 
 async function popupExtensionMessage(message:unknown):Promise<any>{
