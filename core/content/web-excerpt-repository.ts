@@ -32,6 +32,13 @@ export function normalizeWebExcerptMap(value:unknown):Record<string,WebExcerpt[]
 async function pageKey(pageUrl:string):Promise<string>{const digest=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(webExcerptPageUrl(pageUrl)));return [...new Uint8Array(digest)].slice(0,16).map(byte=>byte.toString(16).padStart(2,'0')).join('')}
 export async function validateWebExcerptMap(value:unknown):Promise<Record<string,WebExcerpt[]>>{const map=normalizeWebExcerptMap(value);for(const [id,items] of Object.entries(map))if(items.length&&await pageKey(items[0]!.pageUrl)!==id)throw new Error('网页摘录页面标识与来源不匹配。');return map}
 export function webExcerptAnchorKey(item:Pick<WebExcerpt,'anchor'>):string{return JSON.stringify(item.anchor)}
+/** A double click can include a space that lookup trims. Match only when both
+ * surrounding strings agree. Keep exact anchor keys for backup and edits. */
+export function sameWebExcerptQuote(a:Pick<WebExcerpt,'anchor'>,b:Pick<WebExcerpt,'anchor'>):boolean{
+  const clean=(text:string)=>text.trim().replace(/\s+/gu,' ');
+  return a.anchor.prefix===b.anchor.prefix && a.anchor.suffix===b.anchor.suffix &&
+    clean(a.anchor.sourceText)===clean(b.anchor.sourceText);
+}
 export async function listWebExcerpts(pageUrl?:string):Promise<WebExcerpt[]>{
   const map=await validateWebExcerptMap((await browser.storage.local.get(WEB_EXCERPTS_KEY))[WEB_EXCERPTS_KEY]);
   const records=pageUrl?map[await pageKey(pageUrl)]??[]:Object.values(map).flat();return records.sort((a,b)=>b.updatedAt-a.updatedAt);
@@ -53,7 +60,7 @@ export function updateWebExcerptCitation(item:WebExcerpt,citation:ExcerptCitatio
 })}
 export function saveWebExcerpt(value:WebExcerpt):Promise<void>{return withDocumentStorageLock(async()=>{
   const item=normalizeWebExcerpt(value),id=await pageKey(item.pageUrl),map=normalizeWebExcerptMap((await browser.storage.local.get(WEB_EXCERPTS_KEY))[WEB_EXCERPTS_KEY]);
-  if((map[id]??[]).some(old=>old.markerId!==item.markerId&&webExcerptAnchorKey(old)===webExcerptAnchorKey(item)))throw new TranslationError('REQUEST_ABORTED','这段原文已有保存的摘录，旧译文和笔记已保留。请在文档库查看或编辑原记录。');
+  if((map[id]??[]).some(old=>old.markerId!==item.markerId&&sameWebExcerptQuote(old,item)))throw new TranslationError('REQUEST_ABORTED','这段原文已有保存的摘录，旧译文和笔记已保留。请在文档库查看或编辑原记录。');
   map[id]=[item,...(map[id]??[]).filter(old=>old.markerId!==item.markerId&&webExcerptAnchorKey(old)!==webExcerptAnchorKey(item))];
   await browser.storage.local.set({[WEB_EXCERPTS_KEY]:normalizeWebExcerptMap(map)});
 })}
@@ -65,9 +72,12 @@ export function removeUnchangedWebExcerpt(item:WebExcerpt):Promise<void>{return 
   if(JSON.stringify(map[id]?.find(record=>record.markerId===item.markerId))!==JSON.stringify(normalizeWebExcerpt(item)))throw new Error('摘录已在其他窗口修改或删除，原有内容未改变。');
   map[id]=map[id]!.filter(record=>record.markerId!==item.markerId);if(!map[id].length)delete map[id];await browser.storage.local.set({[WEB_EXCERPTS_KEY]:map});
 })}
-export function restoreDeletedWebExcerpt(value:WebExcerpt):Promise<void>{return withDocumentStorageLock(async()=>{
+export function restoreDeletedWebExcerpt(value:WebExcerpt):Promise<void>{
+  return insertWebExcerpt(value,'这段原文已有新记录，撤销不会覆盖现有译文或笔记。');
+}
+export function insertWebExcerpt(value:WebExcerpt,conflictMessage='这段原文已有新笔记，草稿已保留。'):Promise<void>{return withDocumentStorageLock(async()=>{
   const item=normalizeWebExcerpt(value),id=await pageKey(item.pageUrl),map=await validateWebExcerptMap((await browser.storage.local.get(WEB_EXCERPTS_KEY))[WEB_EXCERPTS_KEY]);
-  if((map[id]??[]).some(record=>record.markerId===item.markerId||webExcerptAnchorKey(record)===webExcerptAnchorKey(item)))throw new Error('这段原文已有新记录，撤销不会覆盖现有译文或笔记。');
+  if((map[id]??[]).some(record=>record.markerId===item.markerId||sameWebExcerptQuote(record,item)))throw new Error(conflictMessage);
   map[id]=[...(map[id]??[]),item];await browser.storage.local.set({[WEB_EXCERPTS_KEY]:normalizeWebExcerptMap(map)});
 })}
 export function mergeWebExcerptMaps(current:unknown,incoming:unknown):Record<string,WebExcerpt[]>{

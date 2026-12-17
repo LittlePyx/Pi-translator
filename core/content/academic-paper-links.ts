@@ -1,8 +1,17 @@
 import { t } from '../i18n/ui-language';
 import type { RuntimeMessage } from '../messaging/messages';
 
+export type AcademicPaperPlatform =
+  | 'arxiv'
+  | 'openreview'
+  | 'huggingface'
+  | 'acl'
+  | 'cvf'
+  | 'pmlr'
+  | 'pmc';
+
 export interface AcademicPaperPdfTarget {
-  platform: 'arxiv' | 'openreview';
+  platform: AcademicPaperPlatform;
   pdfUrl: string;
   anchor: HTMLAnchorElement;
 }
@@ -14,28 +23,125 @@ function parseHttpUrl(raw: string | undefined, base?: string): URL | undefined {
   if (!raw) return undefined;
   try {
     const parsed = base ? new URL(raw, base) : new URL(raw);
-    return parsed.protocol === 'https:' || parsed.protocol === 'http:' ? parsed : undefined;
+    return !parsed.username && !parsed.password &&
+      (parsed.protocol === 'https:' || parsed.protocol === 'http:') ? parsed : undefined;
   } catch {
     return undefined;
   }
 }
 
+function paperHost(host: string, domain: string): boolean {
+  return host === domain || host.endsWith('.' + domain);
+}
+
+function sameArxivPaper(articleId: string, pdfId: string): boolean {
+  return pdfId === articleId || pdfId.replace(/v\d+$/iu, '') === articleId;
+}
+
 export function detectAcademicPaperPlatform(
   pageUrl: string,
-): 'arxiv' | 'openreview' | undefined {
+): AcademicPaperPlatform | undefined {
   const url = parseHttpUrl(pageUrl);
   if (!url) return undefined;
   const host = url.hostname.toLowerCase();
-  if ((host === 'arxiv.org' || host.endsWith('.arxiv.org')) && url.pathname.startsWith('/abs/')) {
+  if (paperHost(host, 'arxiv.org') && url.pathname.startsWith('/abs/')) {
     return 'arxiv';
   }
   if (
-    (host === 'openreview.net' || host.endsWith('.openreview.net')) &&
+    paperHost(host, 'openreview.net') &&
     (url.pathname === '/forum' || url.pathname.startsWith('/forum/'))
   ) {
     return 'openreview';
   }
+  if (
+    (host === 'huggingface.co' || host === 'www.huggingface.co') &&
+    /^\/papers\/\d{4}\.\d{4,5}(?:v\d+)?\/?$/iu.test(url.pathname)
+  ) {
+    return 'huggingface';
+  }
+  if (
+    paperHost(host, 'aclanthology.org') &&
+    /^\/[A-Za-z0-9._-]+\/?$/u.test(url.pathname) &&
+    !/\.pdf$/iu.test(url.pathname) &&
+    !/^\/(?:events|venues|sigs|people|volumes|anthology|faq|info|posts)\/?$/iu.test(url.pathname)
+  ) {
+    return 'acl';
+  }
+  if (host === 'openaccess.thecvf.com' && /\/html\/[^/]+\.html$/iu.test(url.pathname)) {
+    return 'cvf';
+  }
+  if (host === 'proceedings.mlr.press' && /^\/v\d+\/[^/]+\.html$/iu.test(url.pathname)) {
+    return 'pmlr';
+  }
+  if (
+    ((host === 'pmc.ncbi.nlm.nih.gov' && /^\/articles\/PMC\d+\/?$/iu.test(url.pathname)) ||
+      ((host === 'ncbi.nlm.nih.gov' || host === 'www.ncbi.nlm.nih.gov') &&
+        /^\/pmc\/articles\/PMC\d+\/?$/iu.test(url.pathname)))
+  ) {
+    return 'pmc';
+  }
   return undefined;
+}
+
+type PaperLink = Pick<AcademicPaperPdfTarget, 'anchor' | 'pdfUrl'>;
+
+function articlePdfLink(
+  platform: Exclude<AcademicPaperPlatform, 'openreview' | 'arxiv'>,
+  page: URL,
+  doc: Document,
+): PaperLink | undefined {
+  const slug = page.pathname.split('/').filter(Boolean).at(-1)!.replace(/\.html$/iu, '');
+  const volume = page.pathname.split('/')[1];
+  const candidates = new Map<string, PaperLink>();
+  let abstract: PaperLink | undefined;
+  for (const anchor of doc.querySelectorAll<HTMLAnchorElement>('a[href]')) {
+    const href = anchor.getAttribute('href');
+    if (!href || !/(?:\.pdf(?:[?#]|$)|(?:^|\/)(?:pdf|abs)(?:[/?#]|$))/iu.test(href)) continue;
+    const url = parseHttpUrl(href, page.href);
+    if (!url) continue;
+    const path = url.pathname;
+    if (platform === 'huggingface') {
+      if (!paperHost(url.hostname, 'arxiv.org')) continue;
+      const match = /^\/(pdf|abs)\/(\d{4}\.\d{4,5}(?:v\d+)?)(?:\.pdf)?\/?$/iu.exec(path);
+      if (!match) continue;
+      const id = match[2]!;
+      if (!sameArxivPaper(slug, id)) continue;
+      if (match[1] === 'abs') {
+        if (id === slug) abstract = { anchor, pdfUrl: 'https://arxiv.org/pdf/' + id };
+        continue;
+      }
+      if (id === slug) return { anchor, pdfUrl: url.href };
+    } else if (platform === 'pmc') {
+      if (!['pmc.ncbi.nlm.nih.gov', 'ncbi.nlm.nih.gov', 'www.ncbi.nlm.nih.gov'].includes(url.hostname)) continue;
+      const match = /^\/(?:pmc\/)?articles\/(PMC\d+)\/pdf(?:\/([^/]*))?$/iu.exec(path);
+      if (!match || match[1] !== slug) continue;
+      const filename = match[2] ?? '';
+      if (filename && (!/\.pdf$/iu.test(filename) ||
+          /(?:^|[._-])(?:supp(?:l|lement(?:al|ary)?)?|appendix|mmc|s\d+|si)\d*(?:[._-]|$)/iu.test(filename))) continue;
+    } else {
+      if (url.hostname !== page.hostname) continue;
+      if (platform === 'acl' && path !== '/' + slug + '.pdf') continue;
+      if (platform === 'cvf') {
+        const prefix = page.pathname.slice(0, page.pathname.lastIndexOf('/html/'));
+        const paper = '/papers/' + slug + '.pdf';
+        if (path !== prefix + paper && path !== '/content' + paper) continue;
+      }
+      if (platform === 'pmlr' && path !== '/' + volume + '/' + slug + '.pdf' &&
+          path !== '/' + volume + '/' + slug + '/' + slug + '.pdf') continue;
+    }
+    if (!candidates.has(url.href)) candidates.set(url.href, { anchor, pdfUrl: url.href });
+  }
+  if (abstract || !candidates.size) return abstract;
+  if (candidates.size === 1) return candidates.values().next().value;
+
+  // A primary button or citation metadata may break a tie, but it cannot
+  // promote a different article, an attachment or an arbitrary external URL.
+  const metadata = doc.querySelector<HTMLMetaElement>('meta[name="citation_pdf_url"]');
+  const preferred = parseHttpUrl(metadata?.getAttribute('content') ?? undefined, page.href);
+  if (preferred && candidates.has(preferred.href)) return candidates.get(preferred.href);
+  const primary = [...candidates.values()].filter(({ anchor }) =>
+    anchor.matches?.('.acl-paper-link-block a, a.btn-primary, a.citation_pdf_url, a[data-action="download-pdf"]'));
+  return primary.length === 1 ? primary[0] : undefined;
 }
 
 export function resolveAcademicPaperPdfTarget(
@@ -51,26 +157,34 @@ export function resolveAcademicPaperPdfTarget(
       doc.querySelector<HTMLAnchorElement>('.full-text ul li a[href*="/pdf/"]');
     if (!anchor) return undefined;
     const resolved = parseHttpUrl(anchor.getAttribute('href') ?? undefined, pageUrl);
-    if (!resolved) return undefined;
-    return {
-      platform: 'arxiv',
-      pdfUrl: resolved.href,
-      anchor,
-    };
+    if (!resolved || !paperHost(resolved.hostname, 'arxiv.org') || !resolved.pathname.startsWith('/pdf/')) {
+      return undefined;
+    }
+    const id = new URL(pageUrl).pathname.slice('/abs/'.length).replace(/\/$/u, '');
+    const pdfId = resolved.pathname.slice('/pdf/'.length).replace(/(?:\.pdf)?\/?$/iu, '');
+    if (!id || !sameArxivPaper(id, pdfId)) return undefined;
+    return { platform, pdfUrl: resolved.href, anchor };
   }
 
-  const anchor =
-    doc.querySelector<HTMLAnchorElement>('a.citation_pdf_url[href]') ??
-    doc.querySelector<HTMLAnchorElement>('a.note_content_pdf[href]') ??
-    doc.querySelector<HTMLAnchorElement>('a[href^="/pdf?id="], a[href*="openreview.net/pdf?id="]');
-  if (!anchor) return undefined;
-  const resolved = parseHttpUrl(anchor.getAttribute('href') ?? undefined, pageUrl);
-  if (!resolved) return undefined;
-  return {
-    platform: 'openreview',
-    pdfUrl: resolved.href,
-    anchor,
-  };
+  if (platform === 'openreview') {
+    const primary = doc.querySelector<HTMLAnchorElement>('a.citation_pdf_url[href]') ??
+      doc.querySelector<HTMLAnchorElement>('a.note_content_pdf[href]');
+    // A marked revision can change IDs in place. Unmarked links in comments
+    // are only relevant when they identify the current forum submission.
+    const forumId = new URL(pageUrl).searchParams.get('id');
+    const anchors = primary ? [primary] : doc.querySelectorAll<HTMLAnchorElement>('a[href*="/pdf?"]');
+    for (const anchor of anchors) {
+      const pdf = parseHttpUrl(anchor.getAttribute('href') ?? undefined, pageUrl);
+      if (!pdf || !paperHost(pdf.hostname, 'openreview.net') || !/^\/pdf\/?$/u.test(pdf.pathname)) continue;
+      const id = pdf.searchParams.get('id');
+      if (!id?.trim() || (!primary && id !== forumId)) continue;
+      return { platform, pdfUrl: pdf.href, anchor };
+    }
+    return undefined;
+  }
+
+  const match = articlePdfLink(platform, new URL(pageUrl), doc);
+  return match ? { platform, ...match } : undefined;
 }
 
 function ensureAcademicEntryStyles(doc: Document): void {
@@ -103,7 +217,7 @@ function ensureAcademicEntryStyles(doc: Document): void {
       outline: 2px solid #4f46e5;
       outline-offset: 2px;
     }
-    [${ENTRY_ATTR}="openreview"] {
+    [${ENTRY_ATTR}]:not([${ENTRY_ATTR}="arxiv"]) {
       margin-left: 8px;
     }
     li[data-pi-academic-pdf-item="arxiv"] {
@@ -158,18 +272,30 @@ export function enhanceAcademicPaperLinks(
 
   const openPdf = options.onOpenPdf ?? defaultOpenInPiReader;
   const applyButtonLabels = (button: HTMLButtonElement): void => {
-    button.textContent = `π ${t('用 Pi 阅读')}`;
-    button.title = t('在 Pi PDF 阅读器中打开并支持双栏双语精读');
-    button.setAttribute('aria-label', button.title);
+    const label = `π ${t('用 Pi 阅读')}`;
+    const title = t('在 Pi PDF 阅读器中打开并支持双栏双语精读');
+    // Replacing an identical text node still triggers the forum's childList observer.
+    if (button.textContent !== label) button.textContent = label;
+    if (button.title !== title) button.title = title;
+    if (button.getAttribute('aria-label') !== title) button.setAttribute('aria-label', title);
   };
 
+  const dynamicSpa = platform === 'openreview' || platform === 'huggingface';
+  let disposed = false;
   const sync = (): void => {
+    if (disposed) return;
     const target = resolveAcademicPaperPdfTarget(currentUrl(), doc);
-    if (!target) return;
     const existing = doc.querySelector<HTMLButtonElement>(`button[${ENTRY_ATTR}]`);
+    if (!target) {
+      existing?.remove();
+      return;
+    }
     if (existing) {
       if (existing.dataset.piPdfUrl !== target.pdfUrl) {
         existing.dataset.piPdfUrl = target.pdfUrl;
+      }
+      if (dynamicSpa && target.anchor.nextElementSibling !== existing) {
+        target.anchor.after(existing);
       }
       applyButtonLabels(existing);
       return;
@@ -184,8 +310,12 @@ export function enhanceAcademicPaperLinks(
     button.addEventListener('click', (event) => {
       event.preventDefault();
       event.stopPropagation();
-      const destination = button.dataset.piPdfUrl ?? target.pdfUrl;
-      openPdf(destination);
+      const current = resolveAcademicPaperPdfTarget(currentUrl(), doc);
+      if (!current || current.pdfUrl !== button.dataset.piPdfUrl) {
+        sync();
+        return;
+      }
+      openPdf(current.pdfUrl);
     });
 
     if (target.platform === 'arxiv') {
@@ -205,7 +335,7 @@ export function enhanceAcademicPaperLinks(
 
   let observer: MutationObserver | undefined;
   let scheduled = false;
-  if (platform === 'openreview' && typeof MutationObserver !== 'undefined' && doc.body) {
+  if (dynamicSpa && typeof MutationObserver !== 'undefined' && doc.body) {
     observer = new MutationObserver(() => {
       if (scheduled) return;
       scheduled = true;
@@ -214,10 +344,11 @@ export function enhanceAcademicPaperLinks(
         sync();
       });
     });
-    observer.observe(doc.body, { childList: true, subtree: true });
+    observer.observe(doc.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['href'] });
   }
 
   const cleanup = (): void => {
+    disposed = true;
     observer?.disconnect();
     observer = undefined;
     for (const item of doc.querySelectorAll('[data-pi-academic-pdf-item]')) item.remove();

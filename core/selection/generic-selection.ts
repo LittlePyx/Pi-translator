@@ -5,7 +5,8 @@ import type {
   ViewportRect,
 } from './types';
 import type { ContextMode } from '../settings/schema';
-import { isSensitiveTextControl, selectionContext } from './selection-context';
+import { LEXICAL_LOOKUP_MAX_CHARACTERS } from '../translation/lexical-lookup';
+import { captureSelectionContext, isSensitiveTextControl } from './selection-context';
 import { replaceRenderedMathWithLatex } from './rendered-math';
 
 function createRequestId(): string {
@@ -93,7 +94,32 @@ function passiveSelectionEnvironmentForRange(range: Range): PassiveSelectionEnvi
 
 function selectionTextWithMathSource(range: Range, fallback: string): string {
   const fragment = range.cloneContents();
+  // Selecting a whole source in a list, grid or flex row can include the
+  // nested translation and action labels. A selection *inside* a translation
+  // is still a valid selection in its own right.
+  const outputs = fragment.querySelectorAll('[data-pi-bilingual-translation],[data-pi-bilingual-error],[data-pi-bilingual-pending]');
+  if (outputs.length) {
+    // In translation-only mode a whole cell includes the concealed source
+    // (font-size: 0) even though the user only sees the translated run.
+    const translated = document.documentElement.hasAttribute('data-pi-bilingual-translation-only');
+    if (translated) {
+      if (nodeElement(range.commonAncestorContainer)?.closest('[data-pi-bilingual-source-hidden="inline"]')) {
+        fragment.replaceChildren(...outputs);
+      }
+      for (const source of fragment.querySelectorAll('[data-pi-bilingual-source-hidden]')) {
+        source.replaceWith(...source.querySelectorAll('[data-pi-bilingual-translation]'));
+      }
+    }
+    for (const node of outputs) {
+      const text = translated && !node.matches('[data-pi-bilingual-hidden],[data-pi-bilingual-obscured],[data-pi-bilingual-inactive]')
+        ? node.querySelector('[data-pi-bilingual-text]') : null;
+      node.replaceWith(text ?? ' ', ' ');
+    }
+    fragment.querySelectorAll('script,style,noscript,template,button,textarea,select,[hidden],[aria-hidden="true"],[data-private="true"],[data-sensitive="true"]')
+      .forEach(node => node.remove());
+  }
   const replacements = replaceRenderedMathWithLatex(fragment);
+  if (outputs.length) return fragment.textContent?.trim() ?? '';
   return replacements ? fragment.textContent?.trim() || fallback : fallback;
 }
 
@@ -103,7 +129,7 @@ function createSnapshot(
   rect?: ViewportRect,
   metadata?: Pick<
     SelectionSnapshot,
-    'contextText' | 'sensitiveField' | 'passiveSelectionEnvironment'
+    'contextText' | 'contextOffset' | 'sensitiveField' | 'passiveSelectionEnvironment'
   >,
 ): SelectionSnapshot | undefined {
   const normalizedText = sourceText.trim();
@@ -119,6 +145,7 @@ function createSnapshot(
     capturedAt: Date.now(),
     selectionHash: hashText(normalizedText),
     ...(metadata?.contextText ? { contextText: metadata.contextText } : {}),
+    ...(metadata?.contextOffset !== undefined ? { contextOffset: metadata.contextOffset } : {}),
     ...(metadata?.sensitiveField ? { sensitiveField: true } : {}),
     ...(metadata?.passiveSelectionEnvironment
       ? { passiveSelectionEnvironment: metadata.passiveSelectionEnvironment }
@@ -154,6 +181,11 @@ function captureTextControl(active: Element | null = document.activeElement): Se
   );
 }
 
+// Identify a selection by its range, not its viewport coordinates or the
+// surrounding page text. Scrolling and live text updates are not new gestures.
+const contextNodes = new WeakMap<Node, number>();
+let nextContextNode = 0;
+
 function captureWindowSelection(contextMode: ContextMode): SelectionSnapshot | undefined {
   const selection = window.getSelection();
   if (!selection || selection.isCollapsed || selection.rangeCount === 0) {
@@ -175,15 +207,23 @@ function captureWindowSelection(contextMode: ContextMode): SelectionSnapshot | u
     : 'window-selection';
 
   const selectedText = selectionTextWithMathSource(range, selection.toString());
-  const contextText = selectionContext(anchorElement, selectedText, contextMode);
+  const context = captureSelectionContext(anchorElement, selectedText, contextMode, range);
   const passiveSelectionEnvironment = passiveSelectionEnvironmentForRange(range);
-  return createSnapshot(selectedText, source, toViewportRect(rect), {
-    ...(contextText ? { contextText } : {}),
+  const snapshot = createSnapshot(selectedText, source, toViewportRect(rect), {
+    ...context,
     ...(passiveSelectionEnvironment ? { passiveSelectionEnvironment } : {}),
     sensitiveField: Boolean(
       anchorElement?.closest('[data-private="true"],[data-sensitive="true"],input[type="password"]'),
     ),
   });
+  if (snapshot && context && !snapshot.sensitiveField &&
+      snapshot.normalizedText.length <= LEXICAL_LOOKUP_MAX_CHARACTERS) {
+    const node = range.startContainer;
+    const id = contextNodes.get(node) ?? ++nextContextNode;
+    contextNodes.set(node, id);
+    snapshot.selectionHash += ':' + id + ':' + range.startOffset;
+  }
+  return snapshot;
 }
 
 export function captureSelectionSnapshot(

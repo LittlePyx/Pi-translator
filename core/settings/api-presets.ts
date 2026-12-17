@@ -21,7 +21,7 @@ export const API_PRESETS: ApiPreset[] = [
     name: '阿里云百炼 / Qwen',
     apiBaseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
     model: 'qwen3.7-plus',
-    keyHint: '默认北京地域；Key 与 API 地址须匹配。其他地域或业务空间请填写对应地址。',
+    keyHint: '默认北京地域（Key 与地址须匹配）；连接后可切换千问及百炼已开通的 DeepSeek、Kimi、GLM 等多家模型，也可直接输入模型 ID。',
     keyUrl: 'https://bailian.console.aliyun.com/?apiKey=1#/api-key',
   },
   {

@@ -1,5 +1,5 @@
 import {protectLatex} from '../latex/protector';
-import {containsPdfTerm} from '../pdf/term-consistency';
+import {containsPdfTerm, pdfTermProse} from '../pdf/term-consistency';
 import {normalizeGlossaryTermKey} from './glossary';
 import type {GlossaryEntry} from './types';
 import type {PdfParagraphHistory} from '../pdf/paragraph-history';
@@ -31,8 +31,7 @@ export function correctionTermSuggestions(sourceText:string,before:string,after:
   if(safe(original)&&safe(previous)&&safe(next)&&original.length<=80&&original.split(/\s+/u).length<=6){
     result.push({source:original,target:next,previousTarget:previous});
   }else{
-    const protectedSource=protectLatex(sourceText,'CORRECTION_CONTEXT');
-    const prose=protectedSource.fragments.reduce((text,fragment)=>text.replaceAll(fragment.token,' '),protectedSource.protectedText);
+    const prose=pdfTermProse({translatedText:sourceText});
     for(const term of knownTerms){
       if(!safe(term.source)||!safe(term.target)||!containsPdfTerm(prose,term.source))continue;
       const at=before.indexOf(term.target);

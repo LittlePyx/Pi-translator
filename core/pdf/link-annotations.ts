@@ -1,4 +1,16 @@
+import type { PDFDocumentProxy, PDFPageProxy } from 'pdfjs-dist';
+import { msg } from '../i18n/ui-language';
+
 export type PdfLinkDestination = string | unknown[];
+
+export interface ResolvedPdfLinkDestination {
+  pageNumber: number;
+  ratio: number;
+  leftRatio?: number;
+  /** Local-only prefix of a named citation, used to disambiguate FitH links. */
+  citationHint?: string;
+  destinationLabel: string;
+}
 
 export type SafePdfLinkAction =
   | { kind: 'external'; url: string }
@@ -133,4 +145,107 @@ export function pdfDestinationTopCoordinate(destination: readonly unknown[]): nu
         ? destination[5]
         : undefined;
   return finiteNumber(candidate) ? candidate : undefined;
+}
+
+function clampUnit(value: number, minimum: number, maximum: number): number {
+  return Math.min(maximum, Math.max(minimum, value));
+}
+
+export async function resolvePdfLinkDestination(
+  pdf: PDFDocumentProxy,
+  destination: string | unknown[],
+  viewRotation = 0,
+): Promise<ResolvedPdfLinkDestination | undefined> {
+  const explicit =
+    typeof destination === 'string' ? await pdf.getDestination(destination) : destination;
+  if (!Array.isArray(explicit) || !explicit.length) return undefined;
+  const reference = explicit[0];
+  let pageNumber: number | undefined;
+  if (typeof reference === 'number' && Number.isInteger(reference)) {
+    pageNumber = reference + 1;
+  } else if (reference && typeof reference === 'object' && 'num' in reference) {
+    const ref = reference as Parameters<PDFDocumentProxy['getPageIndex']>[0];
+    pageNumber = pdf.cachedPageNumber(ref) ?? undefined;
+    pageNumber ??= await pdf.getPageIndex(ref).then((pageIndex) => pageIndex + 1);
+  }
+  if (!pageNumber || pageNumber < 1 || pageNumber > pdf.numPages) return undefined;
+  const top = pdfDestinationTopCoordinate(explicit);
+  let ratio = 0;
+  let leftRatio: number | undefined;
+  if (top !== undefined) {
+    const page = await pdf.getPage(pageNumber);
+    const viewport = page.getViewport({ scale: 1, rotation: (page.rotate + viewRotation) % 360 });
+    const mode = (explicit[1] as { name?: string } | undefined)?.name;
+    const left = (mode === 'XYZ' || mode === 'FitR') && finiteNumber(explicit[2]) ? explicit[2] : undefined;
+    const point = viewport.convertToViewportPoint(left ?? 0, top);
+    if (left !== undefined && finiteNumber(point[0]) && viewport.width > 0) {
+      leftRatio = clampUnit(point[0] / viewport.width, 0, 1);
+    }
+    const viewportY = Number(point[1]);
+    if (Number.isFinite(viewportY) && viewport.height > 0) {
+      ratio = clampUnit(viewportY / viewport.height, 0, 1);
+    }
+  }
+  const citationHint = typeof destination === 'string'
+    ? /^(?:cite|bib)[.:]([\p{L}]{3,40})(?=[0-9._:-]|$)/iu.exec(destination)?.[1]?.toLowerCase()
+    : undefined;
+  return {
+    pageNumber, ratio, destinationLabel: msg`第 ${pageNumber} 页`,
+    ...(leftRatio !== undefined ? { leftRatio } : {}),
+    ...(citationHint ? { citationHint } : {}),
+  };
+}
+
+export function namedPdfLinkDestination(
+  action: SafePdfNamedAction,
+  sourcePageNumber: number,
+  totalPages: number,
+): ResolvedPdfLinkDestination | undefined {
+  if (!totalPages) return undefined;
+  const pageNumber =
+    action === 'FirstPage'
+      ? 1
+      : action === 'LastPage'
+        ? totalPages
+        : action === 'NextPage'
+          ? Math.min(totalPages, sourcePageNumber + 1)
+          : Math.max(1, sourcePageNumber - 1);
+  return { pageNumber, ratio: 0, destinationLabel: msg`第 ${pageNumber} 页` };
+}
+
+export function positionedPdfLinkRect(
+  rect: [number, number, number, number],
+  viewport: ReturnType<PDFPageProxy['getViewport']>,
+): { left: number; top: number; width: number; height: number } | undefined {
+  const converted = viewport.convertToViewportRectangle(rect).map(Number);
+  if (converted.length !== 4 || converted.some((value) => !Number.isFinite(value))) {
+    return undefined;
+  }
+  const left = clampUnit(Math.min(converted[0]!, converted[2]!), 0, viewport.width);
+  const right = clampUnit(Math.max(converted[0]!, converted[2]!), 0, viewport.width);
+  const top = clampUnit(Math.min(converted[1]!, converted[3]!), 0, viewport.height);
+  const bottom = clampUnit(Math.max(converted[1]!, converted[3]!), 0, viewport.height);
+  if (right - left < 1 || bottom - top < 1) return undefined;
+  return { left, top, width: right - left, height: bottom - top };
+}
+
+export async function resolvedPdfLinkAction(
+  pdf: PDFDocumentProxy,
+  action: SafePdfLinkAction,
+  sourcePageNumber: number,
+  viewRotation = 0,
+): Promise<
+  | { kind: 'external'; url: string }
+  | { kind: 'internal'; target: ResolvedPdfLinkDestination }
+  | undefined
+> {
+  if (action.kind === 'external') return action;
+  if (action.kind === 'named') {
+    const target = namedPdfLinkDestination(action.action, sourcePageNumber, pdf.numPages);
+    return target ? { kind: 'internal', target } : undefined;
+  }
+  const target = await resolvePdfLinkDestination(pdf, action.destination, viewRotation).catch(
+    () => undefined,
+  );
+  return target ? { kind: 'internal', target } : undefined;
 }

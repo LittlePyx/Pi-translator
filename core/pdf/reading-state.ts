@@ -95,30 +95,56 @@ let readingWriteTail: Promise<unknown> = Promise.resolve();
 export function savePdfReadingState(
   identity: string,
   state: PdfReadingState,
-  document?:Omit<RecentPdfDocument,'updatedAt'>,
-  opened=false,
+  document?: Omit<RecentPdfDocument, 'updatedAt'>,
+  opened = false,
 ): Promise<void> {
   const write = async () => {
-  const [id, stored] = await Promise.all([
-    pdfReadingStateId(identity),
-    browser.storage.local.get(document?[PDF_READING_STATES_KEY,RECENT_PDF_DOCUMENTS_KEY,...(opened?[RECENT_PDF_OVERRIDES_KEY]:[])]:PDF_READING_STATES_KEY),
-  ]);
-  const states = stateMap(stored[PDF_READING_STATES_KEY]);
-  const next = normalizePdfReadingState(state);
-  if (!next || (states[id]?.updatedAt ?? 0) > next.updatedAt) return;
-  states[id] = next;
-  const retained = Object.fromEntries(
-    Object.entries(states)
-      .sort((left, right) => right[1].updatedAt - left[1].updatedAt)
-      .slice(0, MAX_PDF_READING_STATES),
-  );
-  const recent=document?updatedRecentPdfDocuments(stored[RECENT_PDF_DOCUMENTS_KEY],id,{...document,updatedAt:next.updatedAt}):undefined;
-  const overrides=document&&opened?recentPdfOverrides(stored[RECENT_PDF_OVERRIDES_KEY]):undefined;
-  const removed=overrides?.[id];
-  if(overrides&&removed?.hidden)overrides[id]={...removed,hidden:false,updatedAt:Math.max(Date.now(),removed.updatedAt+1)};
-  await browser.storage.local.set({ [PDF_READING_STATES_KEY]: retained,...(recent?{[RECENT_PDF_DOCUMENTS_KEY]:recent}:{}),...(removed?.hidden?{[RECENT_PDF_OVERRIDES_KEY]:overrides}:{}) });
+    const [id, stored] = await Promise.all([
+      pdfReadingStateId(identity),
+      browser.storage.local.get(document
+        ? [PDF_READING_STATES_KEY, RECENT_PDF_DOCUMENTS_KEY, ...(opened ? [RECENT_PDF_OVERRIDES_KEY] : [])]
+        : PDF_READING_STATES_KEY),
+    ]);
+    const states = stateMap(stored[PDF_READING_STATES_KEY]);
+    const next = normalizePdfReadingState(state);
+    const previous = states[id];
+    if (!next || (previous?.updatedAt ?? 0) > next.updatedAt) return;
+
+    // Only a loaded PDF supplies a page count. The library reader (including
+    // older open tabs) sends a translated heading and a placeholder viewport.
+    // Merge with the latest source view while holding the shared storage lock.
+    const translationOnly = document !== undefined && document.pageCount === undefined && !opened;
+    if (translationOnly && previous) {
+      states[id] = {
+        ...previous,
+        updatedAt: next.updatedAt,
+        ...(next.translation ? { translation: next.translation } : {}),
+      };
+    } else {
+      states[id] = translationOnly && next.translation
+        ? { ...next, pageNumber: next.translation.pageNumber }
+        : next;
+    }
+    const retained = Object.fromEntries(
+      Object.entries(states)
+        .sort((left, right) => right[1].updatedAt - left[1].updatedAt)
+        .slice(0, MAX_PDF_READING_STATES),
+    );
+    const recent = document
+      ? updatedRecentPdfDocuments(stored[RECENT_PDF_DOCUMENTS_KEY], id, { ...document, updatedAt: next.updatedAt }, translationOnly)
+      : undefined;
+    const overrides = document && opened ? recentPdfOverrides(stored[RECENT_PDF_OVERRIDES_KEY]) : undefined;
+    const removed = overrides?.[id];
+    if (overrides && removed?.hidden) {
+      overrides[id] = { ...removed, hidden: false, updatedAt: Math.max(Date.now(), removed.updatedAt + 1) };
+    }
+    await browser.storage.local.set({
+      [PDF_READING_STATES_KEY]: retained,
+      ...(recent ? { [RECENT_PDF_DOCUMENTS_KEY]: recent } : {}),
+      ...(removed?.hidden ? { [RECENT_PDF_OVERRIDES_KEY]: overrides } : {}),
+    });
   };
-  const run = readingWriteTail.catch(() => undefined).then(()=>withDocumentStorageLock(write));
+  const run = readingWriteTail.catch(() => undefined).then(() => withDocumentStorageLock(write));
   readingWriteTail = run;
   return run;
 }

@@ -3,6 +3,7 @@ import type {
   GlossaryEntry,
   LexicalLookup,
   PdfSourceLocation,
+  PreviousDocumentLookup,
   ScopedGlossaryTerm,
   TranslateResult,
   TranslationCorrectionTermReceipt,
@@ -10,8 +11,11 @@ import type {
 } from '../translation/types';
 import type { DocumentIdentity } from './document-identity';
 import { normalizeGlossaryTermKey } from '../translation/glossary';
-import { sanitizeLexicalLookup } from '../translation/lexical-lookup';
+import { isLexicalLookupCandidate, isLookupMeaning, sanitizeLexicalLookup, validPreviousLookup } from '../translation/lexical-lookup';
+import { sameLookupText } from '../dictionary/lookup-identity';
 import {withDocumentStorageLock} from '../translation/document-storage-lock';
+import { readLibraryProjects } from '../translation/library-projects';
+import { isPdfLibraryId, projectTermMatcher, sameProjectMatch, uniqueProjectTerms, type ProjectMatch } from './project-term-references';
 import {validTermProvenance,normalizeReusedTermKey,termAppliesToLanguage,DocumentTermReuseError,type TermProvenance,type TermSource} from './term-provenance';
 import {isSupportedTargetLanguage,type SupportedTargetLanguage} from '../language/supported-target-languages';
 
@@ -44,8 +48,8 @@ export function documentTermVersion(term:DocumentConfirmedTerm|undefined):string
   const ordered=(value:unknown):unknown=>Array.isArray(value)?value.map(ordered):value&&typeof value==='object'?Object.fromEntries(Object.entries(value).sort(([a],[b])=>a.localeCompare(b)).map(([key,item])=>[key,ordered(item)])):value;
   return JSON.stringify(ordered(term??null));
 }
-export interface DocumentTermSource {documentId:string;label:string;terms:DocumentConfirmedTerm[]}
-export interface DocumentTermSelection {documentId:string;term:DocumentConfirmedTerm}
+export interface DocumentTermSource {documentId:string;label:string;terms:DocumentConfirmedTerm[];projectMatches?:Record<string,ProjectMatch>}
+export interface DocumentTermSelection {documentId:string;term:DocumentConfirmedTerm;projectMatch?:ProjectMatch}
 export function validConfirmedDocumentTerm(value:unknown):value is DocumentConfirmedTerm{
   if(!value||typeof value!=='object')return false;
   const term=value as DocumentConfirmedTerm;
@@ -53,6 +57,7 @@ export function validConfirmedDocumentTerm(value:unknown):value is DocumentConfi
 }
 
 export interface DocumentTermCandidate extends GlossaryEntry {
+  targetLanguage?: SupportedTargetLanguage;
   id: string;
   createdAt: number;
 }
@@ -67,6 +72,9 @@ export interface DocumentTranslationReview {
 }
 
 export interface DocumentMemoryTranslation {
+  /** Set only at the explicit "remember in this document" correction commit. */
+  manualLookup?: true;
+  manualSourceLanguage?: string;
   id: string;
   requestId: string;
   /** Stable lineage for replacing an earlier OCR/translation revision. */
@@ -130,6 +138,9 @@ export interface DocumentCorrectionChangeReceipt {
 }
 
 interface StoredDocumentMemory extends DocumentMemorySnapshot {
+  /** Local join hints for the PDF chooser only. Do not put them in snapshots,
+   * the translation context, a term's provenance or a portable term backup. */
+  pdfTermOwners?: Record<string,string>;
   schemaVersion: 1;
   dismissedTermKeys: string[];
 }
@@ -188,6 +199,9 @@ function sameTranslationSubject(
   previous: DocumentMemoryTranslation,
   next: DocumentMemoryTranslation,
 ): boolean {
+  // Undo rebuilds the old subject without the manual marker. It must not pick
+  // a more recent lookup in another language, even under the same revision root.
+  if (previous.targetLanguage && next.targetLanguage && previous.targetLanguage !== next.targetLanguage) return false;
   const nextRoot = next.rootRequestId ?? next.requestId;
   const previousRoot = previous.rootRequestId ?? previous.requestId;
   if (
@@ -197,7 +211,10 @@ function sameTranslationSubject(
   ) return true;
   if (sameImageRegion(previous, next)) return true;
   if (previous.sourceKind === 'image-region' || next.sourceKind === 'image-region') return false;
-  return normalizedTerm(previous.originalText) === normalizedTerm(next.originalText);
+  if (previous.manualLookup || next.manualLookup) {
+    return previous.targetLanguage === next.targetLanguage && sameLookupText(previous.originalText, next.originalText);
+  }
+  return sameLookupText(previous.originalText, next.originalText);
 }
 
 function sameSourceLocation(
@@ -239,6 +256,8 @@ function sameTranslationEntry(
   return (
     left.id === right.id &&
     left.requestId === right.requestId &&
+    left.manualLookup === right.manualLookup &&
+    left.manualSourceLanguage === right.manualSourceLanguage &&
     left.rootRequestId === right.rootRequestId &&
     left.originalText === right.originalText &&
     left.translatedText === right.translatedText &&
@@ -395,10 +414,17 @@ function sanitizeMemory(value: unknown, identity: DocumentIdentity): StoredDocum
   if (record.schemaVersion !== SCHEMA_VERSION || record.documentId !== identity.documentId) {
     return emptyMemory(identity);
   }
+  const owners = record.pdfTermOwners;
+  const links = owners && typeof owners === 'object' && Array.isArray(record.confirmedTerms)
+    ? record.confirmedTerms.slice(0, MAX_CONFIRMED_TERMS).flatMap(term =>
+        term?.id && Object.hasOwn(owners, term.id) && isPdfLibraryId(owners[term.id])
+          ? [[term.id, owners[term.id]!]] : [])
+    : [];
   return {
     schemaVersion: SCHEMA_VERSION,
     documentId: identity.documentId,
     label: typeof record.label === 'string' ? compactText(record.label, 160) : identity.label,
+    ...(links.length ? { pdfTermOwners: Object.fromEntries(links) } : {}),
     updatedAt: typeof record.updatedAt === 'number' ? record.updatedAt : 0,
     confirmedTerms: Array.isArray(record.confirmedTerms)
       ? record.confirmedTerms.slice(0, MAX_CONFIRMED_TERMS)
@@ -431,21 +457,32 @@ async function readAll(): Promise<StoredDocumentMemories> {
 }
 
 function publicSnapshot(memory: StoredDocumentMemory): DocumentMemorySnapshot {
-  const { dismissedTermKeys: _dismissed, schemaVersion: _version, ...snapshot } = memory;
+  const { dismissedTermKeys: _dismissed, schemaVersion: _version, pdfTermOwners: _owners, ...snapshot } = memory;
   return snapshot;
 }
 
+type MemoryChange<T> = { memory: StoredDocumentMemory; value: T };
 async function mutateWithValue<T>(
   identity: DocumentIdentity,
-  updater: (memory: StoredDocumentMemory, all:StoredDocumentMemories) => { memory: StoredDocumentMemory; value: T },
+  updater: (memory: StoredDocumentMemory, all:StoredDocumentMemories) => MemoryChange<T> | Promise<MemoryChange<T>>,
+  pdfLibraryId?: string,
 ): Promise<{ snapshot: DocumentMemorySnapshot; value: T }> {
   let snapshot = publicSnapshot(emptyMemory(identity));
   let value: T | undefined;
   const operation = writeQueue.then(()=>withDocumentStorageLock(async () => {
     const all = await readAll();
     const current = sanitizeMemory(all[identity.documentId], identity);
-    const update = updater(current,all);
+    const update = await updater(current,all);
     const proposed = update.memory;
+    if (proposed.confirmedTerms !== current.confirmedTerms) {
+      const prior = new Set(current.confirmedTerms);
+      const links = proposed.confirmedTerms.flatMap(term => {
+        const owner = prior.has(term) ? current.pdfTermOwners?.[term.id] : pdfLibraryId;
+        return isPdfLibraryId(owner) && term.provenance ? [[term.id, owner]] : [];
+      });
+      if (links.length) proposed.pdfTermOwners = Object.fromEntries(links);
+      else delete proposed.pdfTermOwners;
+    }
     value = update.value;
     const newestStoredTimestamp = Object.values(all).reduce(
       (latest, memory) => Math.max(latest, memory.updatedAt || 0),
@@ -505,23 +542,45 @@ export async function listSavedDocumentTermSources():Promise<DocumentTermSource[
   });
 }
 
-export async function listDocumentTermSources(identity:DocumentIdentity,targetLanguage:SupportedTargetLanguage):Promise<DocumentTermSource[]>{
+export async function listDocumentTermSources(identity:DocumentIdentity,targetLanguage:SupportedTargetLanguage,pdfLibraryId?:string):Promise<DocumentTermSource[]>{
   if(!isSupportedTargetLanguage(targetLanguage))throw new DocumentTermReuseError('目标语言无效。');
   await writeQueue;
   const all=await readAll();
+  // A broken project list must not disable ordinary manual term reuse.
+  const match = isPdfLibraryId(pdfLibraryId)
+    ? await readLibraryProjects().then(library => projectTermMatcher(library, pdfLibraryId, targetLanguage)).catch(() => undefined)
+    : undefined;
+  return termSourcesForDocument(all, identity, targetLanguage, match);
+}
+
+function termSourcesForDocument(
+  all: StoredDocumentMemories, identity: DocumentIdentity, targetLanguage: SupportedTargetLanguage,
+  match: ReturnType<typeof projectTermMatcher>,
+): DocumentTermSource[] {
   return Object.entries(all).filter(([id])=>id!==identity.documentId&&/^doc-[a-z0-9]{1,8}$/u.test(id)).flatMap(([id,raw])=>{
     const memory=sanitizeMemory(raw,{documentId:id,label:'未记录标题的文档'});
     const terms=memory.confirmedTerms.filter(validConfirmedDocumentTerm).filter(term=>!term.provenance||term.provenance.confirmed.documentId===id&&term.provenance.confirmed.targetLanguage===targetLanguage);
     const label=terms.find(term=>term.provenance?.confirmed.documentId===id)?.provenance?.confirmed.title??memory.label;
-    return terms.length?[{documentId:id,label,terms}]:[];
+    const links = match ? terms.flatMap(term => {
+      const project = match(id, term, memory.pdfTermOwners?.[term.id]);
+      return project ? [[term.id, project]] : [];
+    }) : [];
+    return terms.length?[{documentId:id,label,terms,...(links.length ? {projectMatches:Object.fromEntries(links)} : {})}]:[];
   });
 }
 
 /** Recheck source snapshots and destination conflicts under the same storage lock. */
-export async function reuseDocumentTerms(identity:DocumentIdentity,context:TermSource,targetLanguage:SupportedTargetLanguage,selections:DocumentTermSelection[]):Promise<DocumentMemorySnapshot>{
+export async function reuseDocumentTerms(identity:DocumentIdentity,context:TermSource,targetLanguage:SupportedTargetLanguage,selections:DocumentTermSelection[],pdfLibraryId?:string):Promise<DocumentMemorySnapshot>{
   const now=Date.now();
   if(!isSupportedTargetLanguage(targetLanguage)||!validTermProvenance({origin:context,confirmed:{...context,targetLanguage,at:now}})||context.documentId!==identity.documentId||!Array.isArray(selections)||!selections.length||selections.length>100)throw new DocumentTermReuseError('请选择并核对要复用的词条。');
-  const result=await mutateWithValue(identity,(memory,all)=>{
+  const result=await mutateWithValue(identity,async(memory,all)=>{
+    const match = selections.some(item => item?.projectMatch)
+      ? projectTermMatcher(await readLibraryProjects(), pdfLibraryId, targetLanguage)
+      : undefined;
+    // A third paper might have acquired a conflicting translation while the
+    // chooser was open. Manual selection by source remains available.
+    const projectSources = match ? termSourcesForDocument(all, identity, targetLanguage, match) : [];
+    const projectTargets = uniqueProjectTerms(projectSources);
     if(!all[identity.documentId]&&Object.keys(all).length>=MAX_DOCUMENTS)throw new DocumentTermReuseError('本文术语已达 40 份文档，请先备份并清理；现有记录未改变。');
     const keys=new Set(memory.confirmedTerms.map(term=>normalizeReusedTermKey(term.source)));
     const additions:DocumentConfirmedTerm[]=[];
@@ -532,18 +591,24 @@ export async function reuseDocumentTerms(identity:DocumentIdentity,context:TermS
       if(!current||JSON.stringify(current)!==JSON.stringify(selection.term))throw new DocumentTermReuseError('来源词条已变化，请刷新后重新核对；本文未改变。');
       if(current.provenance&&current.provenance.confirmed.targetLanguage!==targetLanguage)throw new DocumentTermReuseError('词条目标语言不匹配；本文未改变。');
       if(current.provenance&&current.provenance.confirmed.documentId!==source.documentId)throw new DocumentTermReuseError('词条来源记录不匹配；本文未改变。');
+      if(selection.projectMatch && !sameProjectMatch(selection.projectMatch, match?.(source.documentId, current, source.pdfTermOwners?.[current.id]))) {
+        throw new DocumentTermReuseError('项目归属已变化，请刷新后重新选择。');
+      }
       const key=normalizeReusedTermKey(current.source);
+      if (selection.projectMatch && projectTargets.get(key)?.term.target.trim() !== current.target.trim()) {
+        throw new DocumentTermReuseError('同项目里出现了不同译法，请刷新后按来源选择。');
+      }
       if(keys.has(key))throw new DocumentTermReuseError('本文已有同名术语，请保留现有约定并重新选择；本文未改变。');
       keys.add(key);
       const sourceTitle=source.label.trim()||'未记录标题的文档';
       const origin=current.provenance?.origin??{documentId:source.documentId,title:sourceTitle};
       const via={documentId:source.documentId,title:current.provenance?.confirmed.documentId===source.documentId?current.provenance.confirmed.title:sourceTitle,termId:current.id,termUpdatedAt:current.updatedAt};
-      additions.push({source:current.source,target:current.target,id:stableId('term',key),createdAt:now,updatedAt:now,provenance:{origin,confirmed:{...context,targetLanguage,at:now},via}});
+      additions.push({source:current.source,target:current.target,id:availableTermId(key,[...memory.confirmedTerms,...additions]),createdAt:now,updatedAt:now,provenance:{origin,confirmed:{...context,targetLanguage,at:now},via}});
     }
     if(memory.confirmedTerms.length+additions.length>MAX_CONFIRMED_TERMS)throw new DocumentTermCapacityError();
     const addedKeys=new Set(additions.map(term=>normalizeReusedTermKey(term.source)));
     return {memory:{...memory,confirmedTerms:[...additions,...memory.confirmedTerms],candidateTerms:memory.candidateTerms.filter(term=>!addedKeys.has(normalizeReusedTermKey(term.source))),updatedAt:now},value:undefined};
-  });
+  }, pdfLibraryId);
   return result.snapshot;
 }
 
@@ -551,9 +616,13 @@ function withRememberedDocumentTranslationChange(
   memory: StoredDocumentMemory,
   identity: DocumentIdentity,
   result: TranslateResult,
+  rememberLookup = false,
 ): { memory: StoredDocumentMemory; change: DocumentTranslationChangeReceipt } {
   const now = Date.now();
+  const source = rememberLookup && result.detectedLanguage?.match(/^([a-z]{2,3})(?:-|$)/iu)?.[1]?.toLowerCase();
   const baseEntry: DocumentMemoryTranslation = {
+    ...(rememberLookup ? {manualLookup:true} : {}),
+    ...(source ? {manualSourceLanguage:source} : {}),
     id: stableId('translation', `${result.requestId}:${result.originalText}`),
     requestId: result.requestId,
     rootRequestId: result.revision?.rootRequestId ?? result.requestId,
@@ -598,7 +667,10 @@ function withRememberedDocumentTranslationChange(
     if (confirmedSources.has(normalizedTerm(clean.source)) || dismissed.has(key) || candidateKeys.has(key)) {
       continue;
     }
-    candidates.unshift({ ...clean, id: stableId('candidate', key), createdAt: now });
+    candidates.unshift({
+      ...clean, id: stableId('candidate', key), createdAt: now,
+      ...(isSupportedTargetLanguage(result.targetLanguage) ? {targetLanguage:result.targetLanguage} : {}),
+    });
     candidateKeys.add(key);
   }
   const recentTranslations = retainRecentTranslations([
@@ -643,7 +715,14 @@ export async function rememberDocumentTranslation(
   identity: DocumentIdentity,
   result: TranslateResult,
 ): Promise<DocumentMemorySnapshot> {
-  return mutate(identity, (memory) => withRememberedDocumentTranslation(memory, identity, result));
+  return mutate(identity, (memory) => {
+    // A later provider response (including a late cache hit from another tab)
+    // is not an edit. Keep the manually saved reading and its undo identity.
+    if (result.sourceKind !== 'image-region' && memory.recentTranslations.some(item =>
+      item.manualLookup && item.targetLanguage === result.targetLanguage &&
+      sameLookupText(item.originalText, result.originalText))) return memory;
+    return withRememberedDocumentTranslation(memory, identity, result);
+  });
 }
 
 export async function resolveDocumentReview(
@@ -707,6 +786,22 @@ export function documentMemoryTranslationResult(
   };
 }
 
+export function localTermProvenance(
+  identity: DocumentIdentity,
+  language: string | undefined,
+): TermProvenance | undefined {
+  if (!isSupportedTargetLanguage(language)) return undefined;
+  // Use only the existing document label. Drafts and page URLs never enter this record.
+  const origin = { documentId: identity.documentId, title: identity.label.trim().slice(0,160) || identity.documentId };
+  return { origin, confirmed: { ...origin, targetLanguage: language, at: Date.now() } };
+}
+
+function availableTermId(key: string, terms: DocumentConfirmedTerm[]): string {
+  const proposed = stableId('term',key);
+  // A renamed term keeps its ID for edits and conditional undo.
+  return terms.some(term => term.id === proposed) ? 'term-' + crypto.randomUUID() : proposed;
+}
+
 export async function confirmDocumentTerm(
   identity: DocumentIdentity,
   candidateId: string,
@@ -714,31 +809,22 @@ export async function confirmDocumentTerm(
   return mutate(identity, (memory) => {
     const candidate = memory.candidateTerms.find((term) => term.id === candidateId);
     if (!candidate) return memory;
-    const now = Date.now();
-    const existing = memory.confirmedTerms.find(
-      (term) => normalizedTerm(term.source) === normalizedTerm(candidate.source),
-    );
-    const confirmed: DocumentConfirmedTerm = existing
-      ? { ...existing, target: candidate.target, updatedAt: now }
-      : { ...candidate, id: stableId('term', normalizedTerm(candidate.source)), updatedAt: now };
-    if(existing&&existing.target!==candidate.target)delete confirmed.provenance;
-    return {
-      ...memory,
-      updatedAt: now,
-      confirmedTerms: [
-        confirmed,
-        ...memory.confirmedTerms.filter((term) => term.id !== confirmed.id),
-      ].slice(0, MAX_CONFIRMED_TERMS),
-      candidateTerms: memory.candidateTerms.filter((term) => term.id !== candidateId),
-    };
+    if (memory.confirmedTerms.some(term => normalizedTerm(term.source) === normalizedTerm(candidate.source))) {
+      throw new DocumentTermReuseError('本文已有这个词条，请在原词条中编辑。');
+    }
+    const provenance = localTermProvenance(identity,candidate.targetLanguage);
+    return withUpsertedDocumentTerm(memory,{
+      source: candidate.source, target: candidate.target, ...(provenance ? { provenance } : {}),
+    }).memory;
   });
 }
 
 export async function upsertDocumentTerm(
   identity: DocumentIdentity,
   input: DocumentTermInput,
+  pdfLibraryId?: string,
 ): Promise<DocumentMemorySnapshot> {
-  return (await upsertDocumentTermWithReceipt(identity, input)).memory;
+  return (await upsertDocumentTermWithReceipt(identity, input, pdfLibraryId)).memory;
 }
 
 function withUpsertedDocumentTerm(
@@ -756,12 +842,17 @@ function withUpsertedDocumentTerm(
   const existingBySource = memory.confirmedTerms.find(
     (term) => normalizedTerm(term.source) === sourceKey,
   );
-  if (!existingBySource && memory.confirmedTerms.length >= MAX_CONFIRMED_TERMS) {
+  const existing = input.id
+    ? memory.confirmedTerms.find(term => term.id === input.id)
+    : existingBySource;
+  if (input.id && existingBySource && existingBySource.id !== input.id) {
+    throw new DocumentTermReuseError('本文已有这个词条，请在原词条中编辑。');
+  }
+  if (!existing && memory.confirmedTerms.length >= MAX_CONFIRMED_TERMS) {
     throw new DocumentTermCapacityError();
   }
   const now = Date.now();
-  const id = input.id ?? existingBySource?.id ?? stableId('term', sourceKey);
-  const existing = memory.confirmedTerms.find((term) => term.id === id) ?? existingBySource;
+  const id = input.id ?? existing?.id ?? availableTermId(sourceKey, memory.confirmedTerms);
   const term: DocumentConfirmedTerm = {
     ...clean,
     id,
@@ -806,17 +897,26 @@ function withUpsertedDocumentTerm(
 export async function upsertDocumentTermWithReceipt(
   identity: DocumentIdentity,
   input: DocumentTermInput,
+  pdfLibraryId?: string,
 ): Promise<{
   memory: DocumentMemorySnapshot;
   termChange?: TranslationCorrectionTermReceipt;
 }> {
   if(input.provenance&&(input.provenance.confirmed.documentId!==identity.documentId||input.provenance.origin.documentId!==identity.documentId||input.provenance.via))throw new DocumentTermReuseError('直接保存词条时，来源必须是本文。');
   const update = await mutateWithValue(identity, (memory,all) => {
-    if(input.expectedVersion!==undefined&&(typeof input.expectedVersion!=='string'||input.expectedVersion.length>20000||documentTermVersion(memory.confirmedTerms.find(term=>normalizedTerm(term.source)===normalizedTerm(input.source)))!==input.expectedVersion))throw new DocumentTermReuseError('本文词条已在其他窗口变化，请保留草稿并重新核对。');
+    if (input.expectedVersion !== undefined) {
+      const current = memory.confirmedTerms.find(term => input.id
+        ? term.id === input.id
+        : normalizedTerm(term.source) === normalizedTerm(input.source));
+      if (typeof input.expectedVersion !== 'string' || input.expectedVersion.length > 20000 ||
+          documentTermVersion(current) !== input.expectedVersion || (input.id && !current)) {
+        throw new DocumentTermReuseError('本文词条已在其他窗口变化，请保留草稿并重新核对。');
+      }
+    }
     if(input.provenance&&!all[identity.documentId]&&Object.keys(all).length>=MAX_DOCUMENTS)throw new DocumentTermReuseError('本文术语已达 40 份文档，请先备份并清理；现有记录未改变。');
     const next = withUpsertedDocumentTerm(memory, input);
     return { memory: next.memory, value: next.receipt };
-  });
+  }, pdfLibraryId);
   return {
     memory: update.snapshot,
     ...(update.value ? { termChange: update.value } : {}),
@@ -1074,10 +1174,16 @@ export async function rememberDocumentCorrection(
   memory: DocumentMemorySnapshot;
   translationChange: DocumentTranslationChangeReceipt;
   change: DocumentCorrectionChangeReceipt;
+  previousLookup?: PreviousDocumentLookup;
   termChange?: TranslationCorrectionTermReceipt;
 }> {
   const update = await mutateWithValue(identity, (memory) => {
-    const translationUpdate = withRememberedDocumentTranslationChange(memory, identity, result);
+    const rememberLookup = result.revision?.kind === 'manual' && result.revision.scope === 'document' &&
+      result.sourceKind !== 'image-region' && !result.warnings.length && !result.formulaNeedsReview &&
+      !result.formulaLatex?.length && !result.uncertainSpans?.length && isSupportedTargetLanguage(result.targetLanguage) &&
+      isLookupMeaning(result.translatedText) &&
+      isLexicalLookupCandidate({text:result.originalText, contentMode:'plain'});
+    const translationUpdate = withRememberedDocumentTranslationChange(memory, identity, result, rememberLookup);
     let next = translationUpdate.memory;
     let termChange: TranslationCorrectionTermReceipt | undefined;
     let detailedTermChange: DocumentTermChangeReceipt | undefined;
@@ -1091,12 +1197,23 @@ export async function rememberDocumentCorrection(
       translationChange: translationUpdate.change,
       ...(detailedTermChange ? { termChange: detailedTermChange } : {}),
     };
-    return { memory: next, value: { change, termChange } };
+    const prior = change.translationChange.previous;
+    const lookup = prior?.manualLookup && prior.targetLanguage === result.targetLanguage &&
+      sameLookupText(prior.originalText, result.originalText) ? {
+        documentId: identity.documentId,
+        source: prior.originalText,
+        target: prior.translatedText,
+        targetLanguage: prior.targetLanguage,
+        ...(prior.manualSourceLanguage ? {sourceLanguage: prior.manualSourceLanguage} : {}),
+      } : undefined;
+    const previousLookup = validPreviousLookup(lookup) ? lookup : undefined;
+    return { memory: next, value: { change, termChange, previousLookup } };
   });
   return {
     memory: update.snapshot,
     translationChange: update.value.change.translationChange,
     change: update.value.change,
+    ...(update.value.previousLookup ? {previousLookup: update.value.previousLookup} : {}),
     ...(update.value.termChange ? { termChange: update.value.termChange } : {}),
   };
 }
@@ -1134,6 +1251,7 @@ export async function restoreDocumentCorrectionIfCurrent(
   expectedCorrectedResult: TranslateResult,
   restoredResult: TranslateResult,
   termChange?: TranslationCorrectionTermReceipt | DocumentTermChangeReceipt,
+  previousLookup?: PreviousDocumentLookup,
 ): Promise<{
   memory: DocumentMemorySnapshot;
   restored: boolean;
@@ -1161,11 +1279,29 @@ export async function restoreDocumentCorrectionIfCurrent(
       };
     }
 
-    const translation = withRememberedDocumentTranslationChange(
-      memory,
-      identity,
-      restoredResult,
-    );
+    // A temporary translation can be the last visible result even while the
+    // document has a saved word. Undo the two independently. Never infer an
+    // explicit lookup from a "manual" revision (undo itself is one).
+    const prior = validPreviousLookup(previousLookup) && previousLookup.documentId === identity.documentId &&
+      previousLookup.targetLanguage === expectedCorrectedResult.targetLanguage &&
+      previousLookup.targetLanguage === restoredResult.targetLanguage &&
+      restoredResult.sourceKind !== 'image-region' &&
+      sameLookupText(previousLookup.source, expectedCorrectedResult.originalText) &&
+      sameLookupText(previousLookup.source, restoredResult.originalText) ? previousLookup : undefined;
+    const restoredMemory: TranslateResult = prior ? {
+      requestId: restoredResult.requestId,
+      originalText: prior.source,
+      translatedText: prior.target,
+      targetLanguage: prior.targetLanguage,
+      ...(prior.sourceLanguage ? { detectedLanguage: prior.sourceLanguage } : {}),
+      ...(restoredResult.style ? { style: restoredResult.style } : {}),
+      ...(restoredResult.completedAt ? { completedAt: restoredResult.completedAt } : {}),
+      ...(restoredResult.sourceKind ? { sourceKind: restoredResult.sourceKind } : {}),
+      ...(restoredResult.sourceLocation ? { sourceLocation: restoredResult.sourceLocation } : {}),
+      ...(restoredResult.revision ? { revision: restoredResult.revision } : {}),
+      warnings: [],
+    } : restoredResult;
+    const translation = withRememberedDocumentTranslationChange(memory, identity, restoredMemory, Boolean(prior));
     let next = translation.memory;
     let termRolledBack = true;
     let detailedTermChange: DocumentTermChangeReceipt | undefined;
@@ -1266,12 +1402,19 @@ export async function restoreDocumentCorrection(
 export async function removeDocumentTerm(
   identity: DocumentIdentity,
   termId: string,
+  expectedVersion?: string,
 ): Promise<DocumentMemorySnapshot> {
-  return mutate(identity, (memory) => ({
-    ...memory,
-    updatedAt: Date.now(),
-    confirmedTerms: memory.confirmedTerms.filter((term) => term.id !== termId),
-  }));
+  return mutate(identity, memory => {
+    const current = memory.confirmedTerms.find(term => term.id === termId);
+    if (expectedVersion !== undefined && (!current || documentTermVersion(current) !== expectedVersion)) {
+      throw new DocumentTermReuseError('本文词条已在其他窗口变化，请重新核对。');
+    }
+    return {
+      ...memory,
+      updatedAt: Date.now(),
+      confirmedTerms: memory.confirmedTerms.filter(term => term.id !== termId),
+    };
+  });
 }
 
 export async function dismissDocumentTermCandidate(

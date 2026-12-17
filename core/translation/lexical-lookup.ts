@@ -1,4 +1,5 @@
-import type { LexicalLookup, TranslateRequest } from './types';
+import type { LexicalLookup, PreviousDocumentLookup, TranslateRequest } from './types';
+import { isSupportedTargetLanguage } from '../language/supported-target-languages';
 
 export const LEXICAL_LOOKUP_MAX_CHARACTERS = 64;
 export const LEXICAL_LOOKUP_MAX_WORDS = 6;
@@ -25,6 +26,22 @@ export function isLexicalLookupCandidate(
 
   const words = text.split(/\s+/u).filter(Boolean);
   return words.length <= LEXICAL_LOOKUP_MAX_WORDS;
+}
+
+export function isLookupMeaning(value: unknown): value is string {
+  return typeof value === 'string' && value.length <= 120 && Boolean(value.trim()) &&
+    !/[\r\n$\\{}⟦⟧]/u.test(value);
+}
+
+export function validPreviousLookup(value: unknown): value is PreviousDocumentLookup {
+  if (!value || typeof value !== 'object') return false;
+  const item = value as Partial<PreviousDocumentLookup>;
+  return typeof item.documentId === 'string' && item.documentId.length <= 256 && Boolean(item.documentId.trim()) &&
+    typeof item.source === 'string' && item.source.length <= 128 &&
+    isLexicalLookupCandidate({text:item.source,contentMode:'plain'}) &&
+    isLookupMeaning(item.target) && isSupportedTargetLanguage(item.targetLanguage) &&
+    (item.sourceLanguage === undefined ||
+      (typeof item.sourceLanguage === 'string' && /^[a-z]{2,3}$/u.test(item.sourceLanguage)));
 }
 
 function compactLookupText(value: unknown, maximum: number): string | undefined {

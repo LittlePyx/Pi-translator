@@ -33,7 +33,9 @@ function occurrences(value: string, pattern: RegExp): number {
 }
 
 function sentenceLikeWordCount(value: string): number {
-  return occurrences(value, /\p{L}[\p{L}\p{M}'’-]{1,}/gu);
+  const cjkChars = occurrences(value, /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/gu);
+  const nonCjk = value.replace(/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/gu, ' ');
+  return occurrences(nonCjk, /\p{L}[\p{L}\p{M}'’-]{1,}/gu) + Math.floor(cjkChars / 2);
 }
 
 /**

@@ -37,6 +37,7 @@ const ERROR_MESSAGES: Record<TranslationErrorCode, string> = {
   NETWORK_ERROR: '无法连接所配置的 API，请检查接口地址、网络、代理或权限。',
   PROVIDER_ERROR: 'API 拒绝了本次请求，请查看接口详情，并检查模型或请求参数兼容性。',
   EMPTY_RESPONSE: 'API 返回了空结果，请重试。',
+  LOCAL_TRANSLATION_INCOMPLETE: '浏览器未译完所有段落，请分段重试。',
   INVALID_RESPONSE: 'API 返回格式异常，请重试或切换模型。',
   LATEX_VALIDATION_FAILED: '模型没有完整保留 LaTeX 结构，结果已被拦截。',
   VISION_NOT_CONFIGURED: '需要先配置公式与图像增强，才能处理截图或扫描区域。普通文字翻译仍可使用；扫描页“识别本页”需要官方 Qwen / 阿里云百炼。',

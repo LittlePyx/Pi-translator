@@ -193,6 +193,24 @@ export function pdfDocumentTranslationSessionBehaviorKey(value: string): string 
   return `behavior-${privateFingerprint(value)}`;
 }
 
+/** Preserve the exact session key when first-use vision discovery only
+ * records the same active profile/model that the fallback was already using.
+ * Never borrow a key for another API, mode, model or conflicting pair of stores. */
+export function pdfTranslationProfileKey(
+  mode: 'unified-vision' | 'hybrid-vision' | 'text',
+  active: {id:string; model:string},
+  vision: {id:string; model:string},
+  defaultVisionModel: string,
+  existing?: string,
+): string {
+  const key = (id: string, model: string) => pdfDocumentTranslationSessionBehaviorKey([
+    'pdf-semantic-visual-objects-v10', mode, active.id, active.model, id, model,
+  ].join('\n'));
+  if (existing && active.id && active.model.trim() && vision.id === active.id && vision.model === active.model.trim() &&
+      (existing === key('', defaultVisionModel) || existing === key('', vision.model))) return existing;
+  return key(vision.id, vision.model);
+}
+
 export function pdfDocumentTranslationSessionBlockSignature(
   pageNumber: number,
   sourceText: string,
@@ -449,17 +467,33 @@ function prunedSessions(
   return retained;
 }
 
-/** Only restore local task choices here. Translation reuse still requires the
- * active behavior key, and visual sending still requires the Start action. */
-export function getPdfDocumentTranslationPlan(
-  descriptor: PdfDocumentTranslationSessionDescriptor,
-): Promise<PdfDocumentTranslationPlan | undefined> {
+/** Read the plan and both copies under the same lock before leaving a language.
+ * Do not write timestamps, create empty sessions or discard the current view on a failed read. */
+export function readPdfTranslationLanguage(descriptor: PdfDocumentTranslationSessionDescriptor) {
   return serializeSessionOperation(async () => {
     const [session, retained] = await Promise.all([readAll(), readRetained()]);
-    const latest = [...session, ...retained].filter(candidate => descriptorMatches(candidate, descriptor) && candidate.plan)
-      .sort((a, b) => b.updatedAt - a.updatedAt)[0];
-    return latest?.plan ? clonePlan(latest.plan) : undefined;
+    const matching = (records: StoredPdfDocumentTranslationSession[]) =>
+      records.find(record => descriptorMatches(record, descriptor));
+    const current = matching(session), local = matching(retained);
+    const latest = [current, local].filter(record => record?.plan)
+      .sort((a, b) => b!.updatedAt - a!.updatedAt)[0];
+    const copy = (record: StoredPdfDocumentTranslationSession | undefined, behaviorKey: string) =>
+      record?.behaviorKey === behaviorKey ? cloneSession(record) : undefined;
+    return {
+      previousBehaviorKey: current && local && current.behaviorKey !== local.behaviorKey
+        ? undefined : (current ?? local)?.behaviorKey,
+      plan: latest?.plan ? clonePlan(latest.plan) : undefined,
+      records: (behaviorKey: string) => [copy(current, behaviorKey), copy(local, behaviorKey)] as const,
+    };
   });
+}
+
+/** Only restore local task choices here. Translation reuse still requires the
+ * active behavior key, and visual sending still requires the Start action. */
+export async function getPdfDocumentTranslationPlan(
+  descriptor: PdfDocumentTranslationSessionDescriptor,
+): Promise<PdfDocumentTranslationPlan | undefined> {
+  return (await readPdfTranslationLanguage(descriptor)).plan;
 }
 
 export function getPdfDocumentTranslationSession(

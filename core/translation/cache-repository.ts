@@ -1,5 +1,6 @@
 import type { PdfSourceLocation, TranslateRequest, TranslateResult } from './types';
 import { isLexicalLookupCandidate } from './lexical-lookup';
+import { documentIdentity } from '../document/document-identity';
 import { DEFAULT_TRANSLATION_CHUNK_SIZE } from './text-chunker';
 
 const CACHE_KEY = 'translationCacheByTab';
@@ -56,11 +57,17 @@ export function translationCacheKey(
     style: request.style,
     contentMode: request.contentMode,
     contextText: request.contextText?.trim() ?? '',
+    contextOffset: request.contextOffset,
     segments: request.segments?.map((segment) => ({
       id: segment.id,
       text: segment.text.trim(),
     })),
-    lexicalLookup: isLexicalLookupCandidate(request),
+    // One tab can visit multiple papers (and even multiple Overleaf projects).
+    // Partition short selections by stable local identity. Navigation within
+    // a document still hits; no raw URL or source name is persisted in the key.
+    lexicalLookup: isLexicalLookupCandidate(request)
+      ? {version:3, document:documentIdentity(request).documentId}
+      : false,
     revision: request.revision
       ? {
           kind: request.revision.kind,

@@ -38,6 +38,8 @@ export interface TranslateRequest {
   style: TranslationStyle;
   contentMode: TranslationContentMode;
   contextText?: string;
+  /** Offset within compacted context for repeated words. Local only. */
+  contextOffset?: number;
   bypassCache?: boolean;
   sourceLocation?: PdfSourceLocation;
   /** Numeric client-side timings only; never forwarded to the translation provider. */
@@ -77,6 +79,7 @@ export type TranslationRevisionKind =
   | 'faithful'
   | 'natural'
   | 'terminology-formula'
+  | 'academic-polish'
   | 'custom'
   | 'manual';
 
@@ -124,6 +127,14 @@ export interface TranslationDocumentTermChangeReceipt {
   introducedCandidates: Array<GlossaryEntry & { id: string; createdAt: number }>;
 }
 
+/** A previous deliberate document lookup can differ from the last visible
+ * (possibly temporary) translation. Keep only the word and its language pair. */
+export interface PreviousDocumentLookup extends GlossaryEntry {
+  documentId: string;
+  targetLanguage: string;
+  sourceLanguage?: string;
+}
+
 /** Kept only in the current browser session so a manual correction can be undone safely. */
 export interface TranslationCorrectionReceipt {
   baseRequestId: string;
@@ -131,6 +142,7 @@ export interface TranslationCorrectionReceipt {
   scope: TranslationMemoryScope;
   previousTranslation: string;
   correctedTranslation: string;
+  previousLookup?: PreviousDocumentLookup;
   termChange?: TranslationCorrectionTermReceipt;
   documentTermChange?: TranslationDocumentTermChangeReceipt;
   segmentChange?: {
@@ -203,8 +215,13 @@ export interface TranslateResult {
   style?: TranslationStyle;
   completedAt?: number;
   cached?: boolean;
-  /** Pure-local high-frequency dictionary fallback when no API key is configured. */
+  /** Pure-local high-frequency dictionary or browser on-device fallback when no API key is configured. */
   offlineFallback?: boolean;
+  offlineEngine?: 'lexicon' | 'browser-ai' | 'document-term' | 'glossary' | 'document-edit';
+  /** Local ranking only. No research field or surrounding sentence is exposed here. */
+  lookupBasis?: 'sentence' | 'field' | 'phrase';
+  /** A dictionary reference form, not the spelling or pronunciation of the selection. */
+  lookupLemma?: string;
   latencyMs?: number;
   contextUsed?: boolean;
   chunkCount?: number;

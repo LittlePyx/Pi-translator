@@ -23,6 +23,7 @@ export interface SelectionSnapshot {
   capturedAt: number;
   selectionHash: string;
   contextText?: string;
+  contextOffset?: number;
   sensitiveField?: boolean;
   passiveSelectionEnvironment?: PassiveSelectionEnvironment;
   rect?: ViewportRect;

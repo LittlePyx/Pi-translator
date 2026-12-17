@@ -33,6 +33,7 @@ import type { SettingsFocus, TranslationProviderRole } from './user-facing-error
 import type { DocumentMemorySnapshot,DocumentTermInput,DocumentTermSource,DocumentTermSelection } from '../document/document-memory-repository';
 import type {TermSource} from '../document/term-provenance';
 import type { PdfSourceLocation } from '../translation/types';
+import { validPreviousLookup } from '../translation/lexical-lookup';
 import type {
   CoordinateOcrPage,
   RecognizePdfPageRequest,
@@ -56,6 +57,8 @@ import {
 import type { DocumentTranslationExport } from '../translation/document-export';
 
 export interface DocumentMemoryLocator {
+  /** Local, opaque retained-PDF identity, used only for opt-in project term reuse. */
+  pdfLibraryId?: string;
   glossaryDocumentId?:string;
   pageUrl: string;
   documentId?: string;
@@ -160,6 +163,10 @@ export type TranslationProgressStage =
   | 'provider'
   | 'validating-latex'
   | 'committing';
+
+// An open port signals an in-memory edit in the browser sidebar. No selected
+// text or draft passes through it, and closing the panel releases it.
+export const SIDEBAR_EDIT_PORT = 'pi-sidebar-correction';
 
 export interface PdfSidePanelSession {
   tabId: number;
@@ -282,7 +289,7 @@ export type RuntimeMessage =
   | { type: 'WEB_CAPTURE_PERMISSION_PANEL_OPENED'; payload: { tabId: number } }
   | {
       type: 'OPEN_OPTIONS_PAGE';
-      payload?: { focus?: SettingsFocus; recovery?: SettingsRecoveryRequest };
+      payload?: { focus?: SettingsFocus; recovery?: SettingsRecoveryRequest; vocabulary?: string };
     }
   | { type: 'GET_SETTINGS_RECOVERY'; payload: { token: string } }
   | {
@@ -332,8 +339,8 @@ export type RuntimeMessage =
       };
     }
   | { type: 'USE_FLOATING_SIDEBAR'; payload?: { tabId: number; requestId?: string } }
-  | { type: 'BROWSER_SIDEBAR_ACTIVE' }
-  | { type: 'BROWSER_SIDEBAR_CLOSED' }
+  | { type: 'BROWSER_SIDEBAR_ACTIVE'; passive?: 'resume' | 'tab' }
+  | { type: 'BROWSER_SIDEBAR_CLOSED'; switchingTab?: true }
   | { type: 'GET_CONTINUOUS_TRANSLATION_STATE'; payload?: { tabId: number } }
   | {
       type: 'SET_CONTINUOUS_TRANSLATION_PAUSED';
@@ -357,7 +364,7 @@ export type RuntimeMessage =
       type: 'UPSERT_DOCUMENT_TERM';
       payload: DocumentMemoryLocator & { term: DocumentTermInput };
     }
-  | { type: 'REMOVE_DOCUMENT_TERM'; payload: DocumentMemoryLocator & { termId: string } }
+  | { type: 'REMOVE_DOCUMENT_TERM'; payload: DocumentMemoryLocator & { termId: string; expectedVersion?: string } }
   | { type: 'DISMISS_DOCUMENT_TERM_CANDIDATE'; payload: DocumentMemoryLocator & { candidateId: string } }
   | { type: 'RESOLVE_DOCUMENT_REVIEW'; payload: DocumentMemoryLocator & { reviewId: string } }
   | { type: 'CLEAR_DOCUMENT_MEMORY'; payload: DocumentMemoryLocator }
@@ -426,6 +433,8 @@ export type RuntimeMessage =
     }
   | { type: 'CONTEXT_MENU_TRANSLATE'; payload: SelectionSnapshot }
   | { type: 'GET_PUBLIC_SETTINGS' }
+  | { type: 'GET_TEXT_API_STATE' }
+  | { type: 'TEXT_API_STATE_CHANGED' }
   | { type: 'OPEN_READING_SOURCE'; payload: {url:string} }
   | { type: 'REUSE_READING_SOURCE'; payload: {url:string;tabId:number} }
   | { type: 'SAVE_PDF_READING_STATE'; payload: { fingerprint: string; state: PdfReadingState; document?:{title:string;pageCount?:number};opened?:true } }
@@ -449,6 +458,12 @@ export type RuntimeMessage =
     }
   | { type: 'RECORD_LOCAL_PERFORMANCE'; payload: LocalRenderPerformancePayload }
   | { type: 'GET_LOCAL_DIAGNOSTIC_REPORT' }
+  | {
+      type: 'GET_VOCABULARY_STATUS'; payload: {word:string};
+    }
+  | { type:'GET_VOCABULARY_SOURCE_IN_TAB'; payload:{requestId:string;pageUrl:string;word:string} }
+  | { type:'PREVIEW_VOCABULARY_SOURCE'; payload:{entry:import('../dictionary/vocabulary-repository').SaveVocabularyInput} }
+  | { type:'SET_VOCABULARY_SAVED'; payload: {entry:import('../dictionary/vocabulary-repository').SaveVocabularyInput;saved:boolean;version?:string} }
   | {
       type: 'QUICK_TRANSLATE_TEXT';
       payload: { requestId: string; text: string; targetLanguage: SupportedTargetLanguage };
@@ -637,6 +652,9 @@ export function isTranslationCorrectionReceipt(
     nonEmptyString(receipt.previousTranslation, MAX_SELECTION_LENGTH * 4) &&
     nonEmptyString(receipt.correctedTranslation, MAX_SELECTION_LENGTH * 4) &&
     receipt.previousTranslation !== receipt.correctedTranslation &&
+    (receipt.previousLookup === undefined || (
+      receipt.scope === 'document' && validPreviousLookup(receipt.previousLookup)
+    )) &&
     (termChange === undefined || validCorrectionTermReceipt(termChange)) &&
     (receipt.documentTermChange === undefined || (
       receipt.scope === 'document' &&
@@ -738,6 +756,8 @@ function validTabId(value: unknown): value is number {
 function validBilingualPageAction(value: unknown): value is BilingualPageAction {
   return value === 'confirm-start' ||
     value === 'adjust-scope' ||
+    value === 'inspect-paragraph' ||
+    value === 'inspect-changes' ||
     value === 'pause' ||
     value === 'resume' ||
     value === 'stop' ||
@@ -808,6 +828,11 @@ function validTranslationProgressPayload(value: unknown): boolean {
   );
 }
 
+/** Only the book or an opaque record reference can travel in a settings URL. */
+export function isVocabularyTarget(value: unknown): value is string {
+  return typeof value === 'string' && /^(?:book|[a-f0-9]{64}|[a-f0-9-]{36})$/u.test(value);
+}
+
 export function isRuntimeMessage(value: unknown): value is RuntimeMessage {
   if (!value || typeof value !== 'object' || !('type' in value)) {
     return false;
@@ -835,6 +860,37 @@ export function isRuntimeMessage(value: unknown): value is RuntimeMessage {
   if(type==='OPEN_READING_SOURCE'||type==='REUSE_READING_SOURCE'){
     const payload=record(message.payload);
     return Boolean(payload&&typeof payload.url==='string'&&payload.url.length>0&&payload.url.length<=4000&&hasOnlyKeys(payload,type==='REUSE_READING_SOURCE'?['url','tabId']:['url'])&&(type!=='REUSE_READING_SOURCE'||Number.isSafeInteger(payload.tabId)&&Number(payload.tabId)>=0));
+  }
+  if(type==='GET_VOCABULARY_SOURCE_IN_TAB'){
+    const p=record(message.payload);
+    return Boolean(p&&hasOnlyKeys(p,['requestId','pageUrl','word'])&&nonEmptyString(p.requestId,240)&&nonEmptyString(p.pageUrl,4000)&&nonEmptyString(p.word,120));
+  }
+  if (type==='GET_VOCABULARY_STATUS') {
+    const p=record(message.payload);
+    return Boolean(p && hasOnlyKeys(p,['word']) && nonEmptyString(p.word,120));
+  }
+  if (type==='OPEN_OPTIONS_PAGE' && record(message.payload)?.vocabulary !== undefined) {
+    const p = record(message.payload)!;
+    return hasOnlyKeys(p, ['focus','vocabulary']) && p.focus === 'storage' &&
+      isVocabularyTarget(p.vocabulary);
+  }
+  if (type==='SET_VOCABULARY_SAVED' || type==='PREVIEW_VOCABULARY_SOURCE') {
+    const p=record(message.payload), entry=record(p?.entry);
+    if (!p || !entry) return false;
+    if (type==='PREVIEW_VOCABULARY_SOURCE') {
+      if (!hasOnlyKeys(p,['entry'])) return false;
+    } else {
+      // A valid legacy removal receives a read-only error in the handler.
+      if (!hasOnlyKeys(p,['entry','saved','version']) || typeof p.saved!=='boolean') return false;
+      if ((!p.saved || p.version!==undefined) &&
+          (typeof p.version!=='string' || !/^[a-f0-9]{64}$/u.test(p.version))) return false;
+    }
+    return hasOnlyKeys(entry,['word','meaning','pronunciation','partOfSpeech','sourceTitle','sourceUrl','contextSentence','targetLanguage','origin','documentId']) &&
+      nonEmptyString(entry.word,120) && nonEmptyString(entry.meaning,600) &&
+      ['pronunciation','partOfSpeech','sourceTitle','sourceUrl','contextSentence'].every(key=>entry[key]===undefined||typeof entry[key]==='string'&&entry[key].length<=4000) &&
+      (entry.targetLanguage===undefined||typeof entry.targetLanguage==='string'&&isSupportedTargetLanguage(entry.targetLanguage)) &&
+      (entry.documentId===undefined||typeof entry.documentId==='string'&&/^doc-[a-z0-9]{1,8}$/u.test(entry.documentId)) &&
+      (entry.origin===undefined||Boolean(record(entry.origin))&&JSON.stringify(entry.origin).length<=3000);
   }
   if(type==='QUICK_TRANSLATE_TEXT'){
     const payload=record(message.payload);
@@ -1129,6 +1185,8 @@ export function isRuntimeMessage(value: unknown): value is RuntimeMessage {
     type === 'RENDER_LATEX_MATHML_BATCH' ||
     type === 'CONTEXT_MENU_TRANSLATE' ||
     type === 'GET_PUBLIC_SETTINGS' ||
+    type === 'GET_TEXT_API_STATE' ||
+    type === 'TEXT_API_STATE_CHANGED' ||
     type === 'PUBLIC_SETTINGS_UPDATED' ||
     type === 'TEST_API_CONNECTION' ||
     type === 'TEST_VISION_CAPABILITY' ||

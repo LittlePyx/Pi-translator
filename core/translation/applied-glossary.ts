@@ -1,4 +1,5 @@
 import type { AppliedGlossaryTerm, ScopedGlossaryTerm } from './types';
+import { ambiguousCase, caseSensitiveWordKeys, lookupKey } from '../dictionary/lookup-identity';
 
 const MAX_APPLIED_GLOSSARY_TERMS = 8;
 
@@ -19,6 +20,7 @@ function containsTerm(text: string, term: string): boolean {
   const normalizedValue = normalizedText(text);
   const normalizedTerm = normalizedText(term);
   if (!normalizedValue || !normalizedTerm) return false;
+  if (ambiguousCase(normalizedTerm)) return caseSensitiveWordKeys(text).has(lookupKey(term));
   const expression = escapeRegExp(normalizedTerm).replace(/ /gu, '\\s+');
   // Latin terms need word boundaries (so `attention` does not match
   // `inattentional`). CJK terminology is commonly embedded directly beside

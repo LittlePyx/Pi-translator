@@ -18,11 +18,32 @@ export const MODEL_FAMILIES = [
 
 export function modelFamily(model: string): string {
   if (/(?:gpt|openai|(?:^|\/)o[1-9](?:[-.]|$))/iu.test(model)) return 'gpt';
+  const lower = model.toLowerCase();
+  let bestFamily = '';
+  let bestIndex = Number.POSITIVE_INFINITY;
   for (const family of MODEL_FAMILIES.slice(2, -1)) {
-    if (model.toLowerCase().includes(family.id)) return family.id;
+    const idx = lower.indexOf(family.id);
+    if (idx >= 0 && idx < bestIndex) {
+      bestIndex = idx;
+      bestFamily = family.id;
+    }
   }
-  if (/moonshot/iu.test(model)) return 'kimi';
-  return 'other';
+  const qwqIdx = lower.search(/(?:^|[-/:._])q[wv]q(?:$|[-/:._])/u);
+  if (qwqIdx >= 0 && qwqIdx < bestIndex) {
+    bestIndex = qwqIdx;
+    bestFamily = 'qwen';
+  }
+  const moonshotIdx = lower.indexOf('moonshot');
+  if (moonshotIdx >= 0 && moonshotIdx < bestIndex) {
+    bestIndex = moonshotIdx;
+    bestFamily = 'kimi';
+  }
+  const ababIdx = lower.search(/(?:^|[-/:._])abab\d/u);
+  if (ababIdx >= 0 && ababIdx < bestIndex) {
+    bestIndex = ababIdx;
+    bestFamily = 'minimax';
+  }
+  return bestFamily || 'other';
 }
 
 /** Provider IDs only: no invented catalog, authorization or quality claims. */
@@ -73,6 +94,7 @@ export function recommendedTextModel(
 function likelyVisionModel(model: string): boolean {
   if (NON_CHAT_MODEL.test(model)) return false;
   return VISION_MODEL_HINT.test(model) ||
+    /(?:^|[-/:._])qvq(?:$|[-/:._])/iu.test(model) ||
     /qwen(?:2(?:\.5)?|3(?:\.\d+)?)?(?:[-/:._].*)?(?:plus|max|pro)/iu.test(model);
 }
 

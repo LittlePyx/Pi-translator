@@ -3,7 +3,7 @@ import { browserBrandCopy } from '../platform/browser-brand';
 import type { SettingsFocus } from '../messaging/user-facing-error';
 import type { ApiReadinessStatus } from './api-readiness';
 import type { GeneralPageMode } from './schema';
-import { isInjectableWebUrl, isOverleafProjectUrl } from './site-access';
+import { isBrowserNewTabUrl, isInjectableWebUrl, isOverleafProjectUrl } from './site-access';
 
 export type PopupPageState = 'neutral' | 'supported' | 'disabled' | 'restricted';
 export type PopupShortcutState = 'assigned' | 'missing' | 'unknown';
@@ -35,6 +35,7 @@ export function popupPageState(
   if (isInjectableWebUrl(url)) {
     return generalPageMode === 'off' ? 'disabled' : 'supported';
   }
+  if (isBrowserNewTabUrl(url)) return 'neutral';
   try {
     const protocol = new URL(url).protocol;
     if (protocol === 'chrome-extension:' || protocol === 'moz-extension:') return 'neutral';

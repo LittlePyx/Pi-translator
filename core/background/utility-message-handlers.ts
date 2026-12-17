@@ -3,6 +3,7 @@ import type {
   PublicSettingsResponse,
   RuntimeMessage,
 } from '../messaging/messages';
+import { textApiState } from '../settings/text-api-state';
 import { errorResponse } from './runtime-response';
 import type { RuntimeMessageHandlers } from './runtime-message-router';
 
@@ -19,6 +20,7 @@ export interface UtilityMessageHandlerContext {
 
 type UtilityMessageType =
   | 'GET_PUBLIC_SETTINGS'
+  | 'GET_TEXT_API_STATE'
   | 'RENDER_LATEX_MATHML'
   | 'RENDER_LATEX_MATHML_BATCH'
   | 'RECORD_LOCAL_PERFORMANCE'
@@ -28,6 +30,13 @@ export function createUtilityMessageHandlers(
   context: UtilityMessageHandlerContext,
 ): Required<Pick<RuntimeMessageHandlers, UtilityMessageType>> {
   return {
+    GET_TEXT_API_STATE: async () => {
+      try {
+        return { ok: true as const, data: await textApiState() };
+      } catch (error) {
+        return errorResponse(error);
+      }
+    },
     GET_PUBLIC_SETTINGS: async (_message, sender): Promise<PublicSettingsResponse> => ({
       ok: true,
       data: await context.getPublicSettings(sender.tab?.url ?? sender.url),

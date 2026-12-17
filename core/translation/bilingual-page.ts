@@ -18,6 +18,8 @@ export type BilingualPagePhase =
 export type BilingualPageAction =
   | 'confirm-start'
   | 'adjust-scope'
+  | 'inspect-paragraph'
+  | 'inspect-changes'
   | 'pause'
   | 'resume'
   | 'stop'
@@ -45,6 +47,8 @@ export interface BilingualPageState {
   total: number;
   translated: number;
   failed: number;
+  /** Changed paragraphs waiting for a reader action, never a network queue. */
+  reviewCount?: number;
   /** Approximate provider-sized batch requests needed for the currently selected blocks. */
   estimatedBatchCount?: number;
   /** The page contains more eligible content blocks than the explicit safety limit. */
@@ -132,6 +136,7 @@ const ISOLATED_BLOCK_ERROR_CODES = new Set<TranslationErrorCode>([
   'EMPTY_SELECTION',
   'SELECTION_TOO_LONG',
   'EMPTY_RESPONSE',
+  'LOCAL_TRANSLATION_INCOMPLETE',
   'INVALID_RESPONSE',
   'LATEX_VALIDATION_FAILED',
 ]);
@@ -300,6 +305,8 @@ export function isBilingualPageState(value: unknown): value is BilingualPageStat
     validCount(state.total) &&
     validCount(state.translated) &&
     validCount(state.failed) &&
+    (state.reviewCount === undefined || validCount(state.reviewCount) &&
+      (state.reviewCount as number) + (state.translated as number) + (state.failed as number) <= (state.total as number)) &&
     (state.estimatedBatchCount === undefined || validCount(state.estimatedBatchCount)) &&
     (state.contentTruncated === undefined || typeof state.contentTruncated === 'boolean') &&
     (state.restored === undefined || validCount(state.restored)) &&

@@ -31,11 +31,14 @@ export function filterLibrarySources(items:LibrarySourceResult[],query:string,fi
 export function textSourceUrl(value:string|undefined,text:string,prefix='',suffix=''):string|undefined{
   const source=citationUrl(value);if(!source)return undefined;
   const url=new URL(source),quote=text.trim().replace(/\s+/gu,' ');
-  if(!quote)return url.href;
+  if(!quote||/[\uD800-\uDFFF]/u.test(quote))return url.href;
   const encode=(value:string)=>encodeURIComponent(value).replace(/-/gu,'%2D');
-  const context=(value:string)=>value.trim().replace(/\s+/gu,' ');
+  // A fixed-length context can cut through a surrogate pair. Discard only
+  // isolated halves in the link, keeping the original stored quote intact.
+  const context=(value:string)=>value.replace(/[\uD800-\uDFFF]/gu,'').trim().replace(/\s+/gu,' ');
+  const before=context(prefix),after=context(suffix);
   // Preserve ordinary element fragments; replace only an earlier text directive.
-  url.hash=`${url.hash.slice(1).split(':~:')[0]}:~:text=${prefix?`${encode(context(prefix))}-,`:''}${encode(quote)}${suffix?`,-${encode(context(suffix))}`:''}`;
+  url.hash=`${url.hash.slice(1).split(':~:')[0]}:~:text=${before?`${encode(before)}-,`:''}${encode(quote)}${after?`,-${encode(after)}`:''}`;
   return url.href;
 }
 

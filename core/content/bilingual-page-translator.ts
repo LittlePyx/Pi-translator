@@ -66,6 +66,9 @@ import {
   type BilingualPageSessionUpdate,
 } from '../translation/bilingual-page-session';
 import { renderTranslationContent } from '../../ui/translation-content';
+import { applySourceTypography, createBilingualLayout, translationInsideSource } from './bilingual-page-layout';
+import { createParagraphInspection, type ParagraphReport } from './bilingual-page-inspection';
+import { createParagraphMemory, pairParagraphs, paragraphKey as blockSignature } from './bilingual-page-reconciliation';
 
 const TRANSLATION_ATTRIBUTE = 'data-pi-bilingual-translation';
 const TRANSLATION_TEXT_ATTRIBUTE = 'data-pi-bilingual-text';
@@ -75,6 +78,7 @@ const TRANSLATION_FORMULA_NOTICE_ATTRIBUTE = 'data-pi-bilingual-formula-notice';
 const TRANSLATION_HIDDEN_ATTRIBUTE = 'data-pi-bilingual-hidden';
 const TRANSLATION_GLOBAL_HIDDEN_ATTRIBUTE = 'data-pi-bilingual-global-hidden';
 const SOURCE_HIDDEN_ATTRIBUTE = 'data-pi-bilingual-source-hidden';
+const PREVIOUS_ARIA_ATTRIBUTE = 'data-pi-bilingual-previous-aria-hidden';
 const TRANSLATION_BUSY_ATTRIBUTE = 'data-pi-bilingual-busy';
 const TRANSLATION_HINT_ATTRIBUTE = 'data-pi-bilingual-hint';
 const TRANSLATION_TOUCH_EXPANDED_ATTRIBUTE = 'data-pi-bilingual-touch-expanded';
@@ -87,6 +91,7 @@ const BILINGUAL_DISCOVERY_PREVIEW_LIMIT = 240;
 const BILINGUAL_DISCOVERY_BATCH_SIZE = 240;
 const MAX_BILINGUAL_BLOCKS = 1_200;
 const DYNAMIC_SCAN_DELAY_MS = 280;
+const ROW_SELECTOR = '[aria-posinset],[aria-rowindex],[data-item-key],[data-row-key],[data-index],[role="listitem"],li,dd';
 const TRANSLATION_PENDING_DELAY_MS = 350;
 const FORMULA_RECOGNITION_SCROLL_SETTLE_MS = 180;
 const ARTICLE_CHANGED_MESSAGE = '页面正文已更新，请重新开始正文翻译。';
@@ -96,10 +101,11 @@ const LAUNCHER_HOST_ID = 'pi-translator-bilingual-page-launcher';
 const STYLE_ID = 'pi-translator-bilingual-page-style';
 const SCOPE_STYLE_ID = 'pi-translator-bilingual-page-scope-style';
 const SCOPE_PREVIEW_ATTRIBUTE = 'data-pi-bilingual-scope-preview';
-const sourceSurfaceColorCache = new WeakMap<HTMLElement, string>();
 const MIN_LAUNCHER_BLOCKS = 4;
 const MIN_LAUNCHER_TEXT_LENGTH = 480;
-const BLOCK_SELECTOR = 'h1, h2, h3, h4, p, blockquote, figcaption, li';
+const BLOCK_SELECTOR = 'h1, h2, h3, h4, p, blockquote, figcaption, li, dd, div[role="paragraph"]';
+const FOLDED = '[hidden], [aria-hidden="true"], details:not([open])';
+const LOADING = '[aria-busy="true"]';
 const EXCLUDED_ANCESTOR_SELECTOR = [
   'nav',
   'header',
@@ -119,9 +125,12 @@ const EXCLUDED_ANCESTOR_SELECTOR = [
   'canvas',
   'svg',
   'math',
-  '[hidden]',
-  '[aria-hidden="true"]',
-  '[contenteditable="true"]',
+  FOLDED,
+  'summary',
+  '[data-private="true"]',
+  '[data-sensitive="true"]',
+  '[contenteditable]:not([contenteditable="false"])',
+  '[role="textbox"]',
   '[role="navigation"]',
   '[role="menu"]',
   '[role="toolbar"]',
@@ -135,13 +144,16 @@ const EXCLUDED_ANCESTOR_SELECTOR = [
   `#${LAUNCHER_HOST_ID}`,
 ].join(',');
 
-type BlockStatus = 'idle' | 'queued' | 'translating' | 'done' | 'error';
+type BlockStatus = 'idle' | 'queued' | 'translating' | 'done' | 'error' | 'review';
 type ScopePreset = 'all' | 'chapter' | 'from-here' | 'custom';
 
 interface BilingualBlock {
   element: HTMLElement;
   text: string;
   status: BlockStatus;
+  rowKey?: string;
+  listRoot?: Element;
+  plain?: boolean;
   sessionSignature?: string;
   restoredFromSession?: boolean;
   restoredFromLocal?: boolean;
@@ -151,6 +163,7 @@ interface BilingualBlock {
   pendingElement?: HTMLElement;
   pendingTimer?: number;
   errorElement?: HTMLElement;
+  failureLabel?: string;
   urgentQueue?: boolean;
   batchFallbackNext?: boolean;
   bypassCacheNext?: boolean;
@@ -175,7 +188,7 @@ export interface BilingualPageRequestConfig {
   contentMode: TranslationContentMode;
 }
 
-interface BilingualPageTranslatorOptions {
+export interface BilingualPageTranslatorOptions {
   pageUrl(): string;
   requestConfig(): BilingualPageRequestConfig;
   preferredTargetLanguage(): SupportedTargetLanguage;
@@ -189,7 +202,7 @@ export interface BilingualPageTranslator {
   start(targetLanguage: SupportedTargetLanguage): Promise<BilingualPageState>;
   translateParagraph(element:HTMLElement,targetLanguage:SupportedTargetLanguage):Promise<BilingualPageState>;
   restoreSession(): Promise<BilingualPageState | undefined>;
-  control(action: BilingualPageAction): Promise<BilingualPageState>;
+  control(action: BilingualPageAction, anchor?: HTMLElement): Promise<BilingualPageState>;
   suspendForInteractiveTranslation(): string | undefined;
   resumeAfterInteractiveTranslation(token: string | undefined): void;
   refreshDiscovery(): void;
@@ -205,15 +218,28 @@ function elementVisible(element: HTMLElement): boolean {
   // CSS for an article replacement.
   if (element.hasAttribute(SOURCE_HIDDEN_ATTRIBUTE)) return true;
   const style = getComputedStyle(element);
-  return style.display !== 'none' && style.visibility !== 'hidden' && element.getClientRects().length > 0;
+  if (style.display === 'none' || style.visibility === 'hidden') return false;
+  if (style.display !== 'contents') return element.getClientRects().length > 0;
+  // A boxless paragraph can still have visible text. Ignore an existing
+  // inline result so that it cannot make a hidden original eligible.
+  const range = document.createRange();
+  range.selectNodeContents(element);
+  const output = element.querySelector(`:scope > [${TRANSLATION_ATTRIBUTE}]`);
+  if (output) range.setEndBefore(output);
+  return Array.from(range.getClientRects()).some(rect => rect.width > 0 && rect.height > 0);
 }
 
 function hasExcludedAncestor(element: HTMLElement): boolean {
+  if (element.isContentEditable) return true;
+  if (element.hasAttribute(SOURCE_HIDDEN_ATTRIBUTE) && element.matches(
+    '[data-private="true"],[data-sensitive="true"],[role="textbox"],[role="dialog"],[role="menu"],[hidden]',
+  )) return true;
   const excluded = element.closest(EXCLUDED_ANCESTOR_SELECTOR);
   if (!excluded) return false;
   // applyBlockDisplayMode adds aria-hidden to the source itself. All other
   // excluded ancestors (including an originally hidden source) still win.
-  return excluded !== element || !element.hasAttribute(SOURCE_HIDDEN_ATTRIBUTE);
+  return excluded !== element || !element.hasAttribute(SOURCE_HIDDEN_ATTRIBUTE) ||
+    !!element.parentElement?.closest(EXCLUDED_ANCESTOR_SELECTOR);
 }
 
 function readableElementContent(element: HTMLElement): {
@@ -221,6 +247,8 @@ function readableElementContent(element: HTMLElement): {
   hasUnextractableFormula: boolean;
 } {
   const clone = element.cloneNode(true) as HTMLElement;
+  clone.querySelectorAll(`[${TRANSLATION_ATTRIBUTE}], [${TRANSLATION_PENDING_ATTRIBUTE}], [${ERROR_ATTRIBUTE}]`)
+    .forEach(node => node.remove());
   clone.querySelectorAll<HTMLElement>('code, kbd, samp').forEach((node) => {
     const code = normalizeBilingualPageText(node.textContent ?? '');
     node.replaceWith(document.createTextNode(code ? ` \`${code}\` ` : ''));
@@ -236,10 +264,19 @@ function readableElementContent(element: HTMLElement): {
     'input',
     'select',
     'textarea',
-    `[${TRANSLATION_ATTRIBUTE}]`,
-    `[${TRANSLATION_PENDING_ATTRIBUTE}]`,
-    `[${ERROR_ATTRIBUTE}]`,
   ].join(',')).forEach((node) => node.remove());
+  if (element.matches('li, dd')) {
+    const paragraphs = clone.querySelectorAll('p');
+    if (paragraphs.length) {
+      // Keep text around an embedded paragraph with the item. Without spaces
+      // textContent would glue the last word of one part to the next.
+      paragraphs.forEach(p => { p.before(' '); p.after(' '); });
+      const text = normalizeBilingualPageText(clone.textContent ?? '');
+      paragraphs.forEach(p => p.remove());
+      // If the item only wraps paragraphs, translate those independently.
+      return { text: /\p{L}/u.test(clone.textContent ?? '') ? text : '', hasUnextractableFormula };
+    }
+  }
   return {
     text: normalizeBilingualPageText(clone.textContent ?? ''),
     hasUnextractableFormula,
@@ -257,17 +294,73 @@ function linkTextLength(element: HTMLElement): number {
 
 function hasExcludedSourceDescendant(element: HTMLElement): boolean {
   const selector = [
+    LOADING,
+    '[data-private="true"]',
+    '[data-sensitive="true"]',
+    'form',
     'button',
     'input',
     'select',
     'textarea',
     'pre',
+    '[contenteditable]:not([contenteditable="false"])',
+    '[role="textbox"]',
   ].join(',');
   return [...element.querySelectorAll(selector)].some((descendant) => !descendant.closest([
     `[${TRANSLATION_ATTRIBUTE}]`,
     `[${TRANSLATION_PENDING_ATTRIBUTE}]`,
     `[${ERROR_ATTRIBUTE}]`,
   ].join(',')));
+}
+
+function rowIdentity(element: HTMLElement) {
+  const row = element.closest(ROW_SELECTOR);
+  const listRoot = row?.closest('ol,ul,dl,[role="list"],[role="feed"],[role="rowgroup"]') ?? row?.parentElement;
+  const rowKey = row?.getAttribute('data-item-key') ?? row?.getAttribute('data-row-key') ??
+    row?.getAttribute('aria-posinset') ?? row?.getAttribute('aria-rowindex') ??
+    row?.getAttribute('data-index') ?? (element.id || row?.id);
+  return { ...(listRoot ? {listRoot} : {}), ...(rowKey ? {rowKey} : {}) };
+}
+
+// Only a uniquely identified list in the same article can bridge a redraw
+// with no shared nodes. Include the surrounding prose, not the recycled rows.
+function listIdentity(items: BilingualBlock[], root: HTMLElement): string | undefined {
+  const list = items.find(item => item.listRoot)?.listRoot;
+  if (!list || !list.id || document.getElementById(list.id) !== list ||
+      !list.matches('ol,ul,dl,[role="list"],[role="feed"],[role="rowgroup"]') ||
+      items.some(item => item.listRoot && item.listRoot !== list)) return;
+  return JSON.stringify([
+    root.tagName,root.id,list.tagName,list.id,list.getAttribute('role'),
+    list.getAttribute('aria-label'),list.getAttribute('aria-labelledby'),
+    ...items.filter(item => !item.listRoot).map(item => item.sessionSignature),
+  ]);
+}
+
+function simpleInlineProse(block: BilingualBlock): boolean {
+  if (block.plain) return true;
+  if (block.hasUnextractableFormula || !block.element.matches('p,div[role="paragraph"]')) return false;
+  const children = block.element.querySelectorAll('*');
+  return children.length > 0 && [...children].every(child => child.matches('a,em,strong,b,i,small,abbr,cite') &&
+    !child.matches(FOLDED) && !child.hasAttribute('role'));
+}
+
+function loadingArticle() {
+  return [...document.querySelectorAll<HTMLElement>(
+    'article[aria-busy="true"],main[aria-busy="true"],[role="main"][aria-busy="true"],' +
+    '[role="feed"][aria-busy="true"],[role="list"][aria-busy="true"]',
+  )].find(root => !hasExcludedAncestor(root));
+}
+
+function hasLoadedProse(root: HTMLElement): boolean {
+  if (root.closest(LOADING)) return false;
+  for (const element of root.querySelectorAll<HTMLElement>(BLOCK_SELECTOR)) {
+    if (!element.firstChild || element.closest(LOADING) || hasExcludedAncestor(element) ||
+        !elementVisible(element) || hasExcludedSourceDescendant(element)) continue;
+    // Keep language detection in normal discovery. A fully loaded article
+    // in the target language should still be reported as such.
+    if (isBilingualPageTextCandidate(readableElementText(element), element.tagName, linkTextLength(element))) return true;
+  }
+  return false;
 }
 
 function candidateBlock(
@@ -278,11 +371,19 @@ function candidateBlock(
   if (
     excludedElements?.has(element) ||
     hasExcludedAncestor(element) ||
+    element.closest(LOADING) ||
     !elementVisible(element) ||
     hasExcludedSourceDescendant(element) ||
-    (element.tagName === 'LI' && Boolean(element.querySelector('p, blockquote, ul, ol, li'))) ||
+    (element.matches('div[role="paragraph"]') && (Boolean(element.querySelector(BLOCK_SELECTOR)) ||
+      Boolean(element.parentElement?.closest(BLOCK_SELECTOR)))) ||
+    (element.matches('li, dd') && Boolean(element.querySelector('blockquote, ul, ol, dl, li, dd, figcaption, h1, h2, h3, h4'))) ||
     (element.tagName === 'BLOCKQUOTE' && Boolean(element.querySelector('p, blockquote')))
   ) return undefined;
+  if (element.matches('li, dd') && !element.hasAttribute(SOURCE_HIDDEN_ATTRIBUTE)) {
+    for (const p of element.querySelectorAll('p')) {
+      if (!elementVisible(p) || hasExcludedAncestor(p)) return undefined;
+    }
+  }
   const { text, hasUnextractableFormula } = readableElementContent(element);
   if (
     !isBilingualPageTextCandidate(text, element.tagName, linkTextLength(element)) ||
@@ -293,8 +394,50 @@ function candidateBlock(
     element,
     text,
     status: 'idle',
+    ...rowIdentity(element),
+    plain: element.matches('p,li,dd,div[role="paragraph"]') && !hasUnextractableFormula &&
+      [...element.children].every(child => child.matches(
+        `[${TRANSLATION_ATTRIBUTE}], [${TRANSLATION_PENDING_ATTRIBUTE}], [${ERROR_ATTRIBUTE}]`,
+      )),
     ...(hasUnextractableFormula ? { hasUnextractableFormula: true } : {}),
   };
+}
+
+// Both collectors visit parents first. Claim a paragraph only when its item
+// was accepted, so long or unsuitable items can still expose valid paragraphs.
+function articleCandidateReader(targetLanguage: string, excluded?: ReadonlySet<HTMLElement>) {
+  const acceptedItems = new WeakSet<HTMLElement>();
+  return (element: HTMLElement) => {
+    if (element.tagName === 'P') {
+      const item = element.closest<HTMLElement>('li, dd');
+      if (item && (acceptedItems.has(item) || excluded?.has(item))) return undefined;
+    }
+    const block = candidateBlock(element, targetLanguage, excluded);
+    if (block && element.matches('li, dd')) acceptedItems.add(element);
+    return block;
+  };
+}
+
+function discoveryHints() {
+  const hidden = new WeakSet<Element>();
+  const deferred = new WeakSet<Element>();
+  function remember(element: HTMLElement, root: ParentNode) {
+    if (hasExcludedAncestor(element)) return;
+    // An initially empty or busy slot becoming readable is a change of
+    // contents, not permission to send a partially assembled paragraph.
+    if (element.closest(LOADING) || (!element.childElementCount && !element.textContent?.trim())) deferred.add(element);
+    if (element.getClientRects().length && getComputedStyle(element).visibility !== 'hidden') return;
+    for (let node: Element | null = element; node && node !== root; node = node.parentElement) {
+      if (hidden.has(node)) break;
+      const css = getComputedStyle(node);
+      if (css.display === 'none' || css.visibility === 'hidden') {
+        hidden.add(node);
+        deferred.add(element);
+        if (css.display === 'none') break;
+      }
+    }
+  }
+  return { hidden, deferred, remember };
 }
 
 function candidateElements(
@@ -302,12 +445,17 @@ function candidateElements(
   targetLanguage: string,
   excludedElements?: ReadonlySet<HTMLElement>,
   maximum = MAX_BILINGUAL_BLOCKS,
+  hints?: ReturnType<typeof discoveryHints>,
 ): BilingualCandidateDiscovery {
   const limit = Math.max(1, Math.min(MAX_BILINGUAL_BLOCKS, Math.floor(maximum)));
   const blocks: BilingualBlock[] = [];
+  const read = articleCandidateReader(targetLanguage, excludedElements);
   for (const element of root.querySelectorAll<HTMLElement>(BLOCK_SELECTOR)) {
-    const block = candidateBlock(element, targetLanguage, excludedElements);
-    if (!block) continue;
+    const block = read(element);
+    if (!block) {
+      hints?.remember(element,root);
+      continue;
+    }
     if (blocks.length >= limit) return { blocks, truncated: true };
     blocks.push(block);
   }
@@ -317,15 +465,19 @@ function candidateElements(
 async function candidateElementsProgressively(
   root: ParentNode,
   targetLanguage: string,
-  excludedElements?: ReadonlySet<HTMLElement>,
+  hints: ReturnType<typeof discoveryHints>,
 ): Promise<BilingualCandidateDiscovery> {
   const elements = [...root.querySelectorAll<HTMLElement>(BLOCK_SELECTOR)];
   const blocks: BilingualBlock[] = [];
+  const read = articleCandidateReader(targetLanguage);
   for (let offset = 0; offset < elements.length; offset += BILINGUAL_DISCOVERY_BATCH_SIZE) {
     const batch = elements.slice(offset, offset + BILINGUAL_DISCOVERY_BATCH_SIZE);
     for (const element of batch) {
-      const block = candidateBlock(element, targetLanguage, excludedElements);
-      if (!block) continue;
+      const block = read(element);
+      if (!block) {
+        hints.remember(element,root);
+        continue;
+      }
       if (blocks.length >= MAX_BILINGUAL_BLOCKS) return { blocks, truncated: true };
       blocks.push(block);
     }
@@ -369,10 +521,6 @@ function launcherCandidate(blocks: BilingualBlock[]): boolean {
     0,
   );
   return textLength >= MIN_LAUNCHER_TEXT_LENGTH;
-}
-
-function blockSignature(block: Pick<BilingualBlock, 'element' | 'text'>): string {
-  return `${block.element.tagName}\u0000${block.text}`;
 }
 
 function matchingBlockSignatureCount(
@@ -492,91 +640,95 @@ function translationElement(
   return translation;
 }
 
-function applySourceTypography(
-  target: HTMLElement,
-  block: BilingualBlock,
-  maximumFontSize: number,
-): void {
-  const sourceHiddenMode = block.element.getAttribute(SOURCE_HIDDEN_ATTRIBUTE);
-  if (sourceHiddenMode !== null) block.element.removeAttribute(SOURCE_HIDDEN_ATTRIBUTE);
-  const sourceStyle = getComputedStyle(block.element);
-  const sourceFontSize = Number.parseFloat(sourceStyle.fontSize);
-  target.style.setProperty('--pi-bilingual-color', sourceStyle.color);
-  target.style.setProperty(
-    '--pi-bilingual-surface',
-    sourceSurfaceColor(block.element, sourceStyle.backgroundColor),
-  );
-  target.style.setProperty('--pi-bilingual-font', sourceStyle.fontFamily);
-  target.style.setProperty(
-    '--pi-bilingual-size',
-    Number.isFinite(sourceFontSize)
-      ? `${Math.min(maximumFontSize, sourceFontSize)}px`
-      : sourceStyle.fontSize,
-  );
-  if (sourceHiddenMode !== null) {
-    block.element.setAttribute(SOURCE_HIDDEN_ATTRIBUTE, sourceHiddenMode);
-  }
-}
 
-function sourceSurfaceColor(element: HTMLElement, knownColor?: string): string {
-  const cached = sourceSurfaceColorCache.get(element);
-  if (cached) return cached;
-  const ownColor = knownColor ?? getComputedStyle(element).backgroundColor;
-  const color = cssColorAlpha(ownColor) >= .82
-    ? ownColor
-    : element.parentElement
-      ? sourceSurfaceColor(element.parentElement)
-      : '#fff';
-  sourceSurfaceColorCache.set(element, color);
-  return color;
-}
-
-function cssColorAlpha(value: string): number {
-  if (!value || value === 'transparent') return 0;
-  const legacy = value.match(/^rgba\([^)]*,\s*([\d.]+)\s*\)$/iu);
-  if (legacy) return Number.parseFloat(legacy[1] ?? '0');
-  const modern = value.match(/\/\s*([\d.]+)(%)?\s*\)$/u);
-  if (!modern) return 1;
-  const alpha = Number.parseFloat(modern[1] ?? '0');
-  return modern[2] ? alpha / 100 : alpha;
-}
 
 const sidenoteLayouts = new WeakMap<HTMLElement, () => void>();
+
+interface SidenotePosition {
+  top: string;
+  priority: string;
+  applied?: string;
+}
+
 function maintainSidenoteLayout(element: HTMLElement): void {
-  const note = element.closest<HTMLElement>('.sidenote-margin');
-  const column = note?.parentElement;
-  if (!note || !column?.classList.contains('sidenote-column') || sidenoteLayouts.has(column)) return;
-  const notes = [...column.querySelectorAll<HTMLElement>(':scope > .sidenote-margin')];
-  if (!notes.length || !notes.every(item => Number.isFinite(Number.parseFloat(item.style.top)))) return;
-  const original = notes.map(item => ({item, top:item.style.getPropertyValue('top'), priority:item.style.getPropertyPriority('top'), base:Number.parseFloat(item.style.top)}));
+  const column = element.closest<HTMLElement>('.sidenote-margin')?.parentElement;
+  if (!column?.classList.contains('sidenote-column')) return;
+  const existing = sidenoteLayouts.get(column);
+  if (existing) { existing(); return; }
+
+  const positions = new Map<HTMLElement, SidenotePosition>();
+  const restore = (item: HTMLElement, record: SidenotePosition) => {
+    if (record.applied && item.style.top === record.applied &&
+        item.style.getPropertyPriority('top') === record.priority) {
+      item.style.setProperty('top', record.top, record.priority);
+    }
+    delete record.applied;
+  };
   let frame = 0;
   const update = () => {
     frame = 0;
-    if (!column.isConnected || !column.querySelector(`[${TRANSLATION_ATTRIBUTE}],[${TRANSLATION_PENDING_ATTRIBUTE}],[${ERROR_ATTRIBUTE}]`)) {
-      resize.disconnect(); mutations.disconnect();
-      for (const entry of original) entry.item.style.setProperty('top', entry.top, entry.priority);
+    const active = column.isConnected && column.querySelector(
+      `[${TRANSLATION_ATTRIBUTE}],[${TRANSLATION_PENDING_ATTRIBUTE}],[${ERROR_ATTRIBUTE}]`,
+    );
+    if (!active) {
+      resize.disconnect();
+      mutations.disconnect();
+      for (const [item, record] of positions) restore(item, record);
       sidenoteLayouts.delete(column);
       return;
     }
-    if (getComputedStyle(note).position !== 'absolute' || !note.offsetWidth) return;
-    let bottom = -10;
-    for (const entry of original) {
-      const top = Math.max(entry.base, bottom + 10);
-      if (entry.item.style.top !== `${top}px`) entry.item.style.top = `${top}px`;
-      bottom = top + entry.item.offsetHeight;
+    const notes = new Set(column.querySelectorAll<HTMLElement>(':scope > .sidenote-margin'));
+    for (const [item, record] of positions) {
+      if (notes.has(item)) continue;
+      resize.unobserve(item);
+      restore(item, record);
+      positions.delete(item);
     }
+    const visible = column.querySelector(
+      `[${TRANSLATION_ATTRIBUTE}]:not([${TRANSLATION_GLOBAL_HIDDEN_ATTRIBUTE}]),[${TRANSLATION_PENDING_ATTRIBUTE}],[${ERROR_ATTRIBUTE}]`,
+    );
+    let bottom = -Infinity;
+    const moves: Array<() => void> = [];
+    for (const item of notes) {
+      let pos = positions.get(item);
+      const top = item.style.top;
+      const priority = item.style.getPropertyPriority('top');
+      // When the site recalculates a note, keep its latest base position for
+      // both subsequent reflows and teardown. Never parse percentages as px.
+      if (!pos || top !== (pos.applied ?? pos.top) || priority !== pos.priority) {
+        if (!pos) resize.observe(item);
+        pos = {top, priority};
+        positions.set(item, pos);
+      }
+      const record = pos;
+      const style = getComputedStyle(item);
+      if (!visible || style.position !== 'absolute' || !item.offsetWidth || !/^-?[\d.]+px$/u.test(record.top)) {
+        moves.push(() => restore(item, record));
+        continue;
+      }
+      const base = parseFloat(record.top);
+      const margin = parseFloat(style.marginTop) || 0;
+      const next = Math.max(base, Math.ceil(bottom + 10 - margin));
+      bottom = next + margin + item.offsetHeight;
+      if (next === base) moves.push(() => restore(item, record));
+      else if (top !== `${next}px`) moves.push(() => {
+        item.style.setProperty('top', `${next}px`, priority);
+        record.applied = item.style.top;
+      });
+    }
+    for (const apply of moves) apply();
   };
   const schedule = () => { if (!frame) frame = requestAnimationFrame(update); };
   const resize = new ResizeObserver(schedule);
   const mutations = new MutationObserver(schedule);
-  notes.forEach(item => resize.observe(item));
-  mutations.observe(column, {childList:true, subtree:true, characterData:true});
+  mutations.observe(column, {childList:true, subtree:true, characterData:true,
+    attributes:true, attributeFilter:['style', 'class', 'hidden', TRANSLATION_GLOBAL_HIDDEN_ATTRIBUTE]});
   sidenoteLayouts.set(column, schedule);
   schedule();
 }
 
-function insertAfterSource(block: BilingualBlock, element: HTMLElement): void {
-  if (block.element.tagName === 'LI') block.element.append(element);
+function insertAfterSource(block: BilingualBlock, element: HTMLElement, inside = translationInsideSource(block.element)): void {
+  if (inside) block.element.append(element);
   else block.element.insertAdjacentElement('afterend', element);
   maintainSidenoteLayout(element);
 }
@@ -598,19 +750,19 @@ function clearBlockPending(block: BilingualBlock, removeElement = true): void {
   delete block.pendingElement;
 }
 
-function replacePendingOrInsert(block: BilingualBlock, element: HTMLElement): void {
+function replacePendingOrInsert(block: BilingualBlock, element: HTMLElement, inside?: boolean): void {
   if (block.pendingTimer !== undefined) window.clearTimeout(block.pendingTimer);
   delete block.pendingTimer;
   if (block.pendingElement?.isConnected) block.pendingElement.replaceWith(element);
-  else insertAfterSource(block, element);
+  else insertAfterSource(block, element, inside);
   delete block.pendingElement;
 }
 
-function insertTranslation(block: BilingualBlock, translation: HTMLElement): void {
+function insertTranslation(block: BilingualBlock, translation: HTMLElement, inside: boolean): void {
   if (block.translation?.isConnected) {
     clearBlockPending(block);
     block.translation.replaceWith(translation);
-  } else replacePendingOrInsert(block, translation);
+  } else replacePendingOrInsert(block, translation, inside);
   block.translation = translation;
 }
 
@@ -644,7 +796,7 @@ function blockErrorElement(
   error.setAttribute('role', 'status');
   error.setAttribute('aria-label', t('Pi Translator 本段翻译失败'));
   const copy = document.createElement('span');
-  copy.textContent = msg`本段未译：${message.split('\n')[0] ?? message}`;
+  copy.textContent = message;
   const button = document.createElement('button');
   button.type = 'button';
   button.textContent = t('重试本段');
@@ -686,6 +838,10 @@ function installTranslationStyle(): void {
     }
     [${TRANSLATION_ATTRIBUTE}][${TRANSLATION_GLOBAL_HIDDEN_ATTRIBUTE}] {
       display: none !important;
+    }
+    [${TRANSLATION_ATTRIBUTE}][data-pi-bilingual-obscured] {
+      clip-path: inset(50%) !important;
+      pointer-events: none !important;
     }
     html[data-pi-bilingual-style="quote"] [${TRANSLATION_ATTRIBUTE}] {
       border-left: 2.5px solid color-mix(in srgb, var(--pi-bilingual-color) 34%, transparent) !important;
@@ -932,10 +1088,21 @@ function installTranslationStyle(): void {
       font-size: 12px !important;
       letter-spacing: 1px !important;
     }
+    /* A grid/flex item has no guaranteed outer gutter for the actions. */
+    @media (any-hover: hover) {
+      :is(${BLOCK_SELECTOR}) > [${TRANSLATION_ATTRIBUTE}]:not([${TRANSLATION_HIDDEN_ATTRIBUTE}]):not([${TRANSLATION_TOUCH_EXPANDED_ATTRIBUTE}]) {
+        padding-right: 32px !important;
+      }
+      :is(${BLOCK_SELECTOR}) > [${TRANSLATION_ATTRIBUTE}] > [${TRANSLATION_ACTIONS_ATTRIBUTE}] {
+        left: auto !important;
+        right: 1px !important;
+      }
+    }
     [${TRANSLATION_ATTRIBUTE}][${TRANSLATION_TOUCH_EXPANDED_ATTRIBUTE}]
       > [${TRANSLATION_ACTIONS_ATTRIBUTE}] {
       position: relative !important;
       inset: auto !important;
+      flex-wrap: wrap !important;
       width: fit-content !important;
       height: auto !important;
       max-width: 100% !important;
@@ -1078,6 +1245,21 @@ function removeTranslationStyle(): void {
   document.getElementById(STYLE_ID)?.remove();
 }
 
+// Frameworks can copy the hidden source before we get a mutation callback.
+// Keep the previous accessibility value with the marker so a copied element
+// can be restored even when the user clears immediately after a redraw.
+function restoreSourceVisibility(source: HTMLElement): void {
+  const marker = source.getAttribute(SOURCE_HIDDEN_ATTRIBUTE);
+  if (marker !== 'inline' && marker !== 'block') return;
+  if (marker === 'block' && source.getAttribute('aria-hidden') === 'true') {
+    const previous = source.getAttribute(PREVIOUS_ARIA_ATTRIBUTE);
+    if (previous === null) source.removeAttribute('aria-hidden');
+    else source.setAttribute('aria-hidden', previous);
+  }
+  source.removeAttribute(PREVIOUS_ARIA_ATTRIBUTE);
+  source.removeAttribute(SOURCE_HIDDEN_ATTRIBUTE);
+}
+
 function pageIdentity(value: string): string {
   try {
     const url = new URL(value);
@@ -1145,17 +1327,30 @@ export function createBilingualPageTranslator(
   let queue: BilingualBlock[] = [];
   let observer: IntersectionObserver | undefined;
   let activeRequestId: string | undefined;
+  let requestedRows: readonly BilingualBlock[] = [];
   let activeTask: Promise<void> | undefined;
   let taskRevision = 0;
   let sourcePageIdentity = '';
   let articleContainer: HTMLElement | undefined;
   let mutationObserver: MutationObserver | undefined;
   let mutationTimer: number | undefined;
+  let nextScanAt = 0;
+  let rowFrame = 0;
+  const recentParagraphs = createParagraphMemory();
+  const detachedOutputs = new Set<BilingualBlock>();
+  const relocatedAt = new WeakMap<HTMLElement, typeof document.timeline.currentTime>();
+  let redrawFrame: typeof document.timeline.currentTime | undefined;
+  let trackedSources = new WeakMap<Element,BilingualBlock>();
+  let recycledLists = new WeakSet<Element>();
+  let waitingForList = false;
+  let lastListIdentity: string | undefined;
+  let firstLoad: 'restore' | 'requested' | undefined;
   let emptyCandidateScans = 0;
   let navigationTimer: number | undefined;
   let disposed = false;
   let singleParagraphMode=false;
   let controlHost: HTMLElement | undefined;
+  let inspection: ReturnType<typeof createParagraphInspection> | undefined;
   let controlThemeCleanup: (() => void) | undefined;
   let controlCollapsed = false;
   let controlCollapseUserSet = false;
@@ -1181,9 +1376,17 @@ export function createBilingualPageTranslator(
   let scopeDraftExcludedElements = new Set<HTMLElement>();
   let scopeActivePreset: ScopePreset = 'custom';
   const scopeExcludedElements = new Set<HTMLElement>();
+  // Revealing hidden content is not an instruction to send it to a model.
+  // Keep these occurrences out of the normal infinite-scroll queue, including
+  // when a later, unrelated DOM mutation causes a full article rescan.
+  const revealed = new Map<HTMLElement, BilingualBlock>();
+  let hints = discoveryHints();
+  const reuseQueue = new Map<BilingualBlock, BilingualBlock>();
+  let reuseFrame = 0;
   let activeSessionDescriptor: BilingualPageSessionDescriptor | undefined;
   let sessionDocumentSignatures: string[] = [];
   let sessionExcludedSignatures = new Set<string>();
+  let sessionNeedsSnapshot = false;
   let sessionPersistenceTimer: number | undefined;
   let sessionWriteTail: Promise<void> = Promise.resolve();
   let resultCopyFeedback: string | undefined;
@@ -1191,8 +1394,26 @@ export function createBilingualPageTranslator(
   let scheduleSessionStatePersistence: () => void = () => undefined;
   let persistSessionBlock: (block: BilingualBlock) => Promise<void> = async () => undefined;
   let applyBlockDisplayMode: (block: BilingualBlock) => void = () => undefined;
-  let restoreBlockSource: (block: BilingualBlock) => void = () => undefined;
-  const originalSourceAriaHidden = new WeakMap<HTMLElement, string | null>();
+
+  const currentText = (block: BilingualBlock): boolean =>
+    !disposed && sourcePageIdentity === pageIdentity(options.pageUrl()) &&
+    block.element.isConnected && (singleParagraphMode || !!articleContainer?.contains(block.element)) &&
+    !scopeExcludedElements.has(block.element) && !hasExcludedAncestor(block.element) &&
+    !hasExcludedSourceDescendant(block.element) && readableElementText(block.element) === block.text;
+
+  const currentSource = (block: BilingualBlock): boolean =>
+    !block.element.closest(LOADING) && currentText(block);
+
+  const layout = createBilingualLayout<BilingualBlock>({
+    canRestore: block => block.status === 'done' && currentSource(block),
+    insert: insertAfterSource,
+    render: renderBilingualTranslation,
+    change: changed => {
+      changed.forEach(applyBlockDisplayMode);
+      inspection?.refresh();
+      renderControl();
+    },
+  });
 
   const exportResult = (): DocumentTranslationExport => buildDocumentTranslationExport(
     blocks.map((block) => ({
@@ -1262,11 +1483,13 @@ export function createBilingualPageTranslator(
       const base = blockSignature(block);
       const occurrence = occurrences.get(base) ?? 0;
       occurrences.set(base, occurrence + 1);
-      block.sessionSignature = bilingualPageSessionBlockSignature(
+      const signature = bilingualPageSessionBlockSignature(
         block.element.tagName,
         block.text,
         occurrence,
       );
+      if (block.sessionSignature && block.sessionSignature !== signature) sessionNeedsSnapshot = true;
+      block.sessionSignature = signature;
     }
   };
 
@@ -1290,12 +1513,17 @@ export function createBilingualPageTranslator(
   };
 
   const sessionUpdate = (block?: BilingualPageSessionBlock): BilingualPageSessionUpdate | undefined => {
-    if (!activeSessionDescriptor || !sessionDocumentSignatures.length) return undefined;
+    if (!activeSessionDescriptor) return undefined;
+    const signatures = new Set(sessionDocumentSignatures);
+    for (const entry of recentParagraphs.entries()) signatures.add(entry.signature);
+    // Never evict an existing translation just to save a transient viewport.
+    if (!signatures.size || signatures.size > MAX_BILINGUAL_BLOCKS) return undefined;
+    const reviewSignatures = blocks.flatMap(b => b.status === 'review' && b.sessionSignature ? [b.sessionSignature] : []);
     return {
       descriptor: activeSessionDescriptor,
-      documentSignatures: [...sessionDocumentSignatures],
-      excludedSignatures: [...sessionExcludedSignatures]
-        .filter((signature) => sessionDocumentSignatures.includes(signature)),
+      documentSignatures: [...signatures],
+      excludedSignatures: [...sessionExcludedSignatures].filter(signature => signatures.has(signature)),
+      ...(reviewSignatures.length ? {reviewSignatures} : {}),
       displayMode: bilingualPageDisplayMode(currentState),
       translationsHidden: currentState.translationsHidden,
       controlCollapsed,
@@ -1309,16 +1537,16 @@ export function createBilingualPageTranslator(
     if (!update) return undefined;
     return {
       ...update,
-      blocks: blocks.flatMap((block) => {
+      blocks: [...recentParagraphs.entries(), ...blocks.flatMap((block) => {
         const translatedText = block.translatedText?.trim();
-        return block.status === 'done' && block.sessionSignature && translatedText
+        return block.sessionSignature && translatedText && block.translation
           ? [{
               signature: block.sessionSignature,
               translatedText,
               hidden: block.translation?.hasAttribute(TRANSLATION_HIDDEN_ATTRIBUTE) ?? false,
             }]
           : [];
-      }),
+      })],
       replaceBlocks: true,
     };
   };
@@ -1375,8 +1603,13 @@ export function createBilingualPageTranslator(
   };
 
   const persistSessionState = async (): Promise<void> => {
-    const update = sessionUpdate();
-    if (update) await enqueueSessionWrite(update);
+    // Inserting a copy before a translated occurrence changes its persisted
+    // ordinal. Commit the remapped results and their visibility together.
+    const update = sessionNeedsSnapshot ? fullSessionUpdate() : sessionUpdate();
+    if (update) {
+      sessionNeedsSnapshot = false;
+      await enqueueSessionWrite(update);
+    }
   };
 
   scheduleSessionStatePersistence = (): void => {
@@ -1442,15 +1675,26 @@ export function createBilingualPageTranslator(
     }
   };
 
-  const snapshot = (): BilingualPageState => ({
-    ...currentState,
-    ...(translationStyle !== 'standard' ? { translationStyle } : {}),
-  });
+  function untrackedReviews() {
+    return [...revealed.values()].filter(item => !reuseQueue.has(item));
+  }
+
+  const snapshot = (): BilingualPageState => {
+    // A disclosure can be folded again. Include its pending paragraphs on
+    // all surfaces without modifying the queue or the retained session.
+    const extra = revealed.size ? untrackedReviews().length : 0;
+    return {
+      ...currentState,
+      ...(extra ? { total: currentState.total + extra, reviewCount: (currentState.reviewCount ?? 0) + extra } : {}),
+      ...(translationStyle !== 'standard' ? { translationStyle } : {}),
+    };
+  };
 
   const publishState = (): void => {
     if (disposed) return;
     syncDocumentStyleAttributes();
     renderControl();
+    inspection?.refresh();
     options.onStateChange(snapshot());
   };
 
@@ -1503,6 +1747,7 @@ export function createBilingualPageTranslator(
   const failedCount = (): number => blocks.filter((block) => block.status === 'error').length;
 
   const syncCounts = (): void => {
+    const reviewCount = blocks.filter(block => block.status === 'review').length;
     const restoredBlocks = blocks.filter(
       (block) => block.status === 'done' && block.restoredFromSession,
     );
@@ -1519,6 +1764,8 @@ export function createBilingualPageTranslator(
           : 'session' as const,
       } : {}),
     };
+    if (reviewCount) currentState.reviewCount = reviewCount;
+    else delete currentState.reviewCount;
     if (!restored) {
       delete currentState.restored;
       delete currentState.restoredFrom;
@@ -1526,6 +1773,7 @@ export function createBilingualPageTranslator(
   };
 
   const cancelActiveRequest = (): void => {
+    requestedRows = [];
     if (!activeRequestId) return;
     const requestId = activeRequestId;
     activeRequestId = undefined;
@@ -1536,16 +1784,29 @@ export function createBilingualPageTranslator(
   };
 
   const removeInjectedContent = (): void => {
+    layout.stop();
+    recentParagraphs.clear();
+    if (rowFrame) cancelAnimationFrame(rowFrame);
+    rowFrame = 0;
+    detachedOutputs.clear();
+    trackedSources = new WeakMap();
+    recycledLists = new WeakSet();
+    waitingForList = false;
+    lastListIdentity = undefined;
+    firstLoad = undefined;
+    hints = discoveryHints();
+    clearReveals();
     mutationObserver?.disconnect();
     mutationObserver = undefined;
     if (mutationTimer !== undefined) window.clearTimeout(mutationTimer);
     mutationTimer = undefined;
     for (const block of blocks) {
       clearBlockPending(block);
-      restoreBlockSource(block);
+      restoreSourceVisibility(block.element);
       block.translation?.remove();
       block.errorElement?.remove();
     }
+    document.querySelectorAll<HTMLElement>(`[${SOURCE_HIDDEN_ATTRIBUTE}]`).forEach(restoreSourceVisibility);
     document.querySelectorAll(
       `[${TRANSLATION_ATTRIBUTE}], [${TRANSLATION_PENDING_ATTRIBUTE}], [${ERROR_ATTRIBUTE}]`,
     ).forEach((element) => element.remove());
@@ -1559,6 +1820,8 @@ export function createBilingualPageTranslator(
   };
 
   const destroyControl = (): void => {
+    inspection?.destroy();
+    inspection = undefined;
     window.removeEventListener('resize', placeControl);
     window.visualViewport?.removeEventListener('resize', placeControl);
     controlThemeCleanup?.();
@@ -1639,12 +1902,34 @@ export function createBilingualPageTranslator(
     const obstacles = piOverlayObstacles();
     // Prefer free space beside the selection card/sidebar. On narrow screens
     // the control remains above it so confirmation and cancel stay reachable.
-    const right = new DOMRect(innerWidth - 16 - rect.width, rect.top, rect.width, rect.height);
-    const left = new DOMRect(16, rect.top, rect.width, rect.height);
+    const preview = controlHost.shadowRoot?.querySelector<HTMLElement>('.paragraph-check:not([hidden])');
+    const sidebar = document.getElementById('tex-selection-translator-root')?.dataset.piView === 'sidebar';
+    const available = innerWidth - 40 - (sidebar ? obstacles[0]?.width ?? 0 : 0);
+    if (preview) preview.style.maxWidth = available >= 220 ? `${Math.floor(available)}px` : '';
+    const width = Math.max(rect.width, preview?.offsetWidth ?? 0);
+    const height = rect.height + (preview ? preview.offsetHeight + 8 : 0);
+    const right = new DOMRect(innerWidth - 16 - width, rect.bottom - height, width, height);
+    const left = new DOMRect(16, rect.bottom - height, width, height);
     const useLeft = obstacles.some(obstacle => rectanglesOverlap(right, obstacle)) &&
       !obstacles.some(obstacle => rectanglesOverlap(left, obstacle));
     controlHost.style.left = useLeft ? '16px' : 'auto';
     controlHost.style.right = useLeft ? 'auto' : '16px';
+    controlHost.toggleAttribute('data-align-left', useLeft);
+    if (preview) {
+      // Keep the click target and reading position still. When the preview
+      // would cover the inspected lines, lift just the preview if it fits.
+      const target = inspection?.target();
+      const anchor = (target?.closest(BLOCK_SELECTOR) ?? target)?.getBoundingClientRect();
+      const bottom = rect.top - 8;
+      const top = bottom - preview.offsetHeight;
+      const x = useLeft ? 16 : innerWidth - 16 - preview.offsetWidth;
+      const box = new DOMRect(x,top,preview.offsetWidth,preview.offsetHeight);
+      const lift = anchor && anchor.height && rectanglesOverlap(box,anchor)
+        ? Math.ceil(bottom - anchor.top + 10) : 0;
+      const raised = new DOMRect(x,top - lift,box.width,box.height);
+      preview.style.bottom = lift > 0 && raised.top >= 12 &&
+        !obstacles.some(obstacle => rectanglesOverlap(raised,obstacle)) ? `calc(100% + ${8 + lift}px)` : '';
+    }
   }
 
   const fixedPageObstaclesAt = (rect: DOMRect): DOMRect[] => {
@@ -2005,6 +2290,7 @@ export function createBilingualPageTranslator(
 
   const beginScopePreview = (): void => {
     if (disposed || scopePreviewActive || currentState.pauseReason === 'interactive') return;
+    inspection?.close();
     const targetLanguage = isSupportedTargetLanguage(currentState.targetLanguage)
       ? currentState.targetLanguage
       : options.preferredTargetLanguage();
@@ -2070,6 +2356,7 @@ export function createBilingualPageTranslator(
 
   const applyScopePreview = (): void => {
     if (!scopePreviewActive || scopeSelectedCount() === 0) return;
+    clearReveals();
     scopeExcludedElements.clear();
     sessionExcludedSignatures.clear();
     for (const element of scopeDraftExcludedElements) scopeExcludedElements.add(element);
@@ -2125,6 +2412,7 @@ export function createBilingualPageTranslator(
     sessionPersistenceTimer = undefined;
     activeSessionDescriptor = undefined;
     sessionDocumentSignatures = [];
+    sessionNeedsSnapshot = false;
     sessionExcludedSignatures.clear();
     sourcePageIdentity = '';
     consecutiveIsolatedFailures = 0;
@@ -2211,6 +2499,7 @@ export function createBilingualPageTranslator(
     if (!block.sessionSignature || !translatedText) return;
     if (sessionPersistenceTimer !== undefined) window.clearTimeout(sessionPersistenceTimer);
     sessionPersistenceTimer = undefined;
+    if (sessionNeedsSnapshot) return persistSessionState();
     const update = sessionUpdate({
       signature: block.sessionSignature,
       translatedText,
@@ -2220,14 +2509,16 @@ export function createBilingualPageTranslator(
   };
 
   const articleTitleText = (): string | undefined => {
-    const heading = blocks.find((block) => block.element.tagName === 'H1')?.text;
+    const heading = blocks.find(block => block.element.tagName === 'H1' &&
+      block.status !== 'review' && currentSource(block))?.text;
     if (heading) return heading;
     return normalizeBilingualPageText(document.title) || undefined;
   };
 
   const referenceContextForBlock = (block: BilingualBlock): string | undefined => {
     const index = blocks.indexOf(block);
-    const previous = index > 0 ? blocks[index - 1] : undefined;
+    const neighbour = index > 0 ? blocks[index - 1] : undefined;
+    const previous = neighbour && neighbour.status !== 'review' && currentSource(neighbour) ? neighbour : undefined;
     const articleTitle = articleTitleText();
     const previousTranslation = previous?.status === 'done'
       ? translationText(previous)
@@ -2339,11 +2630,15 @@ export function createBilingualPageTranslator(
     if (busy) setTranslationFeedback(block, t('正在重新翻译本段…'), 0);
   };
 
-  const setTranslationHidden = (block: BilingualBlock, hidden: boolean): void => {
+  const setTranslationHidden = (block: BilingualBlock, hidden: boolean, persist = true): void => {
     const translation = block.translation;
     if (!translation) return;
     setTouchActionsExpanded(block, false);
     translation.toggleAttribute(TRANSLATION_HIDDEN_ATTRIBUTE, hidden);
+    const body = translation.querySelector<HTMLElement>(`[${TRANSLATION_TEXT_ATTRIBUTE}]`);
+    // A site may have forced an inline display repair. Explicit hiding wins.
+    if (hidden) body?.style.setProperty('display', 'none', 'important');
+    else body?.style.removeProperty('display');
     const copy = translation.querySelector<HTMLButtonElement>('button[data-action="copy"]');
     const retranslate = translation.querySelector<HTMLButtonElement>(
       'button[data-action="retranslate"]',
@@ -2355,8 +2650,9 @@ export function createBilingualPageTranslator(
     if (retranslate) retranslate.hidden = hidden;
     if (visibility) visibility.textContent = hidden ? t('显示译文') : t('隐藏');
     applyBlockDisplayMode(block);
+    layout.check(block);
     setTranslationFeedback(block, hidden ? t('本段译文已隐藏') : '', 0);
-    void persistSessionBlock(block);
+    if (persist) void persistSessionBlock(block);
   };
 
   const showBlockPending = (
@@ -2370,7 +2666,7 @@ export function createBilingualPageTranslator(
       revision !== taskRevision ||
       activeRequestId !== requestId ||
       block.status !== 'translating' ||
-      !block.element.isConnected ||
+      !currentSource(block) ||
       block.translation?.isConnected ||
       currentState.translationsHidden
     ) return;
@@ -2397,47 +2693,42 @@ export function createBilingualPageTranslator(
     );
   };
 
-  restoreBlockSource = (block: BilingualBlock): void => {
-    block.element.removeAttribute(SOURCE_HIDDEN_ATTRIBUTE);
-    if (!originalSourceAriaHidden.has(block.element)) return;
-    const original = originalSourceAriaHidden.get(block.element);
-    originalSourceAriaHidden.delete(block.element);
-    if (original === null || original === undefined) block.element.removeAttribute('aria-hidden');
-    else block.element.setAttribute('aria-hidden', original);
-  };
-
   applyBlockDisplayMode = (block: BilingualBlock): void => {
     const mode = bilingualPageDisplayMode(currentState);
     const hideTranslation = mode === 'source';
-    block.translation?.toggleAttribute(
-      TRANSLATION_GLOBAL_HIDDEN_ATTRIBUTE,
-      hideTranslation,
-    );
+    const panel = block.translation;
+    if (panel && panel.hasAttribute(TRANSLATION_GLOBAL_HIDDEN_ATTRIBUTE) !== hideTranslation) {
+      panel.toggleAttribute(TRANSLATION_GLOBAL_HIDDEN_ATTRIBUTE, hideTranslation);
+      if (hideTranslation) panel.style.setProperty('display', 'none', 'important');
+      else panel.style.removeProperty('display');
+    }
     const hideSource = mode === 'translation' &&
       block.status === 'done' &&
       Boolean(block.translation?.isConnected) &&
+      !layout.issues.has(block) &&
       !block.translation?.hasAttribute(TRANSLATION_HIDDEN_ATTRIBUTE) &&
       !block.hasUnextractableFormula;
     if (!hideSource) {
-      restoreBlockSource(block);
+      restoreSourceVisibility(block.element);
       return;
     }
-    const inlineSource = block.element.tagName === 'LI';
-    block.element.setAttribute(
-      SOURCE_HIDDEN_ATTRIBUTE,
-      inlineSource ? 'inline' : 'block',
-    );
-    // List translations live inside the <li>; aria-hidden on that container
-    // would also hide the visible translation from assistive technology.
+    const inlineSource = panel?.parentElement === block.element;
+    // Switching tracks at a responsive breakpoint can move the same result
+    // into or out of its source. Never hide an inline result from AT.
+    const next = inlineSource ? 'inline' : 'block';
+    if (block.element.getAttribute(SOURCE_HIDDEN_ATTRIBUTE) !== next) restoreSourceVisibility(block.element);
     if (!inlineSource) {
-      if (!originalSourceAriaHidden.has(block.element)) {
-        originalSourceAriaHidden.set(block.element, block.element.getAttribute('aria-hidden'));
+      const previous = block.element.getAttribute('aria-hidden');
+      if (previous !== null && !block.element.hasAttribute(SOURCE_HIDDEN_ATTRIBUTE)) {
+        block.element.setAttribute(PREVIOUS_ARIA_ATTRIBUTE, previous);
       }
-      block.element.setAttribute('aria-hidden', 'true');
+      if (previous !== 'true') block.element.setAttribute('aria-hidden', 'true');
     }
+    block.element.setAttribute(SOURCE_HIDDEN_ATTRIBUTE, next);
   };
 
   const setDisplayMode = (mode: BilingualPageDisplayMode): void => {
+    inspection?.close();
     currentState = {
       ...currentState,
       displayMode: mode,
@@ -2447,6 +2738,7 @@ export function createBilingualPageTranslator(
       applyBlockDisplayMode(block);
       if (mode === 'source' && block.status === 'translating') clearBlockPending(block);
     }
+    layout.scheduleAll();
     if (mode !== 'source' && activeRequestId) {
       const activeBlock = blocks.find((block) => (
         block.status === 'translating' && !block.translation?.isConnected
@@ -2518,6 +2810,109 @@ export function createBilingualPageTranslator(
     else translation.append(notice);
   };
 
+  function reviewSources(): HTMLElement[] {
+    if (currentState.translationsHidden || !layout.issues.size && !revealed.size && !currentState.reviewCount) return [];
+    const items = blocks.filter(block => (block.status === 'review' ||
+      layout.issues.has(block) && block.status === 'done' && !block.translation?.hasAttribute(TRANSLATION_HIDDEN_ATTRIBUTE)) &&
+      block.element.isConnected && !block.element.closest(FOLDED)).map(block => block.element);
+    if (!revealed.size) return items;
+    return items.concat(untrackedReviews().map(block => block.element)).sort(documentOrder);
+  }
+
+  function inspectParagraph(target: HTMLElement): ParagraphReport {
+    const unknown = { message:t('无法确认这段的翻译状态') };
+    if (!target.isConnected || pageIdentity(options.pageUrl()) !== sourcePageIdentity) return unknown;
+    const panel = target.closest<HTMLElement>(`[${TRANSLATION_ATTRIBUTE}]`);
+    const source = target.closest<HTMLElement>(BLOCK_SELECTOR);
+    const block = blocks.find(b => panel ? b.translation === panel : b.element === source) ??
+      (!panel && source ? blocks.find(b => b.element.contains(source)) : undefined);
+    if (block) {
+      if (!currentSource(block)) return { message:t('原文已变化，请重新检查') };
+      if (block.status === 'review') {
+        if (currentState.translationsHidden) {
+          return {message:t('当前只显示原文'), action:{label:t('切回双语'),run:() => setDisplayMode('bilingual')}};
+        }
+        if (waitingOnOriginal(block)) return {message:t('本段正在等待翻译'),source:block.text};
+        return {
+          message:t('原文已更新'), source:block.text,
+          ...(canTranslateRevealed(true) ? {action:{label:t('翻译本段'), run:() => translateRevealed(block)}} : {}),
+        };
+      }
+      if (block.status === 'error') {
+        // The existing inline retry remains an explicit, separate request.
+        return { message: block.failureLabel ?? t('本段未译，请在原文下方重试') };
+      }
+      if (block.status !== 'done' || !block.translation || !block.translatedText) {
+        if (currentState.phase === 'stopped') return { message:t('翻译已停止，本段尚未完成') };
+        if (currentState.phase === 'paused') return { message:t('翻译已暂停，本段尚未完成') };
+        return { message:currentState.phase === 'running' ? t('本段正在等待翻译') : t('本段尚未完成') };
+      }
+      if (currentState.translationsHidden) {
+        return { message:t('当前只显示原文'), action:{label:t('切回双语'),run:() => setDisplayMode('bilingual')} };
+      }
+      if (block.translation.hasAttribute(TRANSLATION_HIDDEN_ATTRIBUTE)) {
+        return { message:t('本段译文已隐藏'), action:{ label:t('显示译文'), run:() => {
+          if (blocks.includes(block) && currentSource(block)) setTranslationHidden(block,false);
+        } } };
+      }
+      const issue = layout.issues.get(block);
+      if (translationStyle === 'blur' && bilingualPageDisplayMode(currentState) !== 'translation' &&
+          !block.translation.hasAttribute('data-pi-bilingual-revealed')) {
+        return { message:t('已启用悬停显形'), action:{ label:t('显示译文'), run:() => {
+          if (!blocks.includes(block) || !currentSource(block)) return;
+          block.translation?.setAttribute('data-pi-bilingual-revealed','');
+          if (issue) inspection?.open(block.element);
+        } } };
+      }
+      if (issue) {
+        return {
+          message: issue === 'removed' ? t('网页移除了译文') : issue === 'clipped' ?
+            t('网页限制了段落高度') : issue === 'narrow' ? t('网页限制了段落宽度') :
+            issue === 'overlap' ? t('译文与原文重叠') : t('网页隐藏了译文'),
+          source:block.text, translation:block.translatedText,
+          action:{ label:t('定位原文'), run:() => {
+            if (blocks.includes(block) && currentSource(block)) block.element.scrollIntoView({block:'center',inline:'nearest'});
+          } },
+        };
+      }
+      layout.check(block);
+      return { message:t('本段已有译文') };
+    }
+    if (target.isContentEditable || target.closest('form, [contenteditable], [role="textbox"]')) {
+      return { message:t('表单和编辑区不参与全文翻译') };
+    }
+    if (target.closest('code,pre,kbd,samp')) return { message:t('代码保留原样') };
+    if (!source || !articleContainer?.contains(source) || hasExcludedAncestor(source) ||
+        hasExcludedSourceDescendant(source) || !elementVisible(source)) {
+      return { message:t('此处不属于可翻译正文') };
+    }
+    if (singleParagraphMode) return { message:t('本段不在单段翻译范围内') };
+    const item = source.closest<HTMLElement>('li, dd');
+    if (scopeExcludedElements.has(source) || item && scopeExcludedElements.has(item)) {
+      return { message:t('本段已从翻译范围排除'), action:{ label:t('调整范围'), run:beginScopePreview } };
+    }
+    const pending = revealed.get(source) ?? (item && revealed.get(item));
+    if (pending && currentSource(pending)) {
+      if (currentState.translationsHidden) {
+        return { message:t('当前只显示原文'), action:{label:t('切回双语'),run:() => setDisplayMode('bilingual')} };
+      }
+      if (waitingOnOriginal(pending)) return { message:t('本段正在等待翻译'), source:pending.text };
+      return {
+        message:t('展开后发现未译段落'), source:pending.text,
+        ...(canTranslateRevealed() ? {action:{label:t('翻译本段'),run:() => translateRevealed(pending)}} : {}),
+      };
+    }
+    const text = readableElementText(source);
+    if (isLikelySourceCode(text)) return { message:t('代码保留原样') };
+    if (isLikelyTargetLanguage(text, currentState.targetLanguage ?? '')) return { message:t('本段已是目标语言') };
+    if (text.length > 5_000) return { message: t('本段超过全文翻译的长度上限') };
+    if (!isBilingualPageTextCandidate(text,source.tagName,linkTextLength(source))) {
+      return { message:t('文字过短或以链接为主') };
+    }
+    if (currentState.contentTruncated) return { message:t('本页已达到正文段落上限') };
+    return unknown;
+  }
+
   const renderControl = (): void => {
     if (currentState.phase === 'idle' && !scopePreviewActive) {
       destroyControl();
@@ -2532,7 +2927,7 @@ export function createBilingualPageTranslator(
       shadow.innerHTML = uiHtml`
         <style>
           :host { color-scheme: light dark; }
-          .bar { position:relative;display:flex;width:min(520px,calc(100vw - 32px));flex-wrap:wrap;align-items:center;gap:6px;max-width:min(560px,calc(100vw - 32px));min-height:40px;box-sizing:border-box;overflow:visible;border:1px solid rgba(148,163,184,.3);border-radius:11px;padding:6px 70px 8px 9px;color:#253047;background:rgba(255,255,255,.97);box-shadow:0 4px 16px rgba(15,23,42,.09);font:12px/1.3 Inter,"Segoe UI","Microsoft YaHei",sans-serif;backdrop-filter:blur(10px);transition:max-width 140ms ease,border-radius 140ms ease,padding 140ms ease;}
+          .bar { position:relative;display:flex;width:min(520px,calc(100vw - 32px));flex-wrap:wrap;align-items:center;gap:6px;max-width:min(560px,calc(100vw - 32px));min-height:40px;box-sizing:border-box;overflow:visible;border:1px solid rgba(148,163,184,.3);border-radius:11px;padding:6px 70px 8px 9px;color:#253047;background:rgba(255,255,255,.97);box-shadow:0 4px 16px rgba(15,23,42,.09);font:12px/1.3 Inter,"Segoe UI","Microsoft YaHei",sans-serif;backdrop-filter:blur(10px);transition:max-width 140ms ease,border-radius 140ms ease;}
           .bar[data-collapsed="true"] { width:auto;flex-wrap:nowrap;max-width:min(390px,calc(100vw - 24px));border-radius:10px;padding:5px 36px 5px 9px;gap:6px; }
           .bar[data-collapsed="true"] .status-copy { display:block;flex:0 1 auto;max-width:min(235px,calc(100vw - 150px)); }
           .bar[data-collapsed="true"] .control-title,.bar[data-collapsed="true"] .progress,.bar[data-collapsed="true"] .language,.bar[data-collapsed="true"] button[data-action="pause"],.bar[data-collapsed="true"] details.more { display:none; }
@@ -2592,7 +2987,11 @@ export function createBilingualPageTranslator(
         <style>${productTheme}${productBilingualControl}</style>
         <div class="bar">
           <img class="mark" src="${logoUrl}" alt="" aria-hidden="true" />
-          <span class="status-copy"><strong class="control-title">网页全文翻译</strong><output role="status" aria-live="polite"></output></span>
+          <span class="status-copy">
+            <strong class="control-title">网页全文翻译</strong>
+            <button type="button" data-action="view-obscured" title="在此查看网页没能完整显示的译文" hidden></button>
+            <output role="status" aria-live="polite"></output>
+          </span>
           <label class="language"><span>译为</span><select data-action="language" aria-label="正文目标语言">${SUPPORTED_TARGET_LANGUAGES.map((language) => `<option value="${language.value}">${language.shortLabel}</option>`).join('')}</select></label>
           <label class="display"><span>显示</span><select data-action="display" aria-label="正文显示方式"><option value="bilingual">双语</option><option value="translation">译文</option><option value="source">原文</option></select></label>
           <button type="button" data-action="pause"></button>
@@ -2600,6 +2999,7 @@ export function createBilingualPageTranslator(
             <summary aria-label="更多正文操作" title="更多正文操作">•••</summary>
             <div class="menu">
               <label class="menu-style"><span>译文样式</span><select data-action="style" aria-label="双语译文样式"><option value="standard">标准线条</option><option value="quote">柔和底色</option><option value="blur">悬停显形</option></select></label>
+              <button type="button" data-action="inspect">检查段落</button>
               <span role="separator"></span>
               <button type="button" data-action="copy-translation">复制纯译文</button>
               <button type="button" data-action="copy-bilingual">复制双语 Markdown</button>
@@ -2614,7 +3014,7 @@ export function createBilingualPageTranslator(
               <button type="button" data-action="clear">清除译文</button>
             </div>
           </details>
-          <button type="button" data-action="compact"></button>
+          <button type="button" data-action="compact"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16"><path d="m3 6 5 5 5-5"/></svg></button>
           <span class="progress" role="progressbar" aria-label="网页全文翻译进度" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><i></i></span>
           <div class="language-confirmation" role="alert" hidden>
             <span></span>
@@ -2737,6 +3137,9 @@ export function createBilingualPageTranslator(
           const nextStyle = normalizeBilingualPageStyle(select.value);
           void control(`style-${nextStyle}` as BilingualPageAction);
         });
+      inspection = createParagraphInspection(shadow,{
+        beforeOpen: flushRowChanges, inspect:inspectParagraph, problems:reviewSources, place:placeControl,
+      });
       document.documentElement.append(controlHost);
       controlThemeCleanup = bindTheme(shadow, true);
       window.addEventListener('resize', placeControl);
@@ -2771,6 +3174,13 @@ export function createBilingualPageTranslator(
     const languageConfirmation = shadow?.querySelector<HTMLElement>('.language-confirmation');
     const scopePanel = shadow?.querySelector<HTMLElement>('.scope-panel');
     const startConfirmation = shadow?.querySelector<HTMLElement>('.start-confirmation');
+    const view = shadow?.querySelector<HTMLButtonElement>('[data-action="view-obscured"]');
+    if (view) {
+      const count = scopePreviewActive || pendingLanguageSwitch ? 0 : reviewSources().length;
+      view.hidden = !count;
+      bar?.toggleAttribute('data-obscured', !!count);
+      view.textContent = !count ? '' : revealed.size || currentState.reviewCount ? msg`检查 ${count} 段` : msg`查看 ${count} 段译文`;
+    }
     if (bar) {
       const progressPercent = scopePreviewActive
         ? Math.round((scopeSelectedCount() / Math.max(1, scopePreviewBlocks.length)) * 100)
@@ -2897,10 +3307,9 @@ export function createBilingualPageTranslator(
     if (controlTitle) controlTitle.textContent = singleParagraphMode?t('单段翻译'):t('网页全文翻译');
     if (progress) progress.hidden = false;
     if (languageControl) languageControl.hidden = false;
-    if (displayControl) displayControl.hidden = currentState.translated === 0;
+    if (displayControl) displayControl.hidden = currentState.translated === 0 && !currentState.reviewCount;
     if (compact) {
       compact.hidden = false;
-      compact.textContent = controlCollapsed ? '⌃' : '⌄';
       compact.title = controlCollapsed ? t('展开正文翻译控制') : t('收起正文翻译控制');
       compact.setAttribute('aria-label', compact.title);
       compact.setAttribute('aria-expanded', String(!controlCollapsed));
@@ -2935,7 +3344,10 @@ export function createBilingualPageTranslator(
     });
     if (output && resultCopyFeedback) {
       output.textContent = resultCopyFeedback;
+    } else if (output && waitingForList && !currentState.total && !revealed.size) {
+      output.textContent = t('等待正文加载');
     } else if (output) {
+      const reviewCount = snapshot().reviewCount;
       const restoredPrefix = currentState.restored
         ? msg`${currentState.restoredFrom === 'local' ? t('已从本机恢复') : t('已恢复')} ${currentState.restored} 段 · `
         : '';
@@ -2946,7 +3358,9 @@ export function createBilingualPageTranslator(
             ? msg`双语正文 ${currentState.translated}/${currentState.total} · ${currentState.failed} 段待重试`
             : currentState.contentTruncated
               ? msg`已完成已识别的 ${currentState.translated} 段 · 页面仍有后续正文`
-              : msg`双语正文已完成 ${currentState.translated}/${currentState.total}`
+              : reviewCount
+                ? msg`已译 ${currentState.translated} 段 · ${reviewCount} 段待检查`
+                : msg`双语正文已完成 ${currentState.translated}/${currentState.total}`
           : currentState.phase === 'paused'
             ? currentState.pauseReason === 'interactive'
               ? msg`正在处理划词，正文稍后继续 · ${currentState.translated}/${currentState.total}`
@@ -2999,10 +3413,11 @@ export function createBilingualPageTranslator(
 
   const observeBlocks = (): void => {
     observer?.disconnect();
+    trackedSources = new WeakMap(blocks.map(block => [block.element,block]));
     observer = new IntersectionObserver((entries) => {
       for (const entry of entries) {
         if (!entry.isIntersecting) continue;
-        const block = blocks.find((candidate) => candidate.element === entry.target);
+        const block = trackedSources.get(entry.target);
         if (block) enqueue(block);
       }
       void processQueue();
@@ -3020,7 +3435,10 @@ export function createBilingualPageTranslator(
   };
 
   const mutationNeedsDynamicScan = (mutation: MutationRecord): boolean => {
-    if (mutation.type === 'characterData') return !extensionOwnedMutationNode(mutation.target);
+    if (mutation.type === 'attributes' && !['contenteditable','data-private','data-sensitive','role',
+        'aria-busy','aria-posinset','aria-rowindex','data-item-key','data-row-key','data-index'].includes(mutation.attributeName!)) return false;
+    if (extensionOwnedMutationNode(mutation.target)) return false;
+    if (mutation.type === 'characterData') return true;
     const changedNodes = [...mutation.addedNodes, ...mutation.removedNodes];
     return changedNodes.length === 0 || changedNodes.some(
       (node) => !extensionOwnedMutationNode(node),
@@ -3029,142 +3447,616 @@ export function createBilingualPageTranslator(
 
   const scheduleDynamicScan = (delayMs = DYNAMIC_SCAN_DELAY_MS): void => {
     if (disposed || currentState.phase === 'idle') return;
+    if (rowFrame) {
+      cancelAnimationFrame(rowFrame);
+      rowFrame = 0;
+      delayMs = 0;
+    }
+    // Do not allow an unrelated ticker to keep pushing the scan into the future.
+    const due = performance.now() + delayMs;
+    if (mutationTimer !== undefined && nextScanAt <= due) return;
     if (mutationTimer !== undefined) window.clearTimeout(mutationTimer);
+    nextScanAt = due;
     mutationTimer = window.setTimeout(() => {
       mutationTimer = undefined;
       refreshDynamicBlocks();
     }, delayMs);
   };
 
+  function documentOrder(a: HTMLElement, b: HTMLElement): number {
+    return a === b ? 0 : a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1;
+  }
+
+  function clearReveals() {
+    if (reuseFrame) cancelAnimationFrame(reuseFrame);
+    reuseFrame = 0;
+    reuseQueue.clear();
+    revealed.clear();
+  }
+
+  function addRevealed(batch: BilingualBlock[]) {
+    // Do not renumber a previously saved or excluded occurrence when an
+    // earlier copy becomes visible. Reserve only unused signatures.
+    const signatures = new Set(sessionDocumentSignatures);
+    const occurrences = new Map<string, number>();
+    for (const block of batch) {
+      revealed.delete(block.element);
+      reuseQueue.delete(block);
+      const key = blockSignature(block);
+      let index = occurrences.get(key) ?? 0;
+      let signature: string;
+      do {
+        signature = bilingualPageSessionBlockSignature(block.element.tagName,block.text,index++);
+      } while (signatures.has(signature));
+      occurrences.set(key,index);
+      signatures.add(signature);
+      block.sessionSignature = signature;
+      sessionDocumentSignatures.push(signature);
+      blocks.push(block);
+      trackedSources.set(block.element,block);
+    }
+    blocks.sort((a,b) => documentOrder(a.element,b.element));
+  }
+
+  function canTranslateRevealed(tracked = false) {
+    return !disposed && !singleParagraphMode && !scopePreviewActive && !pendingLanguageSwitch &&
+      !interactiveSuspensions.size && !currentState.translationsHidden && (tracked || blocks.length < MAX_BILINGUAL_BLOCKS) &&
+      (currentState.phase === 'complete' || currentState.phase === 'running');
+  }
+
+  function waitingOnOriginal(block: BilingualBlock) {
+    return block.plain && !sessionExcludedSignatures.size && (reuseQueue.has(block) || blocks.some(other =>
+      other.plain && (other.status === 'queued' || other.status === 'translating') &&
+      blockSignature(other) === blockSignature(block)));
+  }
+
+  function translateRevealed(block: BilingualBlock) {
+    const tracked = block.status === 'review' && blocks.includes(block);
+    if (!canTranslateRevealed(tracked) || waitingOnOriginal(block) ||
+        (!tracked && revealed.get(block.element) !== block) || !currentSource(block) ||
+        !candidateBlock(block.element, currentState.targetLanguage!,scopeExcludedElements)) return;
+    if (tracked) block.status = 'idle';
+    else addRevealed([block]);
+    enqueue(block,'front');
+    syncCounts();
+    setState({phase:'running'});
+    void processQueue();
+  }
+
+  function refreshRevealed(previousCount: number) {
+    // A disclosure can disappear without changing any translated block.
+    // Publish that change to the sidebars without writing a new session.
+    if (previousCount !== untrackedReviews().length) publishState();
+    else {
+      inspection?.refresh();
+      renderControl();
+    }
+  }
+
+  function inspectRevealed(records: MutationRecord[]) {
+    const language = currentState.targetLanguage;
+    if (!language || singleParagraphMode || !articleContainer || currentState.contentTruncated ||
+        sourcePageIdentity !== pageIdentity(options.pageUrl())) return;
+    const roots = new Set<HTMLElement>();
+    for (const {type, target, attributeName} of records) {
+      if (type !== 'attributes' || !(target instanceof HTMLElement) || !target.isConnected) continue;
+      if (attributeName === 'hidden' || attributeName === 'open' && target.tagName === 'DETAILS' ||
+          attributeName === 'aria-hidden' && !target.hasAttribute(SOURCE_HIDDEN_ATTRIBUTE) ||
+          (attributeName === 'style' || attributeName === 'class') &&
+            (hints.hidden.has(target) || target.matches('[role="tabpanel"]'))) {
+        if (!extensionOwnedMutationNode(target)) roots.add(target);
+      }
+    }
+    if (!roots.size) return;
+    const before = untrackedReviews().length;
+    const tracked = new Set(blocks.map(block => block.element));
+    const read = articleCandidateReader(language, scopeExcludedElements);
+    const additions: BilingualBlock[] = [];
+    for (const root of roots) {
+      if (!articleContainer.contains(root) || root.closest(FOLDED) || root.matches(BLOCK_SELECTOR) && tracked.has(root)) continue;
+      const sources = root.matches(BLOCK_SELECTOR) ? [root] : root.querySelectorAll<HTMLElement>(BLOCK_SELECTOR);
+      for (const source of sources) {
+        if (blocks.length + revealed.size >= MAX_BILINGUAL_BLOCKS) break;
+        const item = source.closest<HTMLElement>('li, dd');
+        if (tracked.has(source) || item && tracked.has(item) || revealed.has(source)) continue;
+        const candidate = read(source);
+        if (!candidate) continue;
+        revealed.set(source,candidate);
+        additions.push(candidate);
+      }
+    }
+    for (const [element,block] of revealed) {
+      if (!articleContainer.contains(element) || element.closest(FOLDED) || !elementVisible(element)) {
+        revealed.delete(element);
+        reuseQueue.delete(block);
+      }
+    }
+    // Only plain, identical prose with a single unambiguous result in this
+    // task can be reused. Formulae, exclusions and manual hiding take priority.
+    if (additions.length && !scopeExcludedElements.size && !sessionExcludedSignatures.size) {
+      const wanted = new Set(additions.map(blockSignature));
+      const matches = new Map<string,BilingualBlock | null>();
+      for (const block of blocks) {
+        const key = blockSignature(block);
+        if (!wanted.has(key)) continue;
+        const previous = matches.get(key);
+        if (previous === null) continue;
+        const safe = block.status === 'done' && block.translatedText && !block.hasUnextractableFormula &&
+          !block.translation?.hasAttribute(TRANSLATION_HIDDEN_ATTRIBUTE) &&
+          (!previous || previous.translatedText === block.translatedText) && currentSource(block);
+        matches.set(key,safe ? block : null);
+      }
+      for (const candidate of additions) {
+        if (!revealed.has(candidate.element) || candidate.element.childElementCount ||
+            !candidate.element.matches('p,div[role="paragraph"]')) continue;
+        const match = matches.get(blockSignature(candidate));
+        if (match) reuseQueue.set(candidate,match);
+      }
+    }
+    if (reuseQueue.size && !reuseFrame) reuseFrame = requestAnimationFrame(restoreRevealed);
+    refreshRevealed(before);
+  }
+
+  function resolveWaitingCopies(original: BilingualBlock) {
+    if ((!currentState.reviewCount && !revealed.size) || !original.plain || !original.translatedText || scopePreviewActive ||
+        sessionExcludedSignatures.size || scopeExcludedElements.size || singleParagraphMode) return;
+    const copies: BilingualBlock[] = [];
+    const key = blockSignature(original);
+    for (const other of blocks) {
+      if (blockSignature(other) !== key) continue;
+      if (!other.plain || other.translation?.hasAttribute(TRANSLATION_HIDDEN_ATTRIBUTE)) return;
+      if (other.status === 'review') copies.push(other);
+      else if (other.status !== 'done' || other.translatedText !== original.translatedText) return;
+    }
+    for (const copy of copies) reuseQueue.set(copy,original);
+    for (const copy of revealed.values()) {
+      if (copy.plain && blockSignature(copy) === key) reuseQueue.set(copy,original);
+    }
+    if (reuseQueue.size && !reuseFrame) reuseFrame = requestAnimationFrame(restoreRevealed);
+  }
+
+  function restoreRevealed() {
+    reuseFrame = 0;
+    const writes: Array<() => void> = [];
+    const batch: BilingualBlock[] = [];
+    const checked = new Map<BilingualBlock,boolean>();
+    let remaining = 24;
+    // Read first, then commit a bounded group. Between frames the user can
+    // fold, edit, change scope or clear the page without any stale insertion.
+    for (const [candidate,match] of reuseQueue) {
+      if (!remaining--) break;
+      reuseQueue.delete(candidate);
+      const tracked = candidate.status === 'review' && trackedSources.get(candidate.element) === candidate;
+      if (!tracked && (blocks.length + batch.length >= MAX_BILINGUAL_BLOCKS || revealed.get(candidate.element) !== candidate)) continue;
+      if (!checked.has(match)) checked.set(match,blocks.includes(match) && currentSource(match));
+      if (scopePreviewActive || pendingLanguageSwitch || match.status !== 'done' || !match.translatedText ||
+          !checked.get(match) || match.translation?.hasAttribute(TRANSLATION_HIDDEN_ATTRIBUTE) ||
+          blockSignature(match) !== blockSignature(candidate) ||
+          !currentSource(candidate) || !elementVisible(candidate.element) || candidate.element.childElementCount) continue;
+      if (!tracked) batch.push(candidate);
+      writes.push(prepareBlockTranslation(candidate,match.translatedText));
+    }
+    if (writes.length) {
+      if (batch.length) addRevealed(batch);
+      for (const write of writes) write();
+      syncCounts();
+      sessionNeedsSnapshot = true;
+      scheduleSessionStatePersistence();
+    }
+    if (reuseQueue.size) reuseFrame = requestAnimationFrame(restoreRevealed);
+    else publishState();
+  }
+
+  // An element can represent several different paragraphs in successive frames.
+  // Unlink a mismatched result before paint. Retain the actual controls until the
+  // next scan so that moved paragraphs can reclaim them, including pending ones.
+  function detachOutput(block: BilingualBlock) {
+    if (detachedOutputs.has(block)) return;
+    detachedOutputs.add(block);
+    layout.forget(block);
+    restoreSourceVisibility(block.element);
+    block.translation?.remove();
+    block.errorElement?.remove();
+    block.pendingElement?.remove();
+  }
+
+  function flushRowChanges() {
+    if (!detachedOutputs.size && articleContainer?.isConnected) return;
+    if (mutationTimer !== undefined) window.clearTimeout(mutationTimer);
+    mutationTimer = undefined;
+    refreshDynamicBlocks();
+  }
+
+  function reconcileSmallRedraw(root: HTMLElement): boolean {
+    // A single small replacement can be paired before paint. A framework
+    // repeatedly rewriting the same frame must yield to normal discovery.
+    if (redrawFrame === document.timeline.currentTime || singleParagraphMode || scopePreviewActive ||
+        blocks.length > 24 || root.querySelectorAll(BLOCK_SELECTOR).length > 24) return false;
+    redrawFrame = document.timeline.currentTime;
+    flushRowChanges();
+    return true;
+  }
+
+  function invalidateRows(records: MutationRecord[]) {
+    const touched = new Set<BilingualBlock>();
+    const moved = new Set<BilingualBlock>();
+    const touch = (el: Element) => {
+      const block = trackedSources.get(el);
+      if (block) touched.add(block);
+    };
+    let discover = false;
+    let onlyRows = true;
+    const additions = new Set<HTMLElement>();
+    for (const record of records) {
+      if (!mutationNeedsDynamicScan(record)) continue;
+      const target = record.target instanceof Element ? record.target : record.target.parentElement;
+      if (!target) continue;
+      const source = target.closest(BLOCK_SELECTOR);
+      if (record.type === 'attributes') {
+        if (record.attributeName !== 'aria-posinset' && record.attributeName !== 'aria-rowindex' &&
+            record.attributeName !== 'data-index' && record.attributeName !== 'data-item-key' &&
+            record.attributeName !== 'data-row-key') onlyRows = false;
+      } else if (!source || !trackedSources.has(source) || target !== source ||
+          [...record.addedNodes,...record.removedNodes].some(n => n.nodeType !== Node.TEXT_NODE)) onlyRows = false;
+      if (source) {
+        touch(source);
+        const wrapper = source.parentElement?.closest('li,dd,blockquote');
+        if (wrapper) touch(wrapper);
+        discover = true;
+      }
+      if (record.type === 'attributes') {
+        const hold = ['aria-busy','data-private','data-sensitive','contenteditable','role'].includes(record.attributeName!);
+        if (hold && source) hints.deferred.add(source);
+        for (const child of target.querySelectorAll(BLOCK_SELECTOR)) {
+          touch(child);
+          if (hold) hints.deferred.add(child);
+        }
+        discover = true;
+      }
+      for (const node of record.removedNodes) {
+        if (!(node instanceof HTMLElement) || extensionOwnedMutationNode(node)) continue;
+        touch(node);
+        const previous = trackedSources.get(node);
+        if (previous && node.isConnected) moved.add(previous);
+        for (const child of node.querySelectorAll(BLOCK_SELECTOR)) touch(child);
+        if (node.matches(BLOCK_SELECTOR) || node.querySelector(BLOCK_SELECTOR)) discover = true;
+      }
+      for (const node of record.addedNodes) {
+        if (!(node instanceof HTMLElement) || extensionOwnedMutationNode(node)) continue;
+        if (node.matches(BLOCK_SELECTOR) || node.querySelector(BLOCK_SELECTOR)) {
+          additions.add(node);
+          discover = true;
+        }
+      }
+    }
+    if (!discover) return;
+    // CSS-only reveals may happen before the coalesced scan. Remember only
+    // new, currently unavailable paragraphs, never the whole document.
+    for (const node of additions) {
+      const fresh = node.matches(BLOCK_SELECTOR) ? [node] : node.querySelectorAll<HTMLElement>(BLOCK_SELECTOR);
+      for (const child of fresh) {
+        if (!trackedSources.has(child) && !extensionOwnedMutationNode(child) &&
+            (!child.firstChild || child.closest(LOADING) || !elementVisible(child))) {
+          hints.remember(child,articleContainer!);
+        }
+      }
+    }
+    // Some virtualizers move the original <p> but leave its sibling in
+    // the old slot. Rejoin small, unambiguous moves before the next paint.
+    const moves: Array<() => void> = [];
+    const frame = document.timeline.currentTime;
+    const unique = new Map<string, boolean>();
+    if (moved.size && moved.size <= 24) {
+      for (const block of blocks) unique.set(block.text,!unique.has(block.text));
+    }
+    for (const block of touched) {
+      if (!currentText(block)) {
+        detachOutput(block);
+        continue;
+      }
+      const {element,translation} = block;
+      if (moved.has(block) && unique.get(block.text) && additions.has(element) && block.status === 'done' &&
+          translation?.isConnected && !element.closest(LOADING) && relocatedAt.get(element) !== frame) {
+        const inside = translationInsideSource(element);
+        if ((inside ? element.lastElementChild : element.nextElementSibling) !== translation) {
+          relocatedAt.set(element,frame);
+          moves.push(() => insertAfterSource(block,translation,inside));
+        }
+      } else if (block.rowKey !== rowIdentity(element).rowKey) detachOutput(block);
+    }
+    for (const move of moves) move();
+    if (onlyRows && touched.size && mutationTimer === undefined && !singleParagraphMode &&
+        !scopePreviewActive && !revealed.size && !sessionExcludedSignatures.size && !currentState.contentTruncated &&
+        [...touched].every(block => block.plain && block.element.isConnected)) {
+      if (detachedOutputs.size && !rowFrame) {
+        rowFrame = requestAnimationFrame(flushRowChanges);
+        // Virtualizers often swap rows *inside* a frame callback. Waiting for
+        // the next one would paint a blank first. Finish a small permutation in
+        // this microtask checkpoint; coalesce streaming edits until next frame.
+        if (detachedOutputs.size <= 24) {
+          const texts = new Set(Array.from(detachedOutputs,block => block.text));
+          if (Array.from(detachedOutputs).every(block =>
+            texts.has(normalizeBilingualPageText(block.element.textContent ?? '')))) {
+            flushRowChanges();
+          }
+        }
+      }
+      return;
+    }
+    if (additions.size && [...additions].some(node => node.querySelector(
+      `[${TRANSLATION_ATTRIBUTE}], [${TRANSLATION_PENDING_ATTRIBUTE}], [${ERROR_ATTRIBUTE}]`,
+    ))) removeCopiedOutputs(articleContainer!);
+    if (additions.size && articleContainer && [...detachedOutputs].some(b => !b.element.isConnected) &&
+        reconcileSmallRedraw(articleContainer)) return;
+    if (detachedOutputs.size) inspection?.refresh();
+    scheduleDynamicScan(touched.size ? 56 : DYNAMIC_SCAN_DELAY_MS);
+  }
+
   const observeArticleMutations = (): void => {
     mutationObserver?.disconnect();
     mutationObserver = undefined;
-    if (!articleContainer?.isConnected) return;
+    if (!articleContainer?.isConnected && !singleParagraphMode) return;
+    const ancestors = new Set<Node>();
     mutationObserver = new MutationObserver((mutations) => {
-      if (mutations.some(mutationNeedsDynamicScan)) scheduleDynamicScan();
+      if (!singleParagraphMode && articleContainer && !articleContainer.isConnected) {
+        // Listen to direct ancestor replacements only. Never subscribe to
+        // character data or styling outside the active article.
+        const replacement = replacementArticle();
+        if (replacement) {
+          removeCopiedOutputs(replacement);
+          if (!reconcileSmallRedraw(replacement)) scheduleDynamicScan(0);
+        }
+        return;
+      }
+      if (ancestors.size) mutations = mutations.filter(change => !ancestors.has(change.target));
+      if (!mutations.length) return;
+      if (firstLoad) {
+        // A hidden list can become the initial article via CSS alone.
+        // Restore its session before treating any rows as disclosures.
+        if (mutations.some(change => !extensionOwnedMutationNode(change.target))) scheduleDynamicScan();
+        return;
+      }
+      inspectRevealed(mutations);
+      invalidateRows(mutations);
     });
-    mutationObserver.observe(articleContainer, {
-      childList: true,
-      subtree: true,
-      characterData: true,
-    });
+    const flags = {
+      childList: true, subtree: true, characterData: true,
+      attributeFilter: ['contenteditable','data-private','data-sensitive','role','aria-busy','aria-posinset','aria-rowindex',
+        'data-item-key','data-row-key','data-index',...singleParagraphMode ? [] : ['hidden','aria-hidden','open','style','class']],
+    };
+    if (singleParagraphMode) {
+      for (const block of blocks) mutationObserver.observe(block.element, flags);
+    } else if (articleContainer) {
+      mutationObserver.observe(articleContainer, flags);
+      if (articleContainer.id) {
+        for (let node = articleContainer.parentElement; node; node = node.parentElement) {
+          ancestors.add(node);
+          mutationObserver.observe(node,{childList:true});
+        }
+      }
+    }
   };
+
+  function replacementArticle() {
+    if (!articleContainer?.id || articleContainer.isConnected) return;
+    const fresh = document.getElementById(articleContainer.id);
+    if (fresh?.tagName === articleContainer.tagName && !hasExcludedAncestor(fresh)) return fresh;
+  }
+
+  const removeCopiedOutputs = (root: HTMLElement): void => {
+    // Some sites copy both the article and our output, losing listeners.
+    // An edited copy no longer has the original text as its block signature.
+    // Identify a stale output by its own markup, never by the new source.
+    const live = new WeakSet<Element>();
+    const originals = new Map<string, HTMLElement[]>();
+    for (const block of blocks) {
+      live.add(block.element);
+      for (const output of [block.translation, block.pendingElement, block.errorElement]) {
+        if (!output) continue;
+        live.add(output);
+        const key = output.textContent ?? '';
+        const candidates = originals.get(key) ?? [];
+        candidates.push(output);
+        originals.set(key, candidates);
+      }
+    }
+    // A copied source might have become an editor, a code block or a
+    // target-language passage. It will not receive a new display-mode pass.
+    for (const source of root.querySelectorAll<HTMLElement>(`[${SOURCE_HIDDEN_ATTRIBUTE}]`)) {
+      if (!live.has(source)) restoreSourceVisibility(source);
+    }
+    if (!originals.size) return;
+    for (const node of root.querySelectorAll(
+      `[${TRANSLATION_ATTRIBUTE}], [${TRANSLATION_PENDING_ATTRIBUTE}], [${ERROR_ATTRIBUTE}]`,
+    )) {
+      if (live.has(node) || node.querySelector('input, textarea, [contenteditable], [role="textbox"]')) continue;
+      const candidates = originals.get(node.textContent ?? '');
+      if (candidates?.some(output => output.isEqualNode(node))) node.remove();
+    }
+  };
+
+  function sameReadingList(candidates: BilingualBlock[], root: HTMLElement): boolean {
+    if (root !== articleContainer || singleParagraphMode) return false;
+    const previousHeading = blocks.find(block => !block.listRoot && /^H[1-4]$/.test(block.element.tagName));
+    const nextHeading = candidates.find(block => !block.listRoot && /^H[1-4]$/.test(block.element.tagName));
+    if (previousHeading?.text !== nextHeading?.text) return false;
+    const lists = new Set(blocks.map(block => block.listRoot).filter(Boolean));
+    if (candidates.some(block => block.listRoot && lists.has(block.listRoot))) return true;
+    // Unlabelled virtualizers may only update the text nodes in existing slots.
+    // A new heading, root or route still takes the article-change path.
+    const reused = candidates.filter(block => trackedSources.has(block.element)).length;
+    return reused >= 2 && reused * 2 >= candidates.length;
+  }
 
   const reconcileDynamicBlocks = (
     candidates: BilingualBlock[],
     nextRoot: HTMLElement,
     contentTruncated: boolean,
+    partial = false,
   ): void => {
-    if (!candidates.length) {
+    const sameRoot = nextRoot === articleContainer || !!nextRoot.id && nextRoot.id === articleContainer?.id &&
+      nextRoot.tagName === articleContainer.tagName;
+    const namedList = partial ? lastListIdentity : listIdentity(candidates,nextRoot);
+    const sameList = sameRoot && !!namedList && namedList === lastListIdentity;
+    const emptyList = !candidates.length && sameRoot && !singleParagraphMode &&
+      (waitingForList || !!lastListIdentity || blocks.some(block => block.listRoot?.isConnected));
+    if (!candidates.length && !emptyList) {
       emptyCandidateScans += 1;
       if (emptyCandidateScans < 2) scheduleDynamicScan(480);
       else resetForArticleChange();
       return;
     }
     emptyCandidateScans = 0;
-    if (blocks.length && looksLikeArticleReplacement(blocks, candidates)) {
+    if (waitingForList && !emptyList && lastListIdentity && !sameList ||
+        blocks.length && looksLikeArticleReplacement(blocks,candidates) && !sameList && !sameReadingList(candidates,nextRoot)) {
       resetForArticleChange();
       return;
     }
+    if (!emptyList) lastListIdentity = namedList;
 
     const truncationChanged = Boolean(currentState.contentTruncated) !== contentTruncated;
     currentState = { ...currentState, contentTruncated };
     const previousBlocks = blocks;
-    const previousByElement = new Map(
-      previousBlocks.map((block) => [block.element, block] as const),
-    );
-    const disconnectedBySignature = new Map<string, BilingualBlock[]>();
-    for (const block of previousBlocks) {
-      if (block.element.isConnected) continue;
-      const signature = blockSignature(block);
-      const matching = disconnectedBySignature.get(signature) ?? [];
-      matching.push(block);
-      disconnectedBySignature.set(signature, matching);
+    const {matches,remaining} = pairParagraphs(previousBlocks,candidates);
+    // A fast round trip may evict the original row and recreate it while the
+    // SAME request is still pending. Never start another request to recover it.
+    if (activeRequestId && !singleParagraphMode && !sessionExcludedSignatures.size) {
+      for (const original of requestedRows) {
+        if (!original.plain || !original.listRoot || original.translation ||
+            !original.sessionSignature || previousBlocks.includes(original)) continue;
+        const found = candidates.filter(candidate => !matches.has(candidate) && candidate.plain &&
+          (candidate.listRoot === original.listRoot || sameList && !!original.listRoot?.id &&
+            candidate.listRoot?.id === original.listRoot.id) && candidate.rowKey === original.rowKey &&
+          candidate.sessionSignature === original.sessionSignature && blockSignature(candidate) === blockSignature(original));
+        if (found.length !== 1) continue;
+        const source = found[0]!;
+        matches.set(source,original);
+        scheduleBlockPending(original,activeRequestId,taskRevision);
+      }
+    }
+    const inspected = inspection?.target();
+    const inspectedBlock = inspected && trackedSources.get(inspected);
+    const moved = candidates.filter(candidate => {
+      const old = matches.get(candidate);
+      return old && (old.element !== candidate.element || detachedOutputs.has(old));
+    });
+    const replacing = remaining.size > 0 || emptyList || waitingForList ||
+      moved.some(candidate => !matches.get(candidate)!.element.isConnected);
+    waitingForList = emptyList;
+    for (const old of remaining) if (old.listRoot) recycledLists.add(old.listRoot);
+    if (sameList && replacing) {
+      const owner = candidates.find(item => item.listRoot)?.listRoot;
+      if (owner) recycledLists.add(owner);
+    }
+    if (previousBlocks.some(block => !block.element.isConnected)) removeCopiedOutputs(nextRoot);
+
+    // Detach ALL old placements before assigning any new ones. In a two-way
+    // swap the old second source may already be the new first source.
+    for (const candidate of moved) detachOutput(matches.get(candidate)!);
+    const mayReuse = !singleParagraphMode && !scopeExcludedElements.size && !sessionExcludedSignatures.size;
+    const wanted = new Set<string>();
+    const repeated = new Set<string>();
+    for (const candidate of candidates) {
+      if (matches.has(candidate)) continue;
+      const key = blockSignature(candidate);
+      if (wanted.has(key)) repeated.add(key);
+      wanted.add(key);
+    }
+    const liveKeys = new Set<string>();
+    const localCopies = new Map<string,string | null>();
+    const activeSignatures = new Set(candidates.map(block => block.sessionSignature));
+    for (const old of previousBlocks) {
+      const key = blockSignature(old);
+      liveKeys.add(key);
+      const hidden = old.translation?.hasAttribute(TRANSLATION_HIDDEN_ATTRIBUTE) ?? false;
+      if (mayReuse && wanted.has(key)) {
+        const other = localCopies.get(key);
+        const safe = old.status === 'done' && old.plain && !hidden &&
+          (other === undefined || other === old.translatedText);
+        localCopies.set(key,safe && old.translatedText ? old.translatedText : null);
+      }
+      if (!remaining.has(old)) continue;
+      if (!singleParagraphMode && old.sessionSignature && !activeSignatures.has(old.sessionSignature) &&
+          !sessionExcludedSignatures.has(old.sessionSignature) && old.translatedText) {
+        recentParagraphs.remember({signature:old.sessionSignature, translatedText:old.translatedText, hidden});
+      }
+      detachOutput(old);
+      clearBlockPending(old);
+      observer?.unobserve(old.element);
     }
 
-    const used = new Set<BilingualBlock>();
     const nextBlocks: BilingualBlock[] = [];
+    const writes: Array<() => void> = [];
     let newWork = false;
-    let structureChanged = articleContainer !== nextRoot;
+    const structureChanged = articleContainer !== nextRoot || replacing || moved.length > 0 ||
+      candidates.some((candidate,i) => matches.get(candidate) !== previousBlocks[i]) ||
+      previousBlocks.length !== candidates.length;
     for (const candidate of candidates) {
-      let block = previousByElement.get(candidate.element);
-      if (block && !used.has(block)) {
-        used.add(block);
-        if (candidate.hasUnextractableFormula) block.hasUnextractableFormula = true;
-        else delete block.hasUnextractableFormula;
-        if (block.text !== candidate.text) {
-          clearBlockPending(block);
-          restoreBlockSource(block);
-          block.translation?.remove();
-          block.errorElement?.remove();
-          delete block.translation;
-          delete block.translatedText;
-          delete block.errorElement;
-          delete block.bypassCacheNext;
-          delete block.restoreStateAfterRetranslation;
-          delete block.restoredFromSession;
-          delete block.restoredFromLocal;
-          block.text = candidate.text;
-          block.status = 'idle';
-          newWork = true;
-        }
-        syncBlockFormulaNotice(block);
-        if (candidate.sessionSignature) block.sessionSignature = candidate.sessionSignature;
-        else delete block.sessionSignature;
-      } else {
-        const reusable = disconnectedBySignature.get(blockSignature(candidate));
-        block = reusable?.find((item) => !used.has(item));
-        if (block) {
-          observer?.unobserve(block.element);
-          block.element = candidate.element;
-          if (candidate.hasUnextractableFormula) block.hasUnextractableFormula = true;
-          else delete block.hasUnextractableFormula;
-          if (candidate.sessionSignature) block.sessionSignature = candidate.sessionSignature;
-          else delete block.sessionSignature;
-          used.add(block);
-          if (block.status === 'done' && block.translation) {
-            insertAfterSource(block, block.translation);
-            applySourceTypography(block.translation, block, 18);
-          } else if (block.status === 'error' && block.errorElement) {
-            insertAfterSource(block, block.errorElement);
-            applySourceTypography(block.errorElement, block, 14);
-          } else if (block.status === 'translating' && block.pendingElement) {
-            insertAfterSource(block, block.pendingElement);
-            applySourceTypography(block.pendingElement, block, 14);
-          } else if (block.status === 'done' || block.status === 'error') {
-            block.status = 'idle';
-            newWork = true;
-          }
-          syncBlockFormulaNotice(block);
-          structureChanged = true;
-        } else {
-          block = candidate;
-          used.add(block);
-          newWork = true;
-          structureChanged = true;
+      const block = matches.get(candidate);
+      if (block === candidate) {
+        nextBlocks.push(block);
+        continue;
+      }
+      if (!block) {
+        const key = blockSignature(candidate);
+        const local = mayReuse && candidate.plain ? localCopies.get(key) : undefined;
+        const previous = candidate.sessionSignature && !liveKeys.has(key) && simpleInlineProse(candidate)
+          ? recentParagraphs.find(candidate.sessionSignature) : undefined;
+        if (previous || local) {
+          writes.push(prepareBlockTranslation(candidate,previous?.translatedText ?? local!,previous?.hidden));
+          if (!previous) sessionNeedsSnapshot = true;
+        } else if (!singleParagraphMode && (replacing || hints.deferred.has(candidate.element) || repeated.has(key) ||
+            candidate.listRoot && recycledLists.has(candidate.listRoot) || liveKeys.has(key))) {
+          // A recycled slot is not a request to translate the next record.
+          candidate.status = 'review';
+        } else newWork = true;
+        nextBlocks.push(candidate);
+        continue;
+      }
+      if (candidate.sessionSignature && block.sessionSignature !== candidate.sessionSignature) {
+        sessionNeedsSnapshot = true;
+        block.sessionSignature = candidate.sessionSignature;
+      }
+      if (detachedOutputs.has(block)) {
+        block.element = candidate.element;
+        const output = block.translation ?? block.errorElement ?? block.pendingElement;
+        if (output) {
+          const inside = translationInsideSource(block.element);
+          writes.push(() => insertAfterSource(block,output,inside));
         }
       }
+      if (candidate.rowKey) block.rowKey = candidate.rowKey;
+      else delete block.rowKey;
+      if (candidate.listRoot) block.listRoot = candidate.listRoot;
+      else delete block.listRoot;
+      block.plain = !!candidate.plain;
+      syncBlockFormulaNotice(block);
       nextBlocks.push(block);
     }
-
-    for (const block of previousBlocks) {
-      if (used.has(block)) continue;
-      clearBlockPending(block);
-      restoreBlockSource(block);
-      block.translation?.remove();
-      block.errorElement?.remove();
-      structureChanged = true;
-    }
+    for (const signature of activeSignatures) if (signature) recentParagraphs.forget(signature);
+    detachedOutputs.clear();
     const retained = new Set(nextBlocks);
     queue = queue.filter((block) => retained.has(block) && block.status === 'queued');
     blocks = nextBlocks;
-    blocks.forEach(applyBlockDisplayMode);
-    if (articleContainer !== nextRoot) {
+    for (const write of writes) write();
+    const changed = partial ? candidates.flatMap(c => matches.get(c) === c ? [] : [matches.get(c) ?? c]) : blocks;
+    changed.forEach(applyBlockDisplayMode);
+    if (articleContainer !== nextRoot || singleParagraphMode && structureChanged) {
       articleContainer = nextRoot;
       observeArticleMutations();
     }
-    if (structureChanged) observeBlocks();
-    if (!newWork && !structureChanged && !truncationChanged) return;
+    layout.start(singleParagraphMode ? document.body : nextRoot);
+    for (const block of changed) if (block.translation) layout.watch(block);
+    if (partial) {
+      for (const block of changed) trackedSources.set(block.element,block);
+    } else if (structureChanged) observeBlocks();
+    if (inspectedBlock && (remaining.has(inspectedBlock) || inspectedBlock.element !== inspected)) {
+      inspection?.follow(remaining.has(inspectedBlock) ? undefined : inspectedBlock.element);
+    }
+    if (!newWork && !structureChanged && !truncationChanged) {
+      inspection?.refresh();
+      return;
+    }
 
     if (newWork && currentState.phase === 'complete') {
       currentState = { ...currentState, phase: 'running' };
@@ -3180,7 +4072,7 @@ export function createBilingualPageTranslator(
     syncCounts();
     if (
       currentState.phase === 'running' &&
-      currentState.translated + currentState.failed === currentState.total
+      currentState.translated + currentState.failed + (currentState.reviewCount ?? 0) === currentState.total
     ) {
       settleCompletedState();
       return;
@@ -3190,14 +4082,114 @@ export function createBilingualPageTranslator(
   };
 
   const refreshDynamicBlocks = (): void => {
+    const partial = Boolean(rowFrame);
+    if (rowFrame) cancelAnimationFrame(rowFrame);
+    rowFrame = 0;
     const targetLanguage = currentState.targetLanguage;
-    if (!targetLanguage || currentState.phase === 'idle') return;
-    const selection = articleContainer?.isConnected
+    if (!isSupportedTargetLanguage(targetLanguage) || currentState.phase === 'idle') return;
+    if (pageIdentity(options.pageUrl()) !== sourcePageIdentity) {
+      resetForArticleChange(t('页面已切换，请重新开始正文翻译。'));
+      return;
+    }
+    if (firstLoad) {
+      const root = replacementArticle() ?? articleContainer;
+      // Some sites clear aria-busy before mounting the actual rows. Keep
+      // observing an empty shell instead of concluding the document is new.
+      if (root?.isConnected && !hasLoadedProse(root)) return;
+      const restore = firstLoad === 'restore';
+      clear(false);
+      void begin(targetLanguage,restore,false,undefined,true).then(state => {
+        if (!state && !disposed && currentState.phase === 'idle') publishState();
+      });
+      return;
+    }
+    if (singleParagraphMode) {
+      // A shortcut grants scope for just the clicked sources. In particular,
+      // a replaced article and a late reply must never start full discovery.
+      const retained: BilingualBlock[] = [];
+      const used = new Set<HTMLElement>();
+      for (const block of blocks) {
+        if (block.status === 'idle') continue;
+        let source: HTMLElement | null = block.element;
+        if (!source.isConnected) {
+          source = source.id ? document.getElementById(source.id) : null;
+          if (!source && block.translation) {
+            const copies = [...document.querySelectorAll<HTMLElement>(`[${TRANSLATION_ATTRIBUTE}]`)]
+              .filter(output => output.isEqualNode(block.translation!));
+            if (copies.length === 1) {
+              const copy = copies[0]!;
+              const anchor = block.translation.parentElement === block.element ? copy.parentElement : copy.previousElementSibling;
+              if (anchor instanceof HTMLElement) source = anchor;
+            }
+          }
+        }
+        if (!source || used.has(source)) continue;
+        const candidate = candidateBlock(source, targetLanguage);
+        if (!candidate || blockSignature(candidate) !== blockSignature(block)) continue;
+        used.add(source);
+        retained.push(candidate);
+      }
+      if (!retained.length) { clear(); return; }
+      assignSessionSignatures(retained);
+      reconcileDynamicBlocks(retained, articleContainer?.isConnected ? articleContainer : document.body, false);
+      return;
+    }
+    // In-place text updates leave the document order and all other slots
+    // unchanged. Read only affected rows. A change in eligibility, structure,
+    // scope or visibility uses the full collector and its existing safeguards.
+    if (partial && articleContainer?.isConnected && !scopePreviewActive && !revealed.size &&
+        !sessionExcludedSignatures.size && detachedOutputs.size) {
+      const replacements = new Map<BilingualBlock,BilingualBlock>();
+      for (const block of detachedOutputs) {
+        const next = candidateBlock(block.element,targetLanguage);
+        if (!next || !next.plain || !articleContainer.contains(block.element)) break;
+        replacements.set(block,next);
+      }
+      if (replacements.size === detachedOutputs.size) {
+        const next = blocks.map(block => replacements.get(block) ?? block);
+        assignSessionSignatures(next);
+        sessionDocumentSignatures = next.map(block => block.sessionSignature!);
+        reconcileDynamicBlocks(next,articleContainer,false,true);
+        return;
+      }
+    }
+    const container = replacementArticle() ?? articleContainer;
+    const selection = container?.isConnected
       ? {
-          root: articleContainer,
-          ...candidateElements(articleContainer, targetLanguage),
+          root: container,
+          ...candidateElements(container, targetLanguage, undefined, MAX_BILINGUAL_BLOCKS, hints),
         }
       : articleRoot(targetLanguage);
+    if (revealed.size) {
+      const before = untrackedReviews().length;
+      const pending = new Map<HTMLElement,BilingualBlock>();
+      const remounted = [...revealed.keys()].some(node => !node.isConnected);
+      selection.blocks = selection.blocks.filter(candidate => {
+        const previous = revealed.get(candidate.element);
+        if (!previous) {
+          // Moving a pending disclosure to freshly rendered markup must
+          // not turn a review into ordinary infinite-scroll work.
+          if (remounted && !trackedSources.has(candidate.element)) hints.deferred.add(candidate.element);
+          return true;
+        }
+        pending.set(candidate.element,previous.text === candidate.text ? previous : candidate);
+        return false;
+      });
+      revealed.clear();
+      for (const [element,block] of pending) revealed.set(element,block);
+      refreshRevealed(before);
+    }
+    // A folded section is still the same document. Keep completed controls,
+    // including manual hiding, when something elsewhere triggers discovery.
+    const discovered = new Set(selection.blocks.map(candidate => candidate.element));
+    const folded = blocks.filter(block => block.status === 'done' && selection.root.contains(block.element) &&
+      !discovered.has(block.element) && (block.element.closest(FOLDED) || block.element.closest(LOADING) || !elementVisible(block.element)) &&
+      !block.element.closest('form,[contenteditable],[role="textbox"],dialog') &&
+      !hasExcludedSourceDescendant(block.element) && readableElementText(block.element) === block.text);
+    if (folded.length) {
+      selection.blocks.push(...folded);
+      selection.blocks.sort((a,b) => documentOrder(a.element,b.element));
+    }
     assignSessionSignatures(selection.blocks);
     sessionDocumentSignatures = selection.blocks
       .map((block) => block.sessionSignature)
@@ -3219,11 +4211,12 @@ export function createBilingualPageTranslator(
   const removeBlockError = (block: BilingualBlock): void => {
     block.errorElement?.remove();
     delete block.errorElement;
+    delete block.failureLabel;
   };
 
   const settleCompletedState = (): boolean => {
     syncCounts();
-    if (currentState.translated + currentState.failed < currentState.total) return false;
+    if (currentState.translated + currentState.failed + (currentState.reviewCount ?? 0) < currentState.total) return false;
     if (currentState.contentTruncated) {
       currentState.message = msg`已完成已识别的 ${currentState.total} 段；页面仍有后续正文超出安全上限。`;
     } else delete currentState.message;
@@ -3253,7 +4246,9 @@ export function createBilingualPageTranslator(
   const markIsolatedFailure = (block: BilingualBlock, message: string): void => {
     block.status = 'error';
     removeBlockError(block);
-    const error = blockErrorElement(block, message, () => retryBlock(block));
+    // Keep the control's diagnosis independent of page-editable DOM text.
+    block.failureLabel = msg`本段未译：${message.split('\n')[0] ?? message}`;
+    const error = blockErrorElement(block, block.failureLabel, () => retryBlock(block));
     replacePendingOrInsert(block, error);
     block.errorElement = error;
     consecutiveIsolatedFailures += 1;
@@ -3335,10 +4330,18 @@ export function createBilingualPageTranslator(
   };
 
   const blockRequestStillCurrent = (block: BilingualBlock, requestedText: string): boolean =>
-    blocks.includes(block) &&
-    block.element.isConnected &&
-    block.text === requestedText &&
-    readableElementText(block.element) === requestedText;
+    blocks.includes(block) && block.text === requestedText && currentSource(block);
+
+  // A response can beat the coalesced DOM scan. Relocate its original block
+  // first, then validate each result (and the next queued request) separately.
+  function reconcileBeforeReply(revision: number, requestId: string) {
+    if (disposed || revision !== taskRevision || activeRequestId !== requestId) return false;
+    flushRowChanges();
+    if (disposed || revision !== taskRevision || activeRequestId !== requestId) return false;
+    requestedRows = [];
+    activeRequestId = undefined;
+    return true;
+  }
 
   const discardStaleBlockRequest = (
     block: BilingualBlock,
@@ -3352,15 +4355,7 @@ export function createBilingualPageTranslator(
     scheduleDynamicScan(0);
   };
 
-  const completeBlockTranslation = (
-    block: BilingualBlock,
-    translatedText: string,
-    options: {
-      preserveHidden?: boolean;
-      replacingTranslation?: boolean;
-      revealActionsHint?: boolean;
-    } = {},
-  ): void => {
+  function prepareBlockTranslation(block: BilingualBlock, translatedText: string, hidden = false) {
     const translation = translationElement(
       block,
       translatedText,
@@ -3381,19 +4376,32 @@ export function createBilingualPageTranslator(
           : {}),
       },
     );
-    translation.toggleAttribute(
-      TRANSLATION_GLOBAL_HIDDEN_ATTRIBUTE,
-      currentState.translationsHidden,
-    );
-    insertTranslation(block, translation);
-    block.translatedText = translatedText.trim();
-    renderBilingualTranslation(translation, block.translatedText);
-    if (options.preserveHidden) setTranslationHidden(block, true);
-    block.status = 'done';
-    delete block.restoredFromSession;
-    delete block.restoredFromLocal;
-    delete block.batchFallbackNext;
-    applyBlockDisplayMode(block);
+    const inside = translationInsideSource(block.element);
+    return () => {
+      insertTranslation(block, translation, inside);
+      block.translatedText = translatedText.trim();
+      renderBilingualTranslation(translation, block.translatedText);
+      if (hidden) setTranslationHidden(block, true, false);
+      block.status = 'done';
+      delete block.restoredFromSession;
+      delete block.restoredFromLocal;
+      delete block.batchFallbackNext;
+      applyBlockDisplayMode(block);
+      layout.watch(block);
+    };
+  }
+
+  const completeBlockTranslation = (
+    block: BilingualBlock,
+    translatedText: string,
+    options: {
+      preserveHidden?: boolean;
+      replacingTranslation?: boolean;
+      revealActionsHint?: boolean;
+    } = {},
+  ): void => {
+    prepareBlockTranslation(block, translatedText, options.preserveHidden)();
+    resolveWaitingCopies(block);
     consecutiveIsolatedFailures = 0;
     if (
       options.revealActionsHint !== false &&
@@ -3414,6 +4422,7 @@ export function createBilingualPageTranslator(
     const replacingTranslation = Boolean(block.translation);
     const preserveHidden = block.translation?.hasAttribute(TRANSLATION_HIDDEN_ATTRIBUTE) ?? false;
     activeRequestId = requestId;
+    requestedRows = [block];
     block.status = 'translating';
     if (!replacingTranslation) scheduleBlockPending(block, requestId, revision);
     const config = options.requestConfig();
@@ -3433,8 +4442,7 @@ export function createBilingualPageTranslator(
           ...(block.bypassCacheNext ? { bypassCache: true } : {}),
         },
       } satisfies RuntimeMessage) as TranslateRuntimeResponse;
-      if (disposed || revision !== taskRevision || activeRequestId !== requestId) return;
-      activeRequestId = undefined;
+      if (!reconcileBeforeReply(revision,requestId)) return;
       if (!blockRequestStillCurrent(block, requestedText)) {
         discardStaleBlockRequest(block, requestId);
         return;
@@ -3488,8 +4496,7 @@ export function createBilingualPageTranslator(
         replacingTranslation,
       });
     } catch (error) {
-      if (disposed || revision !== taskRevision || activeRequestId !== requestId) return;
-      activeRequestId = undefined;
+      if (!reconcileBeforeReply(revision,requestId)) return;
       if (!blockRequestStillCurrent(block, requestedText)) {
         discardStaleBlockRequest(block, requestId);
         return;
@@ -3526,7 +4533,7 @@ export function createBilingualPageTranslator(
   ): void => {
     for (const block of [...batch].reverse()) {
       clearBlockPending(block);
-      if (!blocks.includes(block) || !block.element.isConnected) continue;
+      if (!blocks.includes(block) || !currentSource(block)) continue;
       block.status = 'idle';
       if (options.fallbackToSingles) block.batchFallbackNext = true;
       enqueue(block, 'front');
@@ -3542,7 +4549,22 @@ export function createBilingualPageTranslator(
     const requestId = crypto.randomUUID();
     const requestedTexts = new Map(batch.map((block) => [block, block.text]));
     const itemIds = new Map(batch.map((block, index) => [block, `B${index + 1}`]));
+    const acceptReply = () => {
+      if (!reconcileBeforeReply(revision,requestId)) return false;
+      batch = batch.filter(block => {
+        if (blockRequestStillCurrent(block,requestedTexts.get(block)!)) return true;
+        clearBlockPending(block);
+        if (blocks.includes(block) && block.status === 'translating') {
+          block.status = 'idle';
+          scheduleDynamicScan(0);
+        }
+        return false;
+      });
+      if (!batch.length) interactionPreemptedRequestIds.delete(requestId);
+      return batch.length > 0;
+    };
     activeRequestId = requestId;
+    requestedRows = batch;
     for (const block of batch) block.status = 'translating';
     const pendingBlock = batch.find((block) => !block.translation?.isConnected) ?? batch[0];
     if (pendingBlock) scheduleBlockPending(pendingBlock, requestId, revision);
@@ -3567,8 +4589,7 @@ export function createBilingualPageTranslator(
           ...(contextText ? { contextText } : {}),
         },
       } satisfies RuntimeMessage) as TranslationBatchRuntimeResponse;
-      if (disposed || revision !== taskRevision || activeRequestId !== requestId) return;
-      activeRequestId = undefined;
+      if (!acceptReply()) return;
       if (interactionPreemptedRequestIds.delete(requestId)) {
         requeueBatch(batch);
         return;
@@ -3595,12 +4616,6 @@ export function createBilingualPageTranslator(
       let revealedHint = false;
       for (const block of batch) {
         clearBlockPending(block);
-        const requestedText = requestedTexts.get(block)!;
-        if (!blockRequestStillCurrent(block, requestedText)) {
-          if (blocks.includes(block) && block.status === 'translating') block.status = 'idle';
-          scheduleDynamicScan(0);
-          continue;
-        }
         const translatedText = translatedById.get(itemIds.get(block)!);
         if (!translatedText?.trim()) {
           block.status = 'idle';
@@ -3617,8 +4632,7 @@ export function createBilingualPageTranslator(
       syncCounts();
       if (!settleCompletedState()) publish();
     } catch (error) {
-      if (disposed || revision !== taskRevision || activeRequestId !== requestId) return;
-      activeRequestId = undefined;
+      if (!acceptReply()) return;
       if (interactionPreemptedRequestIds.delete(requestId)) {
         requeueBatch(batch);
         return;
@@ -3644,6 +4658,11 @@ export function createBilingualPageTranslator(
         const block = queue.shift();
         if (!block) break;
         if (block.status !== 'queued') continue;
+        if (!currentSource(block)) {
+          block.status = 'idle';
+          scheduleDynamicScan(0);
+          continue;
+        }
         const singleRequest = Boolean(
           block.urgentQueue ||
           block.batchFallbackNext ||
@@ -3672,7 +4691,7 @@ export function createBilingualPageTranslator(
           const selected = takeDocumentTranslationBatch(candidates, {
             maximumItems: nearViewport ? 2 : 6,
           }).map((candidate) => candidate.value);
-          if (selected.length < 2) {
+          if (selected.length < 2 || !selected.every(currentSource)) {
             await translateBlock(block, revision);
           } else {
             const selectedSet = new Set(selected.slice(1));
@@ -3706,6 +4725,7 @@ export function createBilingualPageTranslator(
     syncCounts();
     delete currentState.message;
     delete currentState.pauseReason;
+    if (currentState.reviewCount && settleCompletedState()) return;
     setState({ phase: 'running' });
     void processQueue();
   };
@@ -3747,11 +4767,23 @@ export function createBilingualPageTranslator(
     resume(false);
   };
 
+  function observeNavigation() {
+    navigationTimer = window.setInterval(() => {
+      if (pageIdentity(options.pageUrl()) !== sourcePageIdentity) {
+        resetForArticleChange(t('页面已切换，请重新开始正文翻译。'));
+        return;
+      }
+      if (!articleContainer?.isConnected ||
+          singleParagraphMode && blocks.some(block => !block.element.isConnected)) scheduleDynamicScan(0);
+    }, 750);
+  }
+
   const begin = async (
     targetLanguage: SupportedTargetLanguage,
     requireStoredSession: boolean,
     skipLongPageConfirmation = false,
     singleElement?:HTMLElement,
+    afterLoading = false,
   ): Promise<BilingualPageState | undefined> => {
     if (disposed) return snapshot();
     destroyLauncher();
@@ -3772,16 +4804,19 @@ export function createBilingualPageTranslator(
       clear(false);
     }
     const discoveryRevision = ++taskRevision;
+    const startingPage = pageIdentity(options.pageUrl());
     const quickSelection = articleRoot(
       targetLanguage,
       undefined,
       BILINGUAL_DISCOVERY_PREVIEW_LIMIT,
     );
+    const loading = !singleElement && !quickSelection.blocks.length ? loadingArticle() : undefined;
     const discovery = singleElement?{blocks:[candidateBlock(singleElement,targetLanguage)].filter((block):block is BilingualBlock=>Boolean(block)),truncated:false}:await candidateElementsProgressively(
       quickSelection.root,
       targetLanguage,
+      hints,
     );
-    if (disposed || discoveryRevision !== taskRevision) return snapshot();
+    if (disposed || discoveryRevision !== taskRevision || startingPage !== pageIdentity(options.pageUrl())) return snapshot();
     const selection: BilingualArticleSelection = {
       root: quickSelection.root,
       ...discovery,
@@ -3792,7 +4827,22 @@ export function createBilingualPageTranslator(
       readSession(descriptor),
       readRetainedSession(descriptor),
     ]);
-    if (disposed) return snapshot();
+    if (disposed || discoveryRevision !== taskRevision || startingPage !== pageIdentity(options.pageUrl())) return snapshot();
+    // An empty loading shell cannot disprove a saved document match. Don't
+    // clear, migrate or write session data until the article is readable.
+    if (loading && !selection.blocks.length) {
+      if (requireStoredSession && !stored && !retained) return undefined;
+      articleContainer = loading;
+      sourcePageIdentity = startingPage;
+      waitingForList = true;
+      firstLoad = requireStoredSession ? 'restore' : 'requested';
+      currentState = {...EMPTY_BILINGUAL_PAGE_STATE,phase:'complete',targetLanguage};
+      observeArticleMutations();
+      observeNavigation();
+      publishState();
+      if (!loading.isConnected || !loading.matches(LOADING)) scheduleDynamicScan(0);
+      return snapshot();
+    }
     const documentSignatures = selection.blocks
       .map((block) => block.sessionSignature)
       .filter((signature): signature is string => Boolean(signature));
@@ -3800,7 +4850,8 @@ export function createBilingualPageTranslator(
       stored.documentSignatures,
       documentSignatures,
     )) {
-      await discardSession(descriptor);
+      if (documentSignatures.length && !afterLoading) await discardSession(descriptor);
+      if (disposed || discoveryRevision !== taskRevision || startingPage !== pageIdentity(options.pageUrl())) return snapshot();
       stored = undefined;
     }
     const retainedMatchesDocument = Boolean(retained && bilingualPageSessionMatchesDocument(
@@ -3863,6 +4914,7 @@ export function createBilingualPageTranslator(
     }
     blocks = selection.blocks.filter((block) => !scopeExcludedElements.has(block.element));
     articleContainer = selection.root;
+    lastListIdentity = singleParagraphMode ? undefined : listIdentity(blocks,selection.root);
     sourcePageIdentity = pageIdentity(options.pageUrl());
     currentState = {
       phase: blocks.length ? 'running' : 'error',
@@ -3873,11 +4925,12 @@ export function createBilingualPageTranslator(
       displayMode: presentation?.displayMode ?? 'bilingual',
       translationsHidden: presentation?.displayMode === 'source',
       targetLanguage,
-      retainedLocally: Boolean(retained),
+      retainedLocally: Boolean(afterLoading ? retainedForRestore : retained),
       ...(!blocks.length ? { message: t('当前页面没有识别到适合双语阅读的正文。') } : {}),
     };
     controlCollapsed = presentation?.controlCollapsed ?? false;
     controlCollapseUserSet = Boolean(presentation);
+    if (blocks.length) layout.start(singleParagraphMode ? document.body : selection.root);
     if (stored || retainedForRestore) {
       const storedBlocks = new Map<
         string,
@@ -3889,43 +4942,24 @@ export function createBilingualPageTranslator(
       for (const block of stored?.blocks ?? []) {
         storedBlocks.set(block.signature, { block, source: 'session' });
       }
+      const awaiting = new Set(presentation?.reviewSignatures);
+      const onPage = new Set(documentSignatures);
+      for (const [signature, saved] of storedBlocks) {
+        if (!onPage.has(signature)) recentParagraphs.remember(saved.block);
+      }
       for (const block of blocks) {
+        if (block.listRoot && (awaiting.size || storedBlocks.size > onPage.size)) recycledLists.add(block.listRoot);
+        if (block.sessionSignature && awaiting.has(block.sessionSignature)) {
+          block.status = 'review';
+          continue;
+        }
         const restored = block.sessionSignature
           ? storedBlocks.get(block.sessionSignature)
           : undefined;
         if (!restored) continue;
-        const translation = translationElement(
-          block,
-          restored.block.translatedText,
-          targetLanguage,
-          {
-            copy: () => void copyBlockTranslation(block),
-            retranslate: () => requestBlockRetranslation(block),
-            toggleHidden: () => setTranslationHidden(
-              block,
-              !block.translation?.hasAttribute(TRANSLATION_HIDDEN_ATTRIBUTE),
-            ),
-            toggleMore: () => setTouchActionsExpanded(
-              block,
-              !block.translation?.hasAttribute(TRANSLATION_TOUCH_EXPANDED_ATTRIBUTE),
-            ),
-            ...(block.hasUnextractableFormula
-              ? { recognizeFormula: () => recognizeBlockVisualFormula(block) }
-              : {}),
-          },
-        );
-        translation.toggleAttribute(
-          TRANSLATION_GLOBAL_HIDDEN_ATTRIBUTE,
-          currentState.translationsHidden,
-        );
-        insertTranslation(block, translation);
-        block.translatedText = restored.block.translatedText;
-        renderBilingualTranslation(translation, block.translatedText);
-        if (restored.block.hidden) setTranslationHidden(block, true);
-        block.status = 'done';
+        prepareBlockTranslation(block, restored.block.translatedText, restored.block.hidden)();
         block.restoredFromSession = true;
         if (restored.source === 'local') block.restoredFromLocal = true;
-        applyBlockDisplayMode(block);
       }
       syncCounts();
       if (presentation?.activity === 'paused') {
@@ -3939,28 +4973,27 @@ export function createBilingualPageTranslator(
         currentState.message = retainedForRestore && !stored
           ? t('已从本机恢复上次停止时的正文译文。')
           : t('已恢复上次停止时的正文译文。');
-      } else if (currentState.translated === currentState.total) {
+      } else if (currentState.translated + (currentState.reviewCount ?? 0) === currentState.total) {
         currentState.phase = 'complete';
       }
+    }
+    if (afterLoading && blocks.length) {
+      for (const block of blocks) if (block.status === 'idle') block.status = 'review';
+      syncCounts();
+      if (currentState.phase === 'running') currentState.phase = 'complete';
     }
     publish();
     if (!blocks.length) return snapshot();
     installTranslationStyle();
     taskRevision += 1;
     observeBlocks();
-    if(!singleParagraphMode)observeArticleMutations();
+    observeArticleMutations();
     if (currentState.phase === 'running') {
       blocks.filter((block) => block.status === 'idle').forEach((block) => enqueue(block));
       const firstPendingBlock = blocks.find((block) => block.status === 'idle');
       if (!queue.length && firstPendingBlock) enqueue(firstPendingBlock);
     }
-    navigationTimer = window.setInterval(() => {
-      if (pageIdentity(options.pageUrl()) !== sourcePageIdentity) {
-        resetForArticleChange(t('页面已切换，请重新开始正文翻译。'));
-        return;
-      }
-      if (!articleContainer?.isConnected) scheduleDynamicScan(0);
-    }, 750);
+    observeNavigation();
     void persistSessionState();
     if (currentState.phase === 'running') void processQueue();
     return snapshot();
@@ -3971,11 +5004,32 @@ export function createBilingualPageTranslator(
     return await begin(targetLanguage,false)??snapshot();
   };
   const translateParagraph=async(element:HTMLElement,targetLanguage:SupportedTargetLanguage):Promise<BilingualPageState>=>{
-    if(disposed||!element.isConnected||!candidateBlock(element,targetLanguage))return snapshot();
+    if (disposed || !element.isConnected) return snapshot();
+    if (detachedOutputs.size) flushRowChanges();
+    if (element.tagName === 'P' && !element.hasAttribute(TRANSLATION_ATTRIBUTE)) {
+      const item = element.closest<HTMLElement>('li, dd');
+      if (item && candidateBlock(item, targetLanguage)) element = item;
+    }
+    // List translations live inside their source. A neighbouring element can
+    // be an inline link or emphasis, never a reliable source identifier.
+    const existing = blocks.find(block => block.translation === element || block.element === element);
+    if (existing?.status === 'done' && existing.translation) {
+      if (layout.issues.has(existing) && !currentState.translationsHidden) {
+        inspection?.open(existing.element);
+        return snapshot();
+      }
+      setTranslationHidden(existing, !existing.translation.hasAttribute(TRANSLATION_HIDDEN_ATTRIBUTE));
+      return snapshot();
+    }
+    const pending = existing?.status === 'review' ? existing : revealed.get(element);
+    if (pending) {
+      if (currentState.targetLanguage === targetLanguage) translateRevealed(pending);
+      else inspection?.open(element);
+      return snapshot();
+    }
+    if (element.hasAttribute(TRANSLATION_ATTRIBUTE) || !candidateBlock(element, targetLanguage)) return snapshot();
     if(currentState.targetLanguage===targetLanguage){
-      const existing=blocks.find(block=>block.element===element);
       if(existing){
-        if(existing.status==='done'){existing.translation?.removeAttribute(TRANSLATION_HIDDEN_ATTRIBUTE);return snapshot()}
         if(existing.status==='error'&&singleParagraphMode)retryBlock(existing);
         if(singleParagraphMode&&existing.status==='idle'&&currentState.phase==='running')await control('stop');
         if(singleParagraphMode&&existing.status==='idle'&&['stopped','complete'].includes(currentState.phase)){
@@ -3992,6 +5046,7 @@ export function createBilingualPageTranslator(
     if(!['complete','stopped'].includes(currentState.phase))return snapshot();
     blocks=blocks.filter(block=>block.status!=='idle');
     const block=candidateBlock(element,targetLanguage);if(!block)return snapshot();blocks.push(block);assignSessionSignatures(blocks);sessionDocumentSignatures=blocks.map(item=>item.sessionSignature!).filter(Boolean);
+    observeArticleMutations();
     enqueue(block);syncCounts();setState({phase:'running'});void processQueue();return snapshot();
   };
 
@@ -4000,7 +5055,24 @@ export function createBilingualPageTranslator(
     return begin(options.preferredTargetLanguage(), true);
   };
 
-  const control = async (action: BilingualPageAction): Promise<BilingualPageState> => {
+  const control = async (action: BilingualPageAction, anchor?: HTMLElement): Promise<BilingualPageState> => {
+    if (action === 'inspect-paragraph' || action === 'inspect-changes') {
+      if (detachedOutputs.size) flushRowChanges();
+      if (!scopePreviewActive && !pendingLanguageSwitch && (currentState.total || revealed.size) &&
+          sourcePageIdentity === pageIdentity(options.pageUrl())) {
+        const changes = !anchor && !currentState.translationsHidden && (currentState.reviewCount || revealed.size)
+          ? blocks.filter(block => block.status === 'review' && block.element.isConnected && !block.element.closest(FOLDED))
+            .concat(untrackedReviews()).sort((a,b) => documentOrder(a.element,b.element)) : [];
+        const nearby = changes.find(block => {
+          const box = block.element.getBoundingClientRect();
+          return box.bottom > 0 && box.top < innerHeight;
+        });
+        const first = (nearby ?? changes[0])?.element;
+        if (action === 'inspect-paragraph') inspection?.inspectSelection(anchor,first);
+        else if (first) inspection?.open(first);
+      }
+      return snapshot();
+    }
     if (action === 'clear') {
       await discardSession();
       await discardRetainedSession();
@@ -4026,7 +5098,7 @@ export function createBilingualPageTranslator(
       return await begin(targetLanguage, false, true) ?? snapshot();
     }
     if (action === 'toggle-translations') {
-      if (currentState.phase !== 'idle' && currentState.translated > 0) {
+      if (currentState.phase !== 'idle' && (currentState.translated > 0 || currentState.reviewCount)) {
         setDisplayMode(
           bilingualPageDisplayMode(currentState) === 'source' ? 'bilingual' : 'source',
         );
@@ -4057,7 +5129,7 @@ export function createBilingualPageTranslator(
       action === 'display-translation' ||
       action === 'display-source'
     ) {
-      if (currentState.phase !== 'idle' && currentState.translated > 0) {
+      if (currentState.phase !== 'idle' && (currentState.translated > 0 || currentState.reviewCount)) {
         setDisplayMode(action.replace('display-', '') as BilingualPageDisplayMode);
       }
       return snapshot();

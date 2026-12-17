@@ -20,6 +20,8 @@ import {RECENT_PDF_DOCUMENTS_KEY,recentPdfDocuments} from '../pdf/recent-documen
 import {RECENT_PDF_OVERRIDES_KEY,MAX_RECENT_PDF_OVERRIDES,recentPdfOverrides} from '../pdf/recent-reading-overrides';
 import {importOriginalPdfs,type OriginalPdfImportEntry} from '../pdf/original-file-repository';
 
+import {VOCABULARY_BOOK_STORAGE_KEY,checkedVocabularyEntries,mergeVocabularyEntries,portableVocabularyEntry} from '../dictionary/vocabulary-repository';
+
 const FORMAT='pi-translator-document-library';
 function hasBibliographicMetadata(web:unknown,markers:unknown,annotations:unknown):boolean{
   const values=(value:unknown):unknown[]=>value&&typeof value==='object'?Object.values(value):[];
@@ -44,6 +46,9 @@ export interface DocumentLibraryImportPreview {
   organizationItems?:number;
   areaNotes?:number;
   repairArchives?:number;
+  vocabularyAdded?:number;
+  vocabularyKept?:number;
+  vocabularySourcesAdded?:number;
 }
 function mergeImportedPdfBlock(chosen:PdfDocumentTranslationSessionBlock,other:PdfDocumentTranslationSessionBlock|undefined):PdfDocumentTranslationSessionBlock{
   if(!other)return chosen;
@@ -74,7 +79,7 @@ function markerStates(value:unknown):Record<string,PdfTranslationMarkerState>{
 }
 export function exportDocumentLibraryBackup():Promise<string>{return withDocumentStorageLock(exportLocked)}
 async function exportLocked():Promise<string>{
-  const [pdf,web,fixedPdf,fixedWeb,stored]=await Promise.all([retainedPdfRecordsForBackup(),retainedWebRecordsForBackup(),readFixedDocumentRecords('pdf'),readFixedDocumentRecords('web'),browser.storage.local.get([RETAINED_DOCUMENT_NAMES_KEY,PDF_TRANSLATION_MARKERS_KEY,WEB_EXCERPTS_KEY,PDF_READING_ANNOTATIONS_KEY,LIBRARY_PROJECTS_KEY,PDF_REPAIR_ARCHIVE_KEY,...LIBRARY_READING_STATE_KEYS])]);
+  const [pdf,web,fixedPdf,fixedWeb,stored]=await Promise.all([retainedPdfRecordsForBackup(),retainedWebRecordsForBackup(),readFixedDocumentRecords('pdf'),readFixedDocumentRecords('web'),browser.storage.local.get([RETAINED_DOCUMENT_NAMES_KEY,PDF_TRANSLATION_MARKERS_KEY,WEB_EXCERPTS_KEY,PDF_READING_ANNOTATIONS_KEY,LIBRARY_PROJECTS_KEY,PDF_REPAIR_ARCHIVE_KEY,VOCABULARY_BOOK_STORAGE_KEY,...LIBRARY_READING_STATE_KEYS])]);
   const names=(stored[RETAINED_DOCUMENT_NAMES_KEY]??{}) as Record<string,unknown>;
   const documents=[...pdf.map(record=>({kind:'pdf',record,fixed:Boolean(fixedPdf[fixedDocumentKey('pdf',record)]),name:names[retainedDocumentId('pdf',record)]})),...web.map(record=>({kind:'web',record,fixed:Boolean(fixedWeb[fixedDocumentKey('web',record)]),name:names[retainedDocumentId('web',record)]}))];
   const readingAnnotations=validatePdfReadingAnnotationMap(stored[PDF_READING_ANNOTATIONS_KEY]);
@@ -86,8 +91,9 @@ async function exportLocked():Promise<string>{
   const projects=normalizeLibraryProjects(stored[LIBRARY_PROJECTS_KEY]),hasProjects=Boolean(Object.keys(projects.projects).length||Object.keys(projects.members).length);
   const extendedHistory=pdf.some(record=>[...record.blocks,...(record.archivedBlocks??[])].some(block=>(block.revisions?.length??0)>LEGACY_PDF_PARAGRAPH_REVISIONS));
   const repairArchives=normalizePdfRepairArchives(stored[PDF_REPAIR_ARCHIVE_KEY]);
-  const version=extendedHistory||repairArchives.length?10:hasProjects||Object.values(libraryOrganization.views).some(view=>view.project)?9:hasOrganization||hasAreas||hasMetadata?8:Object.keys(recentReadingOverrides).length?7:Object.keys(recentDocuments).length?6:Object.values(readingAnnotations).some(state=>state.annotations.some(item=>item.continuations))?5:4;
-  return JSON.stringify({format:FORMAT,version,exportedAt:new Date().toISOString(),documents,readingAnnotations,...(repairArchives.length?{pdfRepairArchives:repairArchives}:{}),...(hasProjects?{libraryProjects:projects}:{}),...(hasOrganization?{libraryOrganization}:{}),...(hasAreas?{areaNotes}:{}),...(Object.keys(recentDocuments).length?{recentDocuments}:{}),...(Object.keys(recentReadingOverrides).length?{recentReadingOverrides}:{}),markers:markerStates(stored[PDF_TRANSLATION_MARKERS_KEY]),webExcerpts:await validateWebExcerptMap(stored[WEB_EXCERPTS_KEY]),
+  const vocabulary=checkedVocabularyEntries(stored[VOCABULARY_BOOK_STORAGE_KEY]).map(portableVocabularyEntry);
+  const version=vocabulary.some(word=>word.additionalSources?.length)?12:vocabulary.length?11:extendedHistory||repairArchives.length?10:hasProjects||Object.values(libraryOrganization.views).some(view=>view.project)?9:hasOrganization||hasAreas||hasMetadata?8:Object.keys(recentReadingOverrides).length?7:Object.keys(recentDocuments).length?6:Object.values(readingAnnotations).some(state=>state.annotations.some(item=>item.continuations))?5:4;
+  return JSON.stringify({format:FORMAT,version,exportedAt:new Date().toISOString(),documents,readingAnnotations,...(vocabulary.length?{vocabulary}:{}),...(repairArchives.length?{pdfRepairArchives:repairArchives}:{}),...(hasProjects?{libraryProjects:projects}:{}),...(hasOrganization?{libraryOrganization}:{}),...(hasAreas?{areaNotes}:{}),...(Object.keys(recentDocuments).length?{recentDocuments}:{}),...(Object.keys(recentReadingOverrides).length?{recentReadingOverrides}:{}),markers:markerStates(stored[PDF_TRANSLATION_MARKERS_KEY]),webExcerpts:await validateWebExcerptMap(stored[WEB_EXCERPTS_KEY]),
     readingStates:libraryReadingStates(stored[PDF_READING_STATES_KEY]),bookmarks:libraryBookmarks(stored[PDF_READING_BOOKMARKS_KEY]),documentTerms:libraryDocumentTerms(stored[DOCUMENT_MEMORY_STORAGE_KEY])},null,2);
 }
 /** Validate the complete import before one storage write; never evict existing work. */
@@ -116,8 +122,8 @@ export function importDocumentLibraryBackup(text:string,expectedToken?:string,or
 async function prepareImport(text:string){
   if(new TextEncoder().encode(text).byteLength>20_000_000)throw new Error('备份文件超过 20 MB。');
   const data=JSON.parse(text) as Record<string,unknown>;
-  if(!data||data.format!==FORMAT||![1,2,3,4,5,6,7,8,9,10].includes(Number(data.version))||!Array.isArray(data.documents)||data.documents.length>2000)throw new Error('不是有效的 Pi 文档库备份。');
-  const [pdf,web,fixedPdf,fixedWeb,stored]=await Promise.all([retainedPdfRecordsForBackup(),retainedWebRecordsForBackup(),readFixedDocumentRecords('pdf'),readFixedDocumentRecords('web'),browser.storage.local.get([RETAINED_DOCUMENT_NAMES_KEY,PDF_TRANSLATION_MARKERS_KEY,WEB_EXCERPTS_KEY,PDF_READING_ANNOTATIONS_KEY,LIBRARY_PROJECTS_KEY,PDF_REPAIR_ARCHIVE_KEY,...LIBRARY_READING_STATE_KEYS])]);
+  if(!data||data.format!==FORMAT||![1,2,3,4,5,6,7,8,9,10,11,12].includes(Number(data.version))||!Array.isArray(data.documents)||data.documents.length>2000)throw new Error('不是有效的 Pi 文档库备份。');
+  const [pdf,web,fixedPdf,fixedWeb,stored]=await Promise.all([retainedPdfRecordsForBackup(),retainedWebRecordsForBackup(),readFixedDocumentRecords('pdf'),readFixedDocumentRecords('web'),browser.storage.local.get([RETAINED_DOCUMENT_NAMES_KEY,PDF_TRANSLATION_MARKERS_KEY,WEB_EXCERPTS_KEY,PDF_READING_ANNOTATIONS_KEY,LIBRARY_PROJECTS_KEY,PDF_REPAIR_ARCHIVE_KEY,VOCABULARY_BOOK_STORAGE_KEY,...LIBRARY_READING_STATE_KEYS])]);
   const token=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify([pdf,web,fixedPdf,fixedWeb,stored,text])))),byte=>byte.toString(16).padStart(2,'0')).join('');
   const preview:DocumentLibraryImportPreview={token,addedDocuments:0,mergedDocuments:0,unchangedDocuments:0,manualCorrectionsKept:0,readingStates:0,bookmarkDocuments:0,termDocuments:0,markerDocuments:0,excerptPages:0,annotationCount:0,recentDocuments:0,recentListSettings:0};
   const incomingOrganization=normalizeLibraryOrganization(data.libraryOrganization),incomingAreas=normalizePdfAreaNotes(data.areaNotes);
@@ -180,6 +186,23 @@ async function prepareImport(text:string){
     const retained=retainDocumentSessions<typeof pdf[number]|typeof web[number]>(kind,records,fixedKeys,6,1_000_000);
     if(retained.length!==records.length)throw new Error('导入后将超过保存容量，请先备份并清理部分文档；现有记录未改变。');
     writes[kind==='pdf'?PDF_DOCUMENT_TRANSLATION_RETAINED_STORAGE_KEY:BILINGUAL_PAGE_RETAINED_STORAGE_KEY]=retained.filter(record=>!fixedKeys.has(fixedDocumentKey(kind,record)));
+  }
+  if (data.vocabulary!==undefined || Number(data.version)>=11) {
+    if (Number(data.version)<11 || !Array.isArray(data.vocabulary)) throw new Error('生词本备份格式无效，原记录未改变。');
+    const incoming=checkedVocabularyEntries(data.vocabulary);
+    if (Number(data.version) < 12 && incoming.some(item => item.additionalSources)) {
+      throw new Error('生词本备份格式无效，原记录未改变。');
+    }
+    const existing=checkedVocabularyEntries(stored[VOCABULARY_BOOK_STORAGE_KEY]);
+    const merged=mergeVocabularyEntries(existing,incoming);
+    preview.vocabularyAdded=merged.length-existing.length;
+    preview.vocabularyKept=incoming.length-preview.vocabularyAdded;
+    const existingCounts = new Map(existing.map(item => [item.key, item.additionalSources?.length ?? 0]));
+    preview.vocabularySourcesAdded = merged.reduce((count, entry) => {
+      const before = existingCounts.get(entry.key);
+      return count + (before === undefined ? 0 : (entry.additionalSources?.length ?? 0) - before);
+    }, 0);
+    if(preview.vocabularyAdded || preview.vocabularySourcesAdded)writes[VOCABULARY_BOOK_STORAGE_KEY]=merged;
   }
   const markers=markerStates(stored[PDF_TRANSLATION_MARKERS_KEY]);
   const incomingMarkers=markerStates(data.markers);preview.markerDocuments=Object.keys(incomingMarkers).length;

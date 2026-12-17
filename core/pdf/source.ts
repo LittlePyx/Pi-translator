@@ -30,6 +30,12 @@ function isKnownAcademicPdfEndpoint(url: URL): boolean {
   if ((host === 'openreview.net' || host.endsWith('.openreview.net')) && /^\/pdf\/?$/u.test(url.pathname) && url.searchParams.has('id')) {
     return true;
   }
+  if (
+    (host === 'pmc.ncbi.nlm.nih.gov' || host === 'ncbi.nlm.nih.gov' || host === 'www.ncbi.nlm.nih.gov') &&
+    /\/articles\/PMC\d+\/pdf\/?$/iu.test(url.pathname)
+  ) {
+    return true;
+  }
   return false;
 }
 
@@ -370,6 +376,14 @@ export function resolveAcademicPdfInput(rawInput: string | undefined): URL | und
     if (/^\/forum\/?$/u.test(parsed.pathname) && parsed.searchParams.get('id')) {
       const next = new URL('https://openreview.net/pdf');
       next.searchParams.set('id', parsed.searchParams.get('id')!);
+      next.hash = parsed.hash;
+      return next;
+    }
+  }
+  if (host === 'huggingface.co' || host === 'www.huggingface.co') {
+    const hfPaper = /^\/papers\/(\d{4}\.\d{4,5}(?:v\d+)?)\/?$/iu.exec(parsed.pathname);
+    if (hfPaper) {
+      const next = new URL(`https://arxiv.org/pdf/${hfPaper[1]}`);
       next.hash = parsed.hash;
       return next;
     }

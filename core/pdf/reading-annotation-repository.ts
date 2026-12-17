@@ -89,7 +89,7 @@ export async function getPdfReadingAnnotations(identity: string): Promise<PdfRea
   return (await listPdfReadingAnnotationMap())[await pdfReadingStateId(identity)]?.annotations ?? [];
 }
 /** Only the edited record is replaced; sibling edits from other windows survive. */
-export async function mutatePdfReadingAnnotation(documentId: string, next: PdfReadingAnnotation | undefined, expected?: PdfReadingAnnotation): Promise<void> {
+export async function mutatePdfReadingAnnotation(documentId: string, next: PdfReadingAnnotation | undefined, expected?: PdfReadingAnnotation, options?: {requireNewAnchor:boolean}): Promise<void> {
   await withDocumentStorageLock(async () => {
     if (!/^[a-f0-9]{32}$/u.test(documentId)) throw invalid();
     const map = await listPdfReadingAnnotationMap(), state = map[documentId];
@@ -98,6 +98,9 @@ export async function mutatePdfReadingAnnotation(documentId: string, next: PdfRe
     if (!id || (normalized && normalized.id !== id)) throw invalid();
     if (normalized && expected && (normalized.createdAt !== expected.createdAt ||
         JSON.stringify(pdfReadingAnnotationAnchors(normalized)) !== JSON.stringify(pdfReadingAnnotationAnchors(expected)))) throw invalid();
+    if (options?.requireNewAnchor && normalized && state?.annotations.some(a=>JSON.stringify(a.anchor)===JSON.stringify(normalized.anchor))) {
+      throw new Error('这段原文已有新笔记，草稿已保留。');
+    }
     const old = state?.annotations.find(a => a.id === id);
     if (expected ? !old || JSON.stringify(old) !== JSON.stringify(normalizePdfReadingAnnotation(expected)) : Boolean(old))
       throw new Error('这条阅读批注已在其他窗口修改或删除。编辑内容仍保留，请先复制笔记再重新打开。');

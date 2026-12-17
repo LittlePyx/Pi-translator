@@ -1,4 +1,5 @@
 import {getSettings,getApiKey} from '../settings/repository';
+import { textApiState } from '../settings/text-api-state';
 import {apiOriginPattern} from '../settings/api-access';
 import {noteSummaryHash} from '../content/note-summary';
 import type {PassageInput} from '../content/passage-explanation';
@@ -10,26 +11,44 @@ import type {RuntimeMessageHandlers,RuntimeMessageSender} from './runtime-messag
 export function createPassageExplanationHandlers(provider:Pick<OpenAiCompatibleTranslator,'explainPassage'>):Required<Pick<RuntimeMessageHandlers,'PREVIEW_PASSAGE_EXPLANATION'|'GENERATE_PASSAGE_EXPLANATION'|'CANCEL_PASSAGE_EXPLANATION'>>{
   const jobs=new Map<string,{id:string;controller:AbortController;tabId:number|undefined}>();
   const owner=(sender:RuntimeMessageSender)=>(sender as RuntimeMessageSender&{documentId?:string}).documentId??`${sender.tab?.id??sender.url}:${sender.frameId??0}`;
-  function check(sender:RuntimeMessageSender){
+  function check(sender:RuntimeMessageSender,input:PassageInput){
     const url=new URL(sender.url??sender.tab?.url??''),extension=new URL(browser.runtime.getURL('/'));
-    if(!['http:','https:'].includes(url.protocol)&&!(url.origin===extension.origin&&url.host===extension.host&&['/pdf.html','/sidepanel.html'].includes(url.pathname)))throw new TranslationError('UNSUPPORTED_PAGE','请从当前译文打开解释。',false);
+    const ownPage = url.protocol === extension.protocol && url.host === extension.host;
+    if (ownPage && url.pathname === '/pdf.html') return;
+    if (!input.targetLanguage && (['http:', 'https:'].includes(url.protocol) || ownPage && url.pathname === '/sidepanel.html')) return;
+    throw new TranslationError('UNSUPPORTED_PAGE','请从当前译文打开解释。',false);
   }
   async function configuration(input:PassageInput){
     const settings=await getSettings(),profile=settings.apiProfiles.find(p=>p.id===settings.activeApiProfileId);
     if(!profile)throw new TranslationError('REQUEST_ABORTED','请先配置文字翻译接口。',false);
     const memory=(await browser.storage.local.get('documentTranslationMemoryV1')).documentTranslationMemoryV1;
-    return {profile,language:settings.targetLanguage,configuration:await noteSummaryHash({input,settings,memory})};
+    return {profile,language:input.targetLanguage ?? settings.targetLanguage,configuration:await noteSummaryHash({input,settings,memory})};
   }
   browser.tabs.onRemoved.addListener(id=>{for(const job of jobs.values())if(job.tabId===id)job.controller.abort()});
   browser.tabs.onUpdated.addListener((id,change)=>{if(change.url||change.status==='loading')for(const job of jobs.values())if(job.tabId===id)job.controller.abort()});
-  browser.storage.onChanged.addListener((changes,area)=>{if(area==='local'&&['extensionSettings','apiKey','apiKeysByProfile','documentTranslationMemoryV1'].some(k=>k in changes))for(const job of jobs.values())job.controller.abort()});
+  browser.storage.onChanged.addListener((changes, area) => {
+    if ((area === 'local' && (changes.extensionSettings || changes.documentTranslationMemoryV1)) ||
+        changes.apiKey || changes.apiKeysByProfile) {
+      for (const job of jobs.values()) job.controller.abort();
+    }
+  });
   return {
-    PREVIEW_PASSAGE_EXPLANATION:async(message,sender)=>{try{check(sender);const c=await configuration(message.payload.input);return{ok:true,data:{configuration:c.configuration,model:c.profile.model,language:c.language}}}catch(e){return errorResponse(e)}},
+    PREVIEW_PASSAGE_EXPLANATION: async (message, sender) => {
+      try {
+        check(sender,message.payload.input);
+        const c = await configuration(message.payload.input);
+        const access = await textApiState(c.profile);
+        return { ok: true, data: {
+          configuration: c.configuration, model: c.profile.model, language: c.language,
+          ...(access !== 'ready' ? { setupFocus: access } : {}),
+        } };
+      } catch (error) { return errorResponse(error); }
+    },
     CANCEL_PASSAGE_EXPLANATION:async(message,sender)=>{const job=jobs.get(owner(sender));if(job?.id===message.payload.requestId)job.controller.abort();return {ok:true,data:{cancelled:job?.id===message.payload.requestId}}},
     GENERATE_PASSAGE_EXPLANATION:async(message,sender)=>{
       const key=owner(sender);let job:{id:string;controller:AbortController;tabId:number|undefined}|undefined;
       try{
-        check(sender);if(jobs.has(key))throw new TranslationError('REQUEST_ABORTED','本窗口已有解释任务，请等待或取消。',false);
+        check(sender,message.payload.input);if(jobs.has(key))throw new TranslationError('REQUEST_ABORTED','本窗口已有解释任务，请等待或取消。',false);
         job={id:message.payload.requestId,controller:new AbortController(),tabId:sender.tab?.id};jobs.set(key,job);
         const current=()=>{if(job!.controller.signal.aborted)throw new TranslationError('REQUEST_ABORTED','解释已取消。',false)};
         const config=await configuration(message.payload.input);current();

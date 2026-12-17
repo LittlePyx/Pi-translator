@@ -1,4 +1,6 @@
 import type { LexicalLookup, LexicalLookupSense } from '../translation/types';
+import { READING_WORDS } from './reading-words';
+import { ambiguousCase } from './lookup-identity';
 
 export interface OfflineWordHit {
   word: string;
@@ -15,7 +17,7 @@ interface ParsedLexiconEntry {
 /**
  * Pure-local high-frequency academic, STEM, and general English lexicon.
  * Format per line: `headword|ipa|pos:meaning;pos:meaning`
- * Parsed lazily on first lookup (< 1 ms) with zero external network requests.
+ * Parsed lazily on first lookup with zero external network requests.
  */
 const RAW_LEXICON = `
 ablation|/əˈbleɪʃn/|n.:消融；消融实验
@@ -183,6 +185,7 @@ breakthrough|/ˈbreɪkθruː/|n.:突破；重大进展
 brief|/briːf/|adj.:简短的；概要的;n.:摘要
 broad|/brɔːd/|adj.:广泛的；宽阔的
 broadcast|/ˈbrɔːdkɑːst/|v.:广播；张量广播;n.:广播
+browser|/ˈbraʊzə(r)/|n.:浏览器
 budget|/ˈbʌdʒɪt/|n.:预算；计算开销上限
 buffer|/ˈbʌfə(r)/|n.:缓冲区；缓存;v.:缓冲
 build|/bɪld/|v.:构建；建立;n.:构建版本
@@ -262,6 +265,7 @@ color|/ˈkʌlə(r)/|n.:颜色；色彩
 column|/ˈkɒləm/|n.:列；栏
 combination|/ˌkɒmbɪˈneɪʃn/|n.:组合；结合
 combine|/kəmˈbaɪn/|v.:结合；合并
+commit|/kəˈmɪt/|v.:提交；投入;n.:提交记录
 common|/ˈkɒmən/|adj.:常见的；共同的
 communicate|/kəˈmjuːnɪkeɪt/|v.:通信；传达
 communication|/kəˌmjuːnɪˈkeɪʃn/|n.:通信；交流
@@ -277,6 +281,7 @@ compensate|/ˈkɒmpenseɪt/|v.:补偿；抵消
 compete|/kəmˈpiːt/|v.:竞争；比拼
 competitive|/kəmˈpetətɪv/|adj.:有竞争力的；媲美顶尖的
 compile|/kəmˈpaɪl/|v.:编译；汇编
+compiler|/kəmˈpaɪlə(r)/|n.:编译器；编纂者
 complement|/ˈkɒmplɪment/|v.:补充；互补;n.:补集；补充物
 complementary|/ˌkɒmplɪˈmentri/|adj.:互补的
 complete|/kəmˈpliːt/|adj.:完整的；完备的;v.:完成
@@ -363,6 +368,7 @@ contrastive|/kənˈtrɑːstɪv/|adj.:对比的（如对比学习）
 contribute|/kənˈtrɪbjuːt/|v.:贡献；促成
 contribution|/ˌkɒntrɪˈbjuːʃn/|n.:贡献；作用
 control|/kənˈtrəʊl/|v.:控制;n.:控制；对照组
+controller|/kənˈtrəʊlə(r)/|n.:控制器；控制装置
 controversial|/ˌkɒntrəˈvɜːʃl/|adj.:有争议的
 convention|/kənˈvenʃn/|n.:惯例；约定；记号法
 conventional|/kənˈvenʃənl/|adj.:传统的；常规的
@@ -422,6 +428,9 @@ damage|/ˈdæmɪdʒ/|n.:损伤；破坏;v.:损坏
 damping|/ˈdæmpɪŋ/|n.:阻尼；衰减
 data|/ˈdeɪtə/|n.:数据；资料
 dataset|/ˈdeɪtəset/|n.:数据集
+debug|/ˌdiːˈbʌɡ/|v.:调试；排查错误
+debugger|/ˌdiːˈbʌɡə(r)/|n.:调试器
+debugging|/ˌdiːˈbʌɡɪŋ/|n.:调试；排错
 decentralized|/ˌdiːˈsentrəlaɪzd/|adj.:去中心化的；分布式的
 decide|/dɪˈsaɪd/|v.:决定；判定
 decision|/dɪˈsɪʒn/|n.:决策；判定
@@ -493,6 +502,7 @@ determine|/dɪˈtɜːmɪn/|v.:确定；决定；测定
 deterministic|/dɪˌtɜːmɪˈnɪstɪk/|adj.:确定性的
 detrimental|/ˌdetrɪˈmentl/|adj.:有害的；不利的
 develop|/dɪˈveləp/|v.:开发；发展；推导
+developer|/dɪˈveləpə(r)/|n.:开发者；开发人员
 development|/dɪˈveləpmənt/|n.:发展；开发
 deviate|/ˈdiːvieɪt/|v.:偏离；偏差
 deviation|/ˌdiːviˈeɪʃn/|n.:偏差；标准差
@@ -526,6 +536,7 @@ diminish|/dɪˈmɪnɪʃ/|v.:减小；削弱；递减
 direct|/dəˈrekt/|adj.:直接的;v.:引导；指向
 direction|/dəˈrekʃn/|n.:方向；趋势
 directly|/dəˈrektli/|adv.:直接地
+directory|/dəˈrektəri/|n.:目录；名录
 discard|/dɪˈskɑːd/|v.:丢弃；舍弃
 discern|/dɪˈsɜːn/|v.:辨别；识别
 discipline|/ˈdɪsəplɪn/|n.:学科；准则
@@ -1044,6 +1055,7 @@ lead|/liːd/|v.:导致（lead to）；领先
 leakage|/ˈliːkɪdʒ/|n.:泄漏（如数据泄漏）
 learn|/lɜːn/|v.:学习
 learnable|/ˈlɜːnəbl/|adj.:可学习的
+learner|/ˈlɜːnə(r)/|n.:学习者；学习器
 learning|/ˈlɜːnɪŋ/|n.:学习（机器学习）
 least|/liːst/|adj.:最小的（如最小二乘 least squares）
 leave|/liːv/|v.:留作；保持
@@ -1070,6 +1082,7 @@ list|/lɪst/|n.:列表;v.:列出
 literal|/ˈlɪtərəl/|adj.:字面的；直译的
 literature|/ˈlɪtrətʃə(r)/|n.:文献
 load|/ləʊd/|v.:加载；读取;n.:负载
+loader|/ˈləʊdə(r)/|n.:加载器；装载程序
 local|/ˈləʊkl/|adj.:局部的；本地的
 locality|/ləʊˈkæləti/|n.:局部性
 localize|/ˈləʊkəlaɪz/|v.:定位；本地化
@@ -1296,6 +1309,7 @@ padding|/ˈpædɪŋ/|n.:填充（Padding）
 pair|/peə(r)/|n.:对；配对;v.:配对
 pairwise|/ˈpeəwaɪz/|adj.:成对的；两两的
 panel|/ˈpænl/|n.:面板；子图面板
+paper|/ˈpeɪpə(r)/|n.:论文；纸张
 paradigm|/ˈpærədaɪm/|n.:范式
 paragraph|/ˈpærəɡrɑːf/|n.:段落
 parallel|/ˈpærəlel/|adj.:并行的；平行的
@@ -1439,8 +1453,11 @@ processing|/ˈprəʊsesɪŋ/|n.:处理（如信号处理）
 produce|/prəˈdjuːs/|v.:产生；生成
 product|/ˈprɒdʌkt/|n.:乘积（内积/外积）；产物；产品
 profile|/ˈprəʊfaɪl/|n.:配置文件；分布剖面;v.:性能分析
+profiler|/ˈprəʊfaɪlə(r)/|n.:性能分析器
+profiling|/ˈprəʊfaɪlɪŋ/|n.:性能分析；画像分析
 profound|/prəˈfaʊnd/|adj.:深远的；深刻的
 program|/ˈprəʊɡræm/|n.:程序；规划（线性规划）;v.:编程
+programmer|/ˈprəʊɡræmə(r)/|n.:程序员
 progress|/ˈprəʊɡres/|n.:进展；进度;v.:推进
 progressive|/prəˈɡresɪv/|adj.:渐进式的
 prohibit|/prəˈhɪbɪt/|v.:禁止；阻止
@@ -1511,6 +1528,7 @@ ray|/reɪ/|n.:光线；射线
 reach|/riːtʃ/|v.:达到；抵达
 read|/riːd/|v.:读取；阅读
 readability|/ˌriːdəˈbɪləti/|n.:可读性
+reader|/ˈriːdə(r)/|n.:读者；阅读器
 ready|/ˈredi/|adj.:就绪的
 real|/rɪəl/|adj.:真实的；实数的
 real-time|/ˌrɪəl ˈtaɪm/|adj.:实时的
@@ -1606,6 +1624,7 @@ request|/rɪˈkwest/|n.:请求;v.:请求
 require|/rɪˈkwaɪə(r)/|v.:需要；要求
 requirement|/rɪˈkwaɪəmənt/|n.:要求；需求
 research|/rɪˈsɜːtʃ/|n.:研究；科研;v.:研究
+researcher|/rɪˈsɜːtʃə(r)/|n.:研究人员；研究者
 resemble|/rɪˈzembl/|v.:类似于；像
 reserve|/rɪˈzɜːv/|v.:保留；预留
 residual|/rɪˈzɪdʒuəl/|n.:残差;adj.:残差的
@@ -1788,6 +1807,7 @@ sparse|/spɑːs/|adj.:稀疏的
 sparsity|/ˈspɑːsəti/|n.:稀疏性；稀疏度
 spatial|/ˈspeɪʃl/|adj.:空间的
 spatially|/ˈspeɪʃəli/|adv.:在空间上
+speaker|/ˈspiːkə(r)/|n.:说话人；扬声器
 specific|/spəˈsɪfɪk/|adj.:特定的；具体的
 specifically|/spəˈsɪfɪkli/|adv.:具体而言
 specification|/ˌspesɪfɪˈkeɪʃn/|n.:规范；规格说明
@@ -2127,11 +2147,13 @@ window|/ˈwɪndəʊ/|n.:窗口（滑动窗口/上下文窗口）
 witness|/ˈwɪtnəs/|v.:见证；经历
 word|/wɜːd/|n.:词；单词
 work|/wɜːk/|n.:工作；研究著作;v.:有效；工作
+worker|/ˈwɜːkə(r)/|n.:工作者；工作线程
 workflow|/ˈwɜːkfləʊ/|n.:工作流；流程
 workload|/ˈwɜːkləʊd/|n.:工作负载
 worth|/wɜːθ/|adj.:值得的
 wrap|/ræp/|v.:封装；包裹；换行
 write|/raɪt/|v.:写入；撰写
+writer|/ˈraɪtə(r)/|n.:作者；写入器
 yield|/jiːld/|v.:产生；得出（结果）；屈服
 zero-shot|/ˌzɪərəʊ ˈʃɒt/|adj.:零样本的
 zone|/zəʊn/|n.:区域；带
@@ -2139,11 +2161,17 @@ zoom|/zuːm/|v.:缩放;n.:缩放
 `;
 
 const IRREGULAR_LEMMAS: Readonly<Record<string, string>> = {
+  am: 'be', is: 'be', are: 'be', was: 'be', were: 'be', been: 'be', being: 'be',
+  began: 'begin', begun: 'begin', brought: 'bring', broke: 'break', broken: 'break',
+  bought: 'buy', came: 'come', caught: 'catch', does: 'do', ate: 'eat', eaten: 'eat',
+  feet: 'foot', felt: 'feel', forgot: 'forget', forgotten: 'forget',
+  got: 'get', gotten: 'get', heard: 'hear', lay: 'lie', men: 'man', mice: 'mouse',
+  nuclei: 'nucleus', sat: 'sit', slept: 'sleep', sold: 'sell', women: 'woman', won: 'win',
+  appendices: 'appendix', bacteria: 'bacterium',
   analyses: 'analysis',
   axes: 'axis',
   bases: 'basis',
-  better: 'good',
-  best: 'good',
+  flew: 'fly', flown: 'fly',
   built: 'build',
   children: 'child',
   chose: 'choose',
@@ -2178,7 +2206,8 @@ const IRREGULAR_LEMMAS: Readonly<Record<string, string>> = {
   left: 'leave',
   lemmata: 'lemma',
   loci: 'locus',
-  lost: 'loss',
+  learnt: 'learn',
+  lost: 'lose',
   made: 'make',
   matrices: 'matrix',
   meant: 'mean',
@@ -2219,13 +2248,16 @@ const IRREGULAR_LEMMAS: Readonly<Record<string, string>> = {
   understood: 'understand',
   vertices: 'vertex',
   went: 'go',
-  worse: 'bad',
-  worst: 'bad',
   written: 'write',
   wrote: 'write',
 };
 
 const SPELLING_ALIASES: Readonly<Record<string, string>> = {
+  amortise: 'amortize',
+  amortised: 'amortized',
+  unlabelled: 'unlabeled',
+  realisation: 'realization',
+  personalised: 'personalized',
   analyse: 'analyze',
   artefact: 'artifact',
   behaviour: 'behavior',
@@ -2291,7 +2323,10 @@ let s2tMapCache: Map<string, string> | undefined;
 function getSimplifiedToTraditionalMap(): Map<string, string> {
   if (s2tMapCache) return s2tMapCache;
   const map = new Map<string, string>();
-  const chars = [...S2T_PAIRS];
+  const chars = [...S2T_PAIRS,
+    ...'访訪纳納汇匯虽雖许許观觀诉訴档檔论論术術担擔条條机機据據鉴鑑规規网網络絡碍礙础礎见見绑綁约約拦攔简簡浏瀏览覽绕繞画畫畴疇绘繪电電称稱码碼时時溃潰栏欄记記紧緊补補竞競杂雜损損盖蓋虑慮洁潔轭軛续續巩鞏掺摻献獻议議换換觉覺环環节節诊診胀脹纲綱讨討纠糾缠纏视視弥彌独獨馏餾炼煉缘緣师師庞龐蕴蘊练練匀勻业業极極倾傾爱愛滤濾灵靈涨漲满滿来來沟溝给給栅柵状狀穷窮诠詮绍紹签簽滞滯潜潛杆桿浅淺温溫众眾监監挂掛朴樸笔筆挡擋织織荡蕩纸紙暂暫罚罰渗滲摄攝辞辭纯純拥擁践踐缀綴绪緒荐薦绝絕韧韌订訂筛篩脚腳横橫栈棧撑撐纹紋热熱脉脈树樹触觸万萬纵縱摊攤气氣讯訊灾災挥揮讲講艺藝蓝藍胆膽桥橋携攜赶趕纪紀浓濃济濟绿綠氢氫盘盤脑腦让讓欢歡矿礦没沒脱脫旧舊职職红紅滚滾壳殼税稅胜勝',
+    ...'系系制制周周里里干干表表',
+  ];
   for (let index = 0; index + 1 < chars.length; index += 2) {
     map.set(chars[index]!, chars[index + 1]!);
   }
@@ -2304,7 +2339,7 @@ let parsedLexiconCache: Map<string, ParsedLexiconEntry> | undefined;
 function getLexicon(): Map<string, ParsedLexiconEntry> {
   if (parsedLexiconCache) return parsedLexiconCache;
   const map = new Map<string, ParsedLexiconEntry>();
-  for (const rawLine of RAW_LEXICON.split('\n')) {
+  for (const rawLine of (RAW_LEXICON + READING_WORDS).split('\n')) {
     const line = rawLine.trim();
     if (!line) continue;
     const [rawWord, pronunciation = '', rawSenses = ''] = line.split('|');
@@ -2323,7 +2358,7 @@ function getLexicon(): Map<string, ParsedLexiconEntry> {
         });
       }
     }
-    if (senses.length) {
+    if (senses.length && !map.has(headword)) {
       map.set(headword, { pronunciation: pronunciation.trim(), senses });
     }
   }
@@ -2331,7 +2366,7 @@ function getLexicon(): Map<string, ParsedLexiconEntry> {
   return map;
 }
 
-function toTraditionalGloss(text: string): string {
+export function toTraditionalGloss(text: string): string {
   const s2t = getSimplifiedToTraditionalMap();
   let converted = '';
   for (const char of text) {
@@ -2341,7 +2376,20 @@ function toTraditionalGloss(text: string): string {
     .replaceAll('複興', '復興')
     .replaceAll('複原', '復原')
     .replaceAll('複現', '復現')
-    .replaceAll('恢複', '恢復');
+    .replaceAll('恢複', '恢復')
+    .replaceAll('回複', '回覆')
+    .replaceAll('修複', '修復')
+    .replace(/(複|繪|定)制/gu, '$1製')
+    .replace(/制(?=[備造作圖])/gu, '製')
+    .replace(/(關|聯)系/gu, '$1係')
+    .replaceAll('詞匯', '詞彙')
+    .replaceAll('主干', '主幹')
+    .replaceAll('詞干', '詞幹')
+    .replaceAll('干淨', '乾淨')
+    .replace(/([這那哪])里/gu, '$1裡')
+    .replaceAll('周末', '週末')
+    .replaceAll('準許', '准許')
+    .replaceAll('批準', '批准');
 }
 
 function normalizeCandidateWord(rawText: string): string | undefined {
@@ -2373,13 +2421,7 @@ function lookupDirectOrAlias(
   return undefined;
 }
 
-export function resolveEnglishLemma(
-  normalizedLower: string,
-): { lemma: string; entry: ParsedLexiconEntry } | undefined {
-  const lexicon = getLexicon();
-  const immediate = lookupDirectOrAlias(lexicon, normalizedLower);
-  if (immediate) return immediate;
-
+function inflectionCandidates(normalizedLower: string): string[] {
   const candidates: string[] = [];
   const push = (stem: string) => {
     if (stem.length >= 2 && !candidates.includes(stem)) candidates.push(stem);
@@ -2404,6 +2446,7 @@ export function resolveEnglishLemma(
   }
   if (normalizedLower.endsWith('ed') && normalizedLower.length > 3) {
     const stem = normalizedLower.slice(0, -2);
+    if (stem.endsWith('ick')) push(stem.slice(0,-1));
     push(stem);
     push(`${stem}e`);
     if (stem.length >= 3 && stem.at(-1) === stem.at(-2)) {
@@ -2412,6 +2455,7 @@ export function resolveEnglishLemma(
   }
   if (normalizedLower.endsWith('ing') && normalizedLower.length > 4) {
     const stem = normalizedLower.slice(0, -3);
+    if (stem.endsWith('ick')) push(stem.slice(0,-1));
     push(stem);
     push(`${stem}e`);
     if (stem.length >= 3 && stem.at(-1) === stem.at(-2)) {
@@ -2457,10 +2501,82 @@ export function resolveEnglishLemma(
       push(`${normalizedLower.slice(0, -1)}e`);
     }
   }
+  return candidates;
+}
 
+// Reverse stemming alone accepts arbitrary spellings such as "gooder",
+// "taskes", "useing" or "readed". Verify the surface form before borrowing
+// a headword. Exact spelling, including irregular and UK forms, still wins.
+const GRADABLE = new Set((
+  'able big bold brief bright broad cheap clean clear close coarse cold common costly dark deep dense early easy empty ' +
+  'fast fine fit free full great greedy hard heavy high hot large late leaky light likely long loud low mild narrow near ' +
+  'new nice noisy old plain poor quick quiet rare rich rough safe scarce sharp short simple slow small smooth soft solid ' +
+  'sparse stable steady strict strong subtle tall thick thin tight tiny true warm weak wide young'
+).split(' '));
+const IRREGULAR_PAST = new Set((
+  'arise be begin break bring build buy catch choose come cut do draw drive eat fall feel find fly forget get give go grow ' +
+  'have hear hold keep know lead leave let lose make mean meet offset pay put read reset rise run say see seek sell send set sit sleep ' +
+  'speak spend split stand strike take teach tell think throw understand win write'
+).split(' '));
+const DOUBLE_FINAL = new Set((
+  'admit begin blur clip commit control crop debug defer drag drop embed emit equip excel fit forget format get hit incur ' +
+  'infer input lag let log map occur offset omit output overfit overlap pad permit plan plot prefer put refer regret reset ' +
+  'run scan set shop sit skip span split stem step stop strip submit sum swap tag transfer transmit trim win wrap'
+).split(' '));
+
+function validInflection(surface: string, stem: string): boolean {
+  const y = /[^aeiou]y$/u.test(stem);
+  if (surface.endsWith('s')) {
+    if (/^(?:child|woman|man|mouse|person|foot|tooth|goose|ox|analysis|axis|basis|hypothesis|thesis|criterion|phenomenon)$/u.test(stem)) return false;
+    if (/^(?:life|wife|knife|leaf|half|wolf|shelf|self)$/u.test(stem)) return surface === stem.replace(/fe?$/u,'ves');
+    if (y) return surface === stem.slice(0,-1)+'ies';
+    return surface === stem + (/(?:[sxz]|[cs]h|^echo|^go|^do)$/u.test(stem) ? 'es' : 's');
+  }
+  // An adverb can reverse the sense of the adjective (hard vs. hardly).
+  // Keep the legacy candidates for display-only checks on old saved entries,
+  // but only an explicit headword or spelling alias may supply its meaning.
+  if (surface.endsWith('ly')) return false;
+  if (/(?:er|est)$/u.test(surface)) {
+    if (!GRADABLE.has(stem)) return false;
+    const root = y ? stem.slice(0,-1)+'i' : /^(?:big|fit|hot|thin)$/u.test(stem) ? stem + stem.at(-1) : stem.replace(/e$/u,'');
+    return surface === root + (surface.endsWith('er') ? 'er' : 'est');
+  }
+  const past = surface.endsWith('ed');
+  if (past && IRREGULAR_PAST.has(stem)) return false;
+  if (past && y) return surface === stem.slice(0,-1)+'ied';
+  if (!past && stem.endsWith('ie')) return surface === stem.slice(0,-2)+'ying';
+  const suffix = past ? 'ed' : 'ing';
+  if (stem.endsWith('e') && (past || !/(?:ee|ye|oe)$/u.test(stem))) return surface === stem.slice(0,-1)+suffix;
+  if (stem.endsWith('ic')) return surface === stem+'k'+suffix;
+  if (DOUBLE_FINAL.has(stem)) return surface === stem+stem.at(-1)+suffix;
+  return surface === stem+suffix ||
+    (/^(?:cancel|label|model|travel|focus|signal|program|benefit)$/u.test(stem) &&
+      surface === stem+stem.at(-1)+suffix);
+}
+
+export function resolveEnglishLemma(
+  normalizedLower: string,
+): { lemma: string; entry: ParsedLexiconEntry } | undefined {
+  const lexicon = getLexicon();
+  const immediate = lookupDirectOrAlias(lexicon, normalizedLower);
+  if (immediate) return immediate;
+
+  const candidates = inflectionCandidates(normalizedLower);
+  // Only borrow senses that can form this inflection. In particular, an
+  // unknown agent noun ending in -er is not a comparative of a verb.
+  const allowed = /(?:er|est)$/u.test(normalizedLower)
+    ? ['adj.']
+    : /(?:ed|ing)$/u.test(normalizedLower)
+      ? ['v.']
+      : ['n.', 'v.'];
   for (const candidate of candidates) {
+    // Don't form a second inflection from an already irregular stem (e.g. "wents").
+    if (Object.hasOwn(IRREGULAR_LEMMAS, candidate) && !lexicon.has(candidate)) continue;
+    if (!validInflection(normalizedLower, candidate)) continue;
     const hit = lookupDirectOrAlias(lexicon, candidate);
-    if (hit) return hit;
+    if (!hit) continue;
+    const senses = hit.entry.senses.filter((sense) => allowed.includes(sense.partOfSpeech ?? ''));
+    if (senses.length) return { lemma: hit.lemma, entry: { ...hit.entry, senses } };
   }
   return undefined;
 }
@@ -2484,13 +2600,15 @@ export function lookupOfflineWord(
   if (!cleanWord) return undefined;
 
   const lower = cleanWord.toLowerCase();
+  // All-caps initialisms can coincide with frequent English function words.
+  if (cleanWord === cleanWord.toUpperCase() && ambiguousCase(lower)) return;
   const resolved = resolveEnglishLemma(lower);
   if (!resolved) return undefined;
 
   const traditional = targetLanguage === 'zh-TW';
   const senses = resolved.entry.senses.map((sense) => ({
     meaning: traditional ? toTraditionalGloss(sense.meaning) : sense.meaning,
-    ...(sense.partOfSpeech ? { partOfSpeech: sense.partOfSpeech } : {}),
+    ...(lower === resolved.lemma && sense.partOfSpeech ? { partOfSpeech: sense.partOfSpeech } : {}),
   }));
   const primarySense = senses[0]!;
   const primaryParts = primarySense.meaning.split('；').map((part) => part.trim()).filter(Boolean);
@@ -2504,13 +2622,47 @@ export function lookupOfflineWord(
     lemma: resolved.lemma,
     primaryMeaning,
     lexicalLookup: {
-      ...(resolved.entry.pronunciation ? { pronunciation: resolved.entry.pronunciation } : {}),
+      ...(lower === resolved.lemma && resolved.entry.pronunciation
+        ? { pronunciation: resolved.entry.pronunciation }
+        : {}),
       ...(distinctPartsOfSpeech.length === 1 && distinctPartsOfSpeech[0]
         ? { partOfSpeech: distinctPartsOfSpeech[0] }
         : {}),
       senses,
     },
   };
+}
+
+/** Prior releases saved a stem's pronunciation as if it belonged to the selected
+ * spelling. Recognise that precise combination only for display and suggestions.
+ * Saved text and user edits remain authoritative, including in exports. */
+export function savedLookupReference(entry: {
+  word: string;
+  meaning: string;
+  targetLanguage?: string | undefined;
+  partOfSpeech?: string | undefined;
+  pronunciation?: string | undefined;
+}): { lemma: string; exactMeaning?: string } | undefined {
+  const word = normalizeCandidateWord(entry.word)?.toLowerCase();
+  if (!word) return;
+  const language = entry.targetLanguage ?? 'zh-CN';
+  const current = lookupOfflineWord(word, language);
+  if (current?.primaryMeaning === entry.meaning) {
+    if (current.lemma !== word && (!entry.pronunciation ||
+        entry.pronunciation === lookupOfflineWord(current.lemma, language)?.lexicalLookup.pronunciation)) {
+      return {lemma: current.lemma};
+    }
+    return;
+  }
+  if (!entry.pronunciation) return;
+  for (const candidate of inflectionCandidates(word)) {
+    const old = lookupOfflineWord(candidate, language);
+    if (old?.lemma === candidate && old.primaryMeaning === entry.meaning &&
+        old.lexicalLookup.pronunciation === entry.pronunciation &&
+        old.lexicalLookup.partOfSpeech === entry.partOfSpeech) {
+      return {lemma: candidate, ...(current?.lemma === word ? {exactMeaning:current.primaryMeaning} : {})};
+    }
+  }
 }
 
 export function formatOfflineWordPreview(hit: OfflineWordHit): string {
@@ -2527,6 +2679,17 @@ export function formatOfflineWordPreview(hit: OfflineWordHit): string {
   return parts.join('  ');
 }
 
+function lexicalPart(value: string | undefined): string {
+  const tag = value?.toLowerCase().trim().replace(/\.$/u, '') ?? '';
+  switch (tag) {
+    case 'noun': case '名词': case '名詞': return 'n';
+    case 'verb': case 'vi': case 'vt': case '动词': case '動詞': return 'v';
+    case 'adjective': case '形容词': case '形容詞': return 'adj';
+    case 'adverb': case '副词': case '副詞': return 'adv';
+    default: return tag;
+  }
+}
+
 export function mergeOfflineLexicalLookup(
   providerLookup: LexicalLookup | undefined,
   offlineLookup: LexicalLookup,
@@ -2538,10 +2701,15 @@ export function mergeOfflineLexicalLookup(
       senses: offlineLookup.senses.slice(0, 3),
     };
   }
+  const contextPart = lexicalPart(providerLookup.partOfSpeech || providerLookup.senses[0]?.partOfSpeech);
+  const senses = contextPart
+    ? offlineLookup.senses.filter((sense) => lexicalPart(sense.partOfSpeech || offlineLookup.partOfSpeech) === contextPart)
+    : offlineLookup.senses;
+  if (!senses.length) return providerLookup;
   const pronunciation = providerLookup.pronunciation || offlineLookup.pronunciation;
   const partOfSpeech = providerLookup.partOfSpeech || offlineLookup.partOfSpeech;
   const combinedSenses: LexicalLookupSense[] = [...providerLookup.senses];
-  for (const offlineSense of offlineLookup.senses) {
+  for (const offlineSense of senses) {
     if (combinedSenses.length >= 3) break;
     const normalizedOffline = offlineSense.meaning.trim().toLowerCase();
     const duplicate = combinedSenses.some(

@@ -115,7 +115,10 @@ function isGlossaryEntry(value: unknown): value is GlossaryEntry {
 
 export async function getSettings(): Promise<ExtensionSettings> {
   const stored = await browser.storage.local.get(SETTINGS_KEY);
-  const value = stored[SETTINGS_KEY];
+  return settingsFromStorage(stored[SETTINGS_KEY]);
+}
+
+export function settingsFromStorage(value: unknown): ExtensionSettings {
   if (!isSettings(value)) {
     return { ...DEFAULT_SETTINGS };
   }
@@ -208,6 +211,14 @@ async function commitSettings(
   const invalidatesTranslationState =
     translationBehaviorFingerprint(previous[SETTINGS_KEY]) !==
     translationBehaviorFingerprint(storedSettings);
+  const revisionId = await storeSettingsWithRevision(storedSettings, invalidatesTranslationState);
+  return { settings: storedSettings, revisionId };
+}
+
+async function storeSettingsWithRevision(
+  storedSettings: Partial<ExtensionSettings>,
+  invalidatesTranslationState: boolean,
+): Promise<string> {
   const revision = {
     id: crypto.randomUUID(),
     committedAt: Date.now(),
@@ -217,7 +228,7 @@ async function commitSettings(
     [SETTINGS_KEY]: storedSettings,
     [CONFIGURATION_REVISION_STORAGE_KEY]: revision,
   });
-  return { settings: storedSettings, revisionId: revision.id };
+  return revision.id;
 }
 
 async function storeSettingsWithoutRevision(settings: ExtensionSettings): Promise<ExtensionSettings> {
@@ -257,6 +268,28 @@ export async function mutateSettings<Value>(
       value: update.value,
       revisionId: committed.revisionId,
     };
+  });
+}
+
+/**
+ * An explicit image request already succeeded on the active text profile.
+ * Recording exactly that route must not cancel other requests or clear their
+ * checkpoints. A concurrent settings edit always wins over this maintenance.
+ */
+export function rememberSuccessfulVisionProfile(used: ExtensionSettings): Promise<void> {
+  return runSettingsWrite(async () => {
+    const profile = used.apiProfiles.find(item => item.id === used.activeApiProfileId);
+    if (used.visionApiProfileId || !profile?.model.trim()) return;
+    const stored = (await browser.storage.local.get(SETTINGS_KEY))[SETTINGS_KEY];
+    if (!isSettings(stored) || stored.visionApiProfileId) return;
+    const current = settingsFromStorage(stored);
+    if (translationBehaviorFingerprint(current) !== translationBehaviorFingerprint(used)) return;
+    // A non-default unbound model can be a pending choice in an older profile.
+    if (current.visionModel && current.visionModel !== DEFAULT_SETTINGS.visionModel &&
+        current.visionModel !== profile.model.trim()) return;
+    await storeSettingsWithRevision({
+      ...stored, visionApiProfileId: profile.id, visionModel: profile.model.trim(),
+    }, false);
   });
 }
 

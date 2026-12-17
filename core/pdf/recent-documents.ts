@@ -19,10 +19,12 @@ export function recentPdfDocuments(value:unknown):RecentPdfDocumentMap{
   return result;
 }
 /** Only the bounded recent-title list rolls over; translations, notes and their sources are never removed. */
-export function updatedRecentPdfDocuments(value:unknown,id:string,next:RecentPdfDocument):RecentPdfDocumentMap{
+export function updatedRecentPdfDocuments(
+  value:unknown, id:string, next:RecentPdfDocument, fallbackTitle = false,
+):RecentPdfDocumentMap{
   const result=recentPdfDocuments(value);
   if(!/^[a-f0-9]{32}$/u.test(id)||!validRecentPdfDocument(next))throw new Error('最近阅读记录格式无效，原记录未改变。');
   const old=result[id];if(old&&old.updatedAt>next.updatedAt)return result;
-  result[id]={...old,...next};
+  result[id] = old && fallbackTitle ? {...old, updatedAt:next.updatedAt} : {...old, ...next};
   return Object.fromEntries(Object.entries(result).sort((a,b)=>b[1].updatedAt-a[1].updatedAt||a[0].localeCompare(b[0])).slice(0,30));
 }

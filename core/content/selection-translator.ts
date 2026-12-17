@@ -1,7 +1,9 @@
 import {hasReadingDraft,readingPageUrl,type ReadingSummaryReturn} from './reading-navigation';
 import {openExistingNote} from '../../ui/existing-note';
 import {excerptSourceHref} from '../translation/library-search';
-import {isRuntimeMessage} from '../messaging/messages';
+import {safeWordSourceUrl, type SaveVocabularyInput} from '../dictionary/vocabulary-repository';
+import {pdfReadingStateId} from '../pdf/reading-state';
+import {isRuntimeMessage, SIDEBAR_EDIT_PORT} from '../messaging/messages';
 import type {
   BilingualPageExportResponse,
   PublicSettings,
@@ -33,6 +35,7 @@ import { isPassiveSelectionInTargetLanguage, shouldSuppressPassiveSelectionTrans
 import type { SelectionSnapshot, ViewportRect } from '../selection/types';
 import { isSupportedTargetLanguage } from '../language/supported-target-languages';
 import { normalizePdfSelectionText } from '../pdf/text-normalizer';
+import { isOverleafChineseDraftSelection } from '../translation/overleaf-academic-writing';
 import { shouldUseVisionForPdfFormula } from '../translation/formula-detection';
 import type { SidebarSide } from '../settings/schema';
 import {
@@ -56,6 +59,7 @@ import {
   buildTranslationMarkerMarkdown,
   createSegmentTranslationMarkerAnchor,
   markerTextStillMatches,
+  rangeFromTextQuote,
   persistedPdfMarkerKey,
   persistablePdfMarkerAnchor,
   persistPdfTranslationMarker,
@@ -68,6 +72,7 @@ import {
   type TranslationMarkerLocationState,
   type TranslationMarkerSummary,
 } from './session-translation-markers';
+import { vocabularyContext } from './vocabulary-context';
 import {
   TranslationOverlay,
   type OverlayRetryTarget,
@@ -82,7 +87,10 @@ import {
   type WebRegionSelectionSeed,
 } from './web-region-selection';
 import {pageCitationMetadata,type CitationMetadata} from './citation-metadata';
-import { createBilingualPageTranslator } from './bilingual-page-translator';
+import type {
+  BilingualPageTranslator,
+  BilingualPageTranslatorOptions,
+} from './bilingual-page-translator';
 
 interface ContentScriptRuntimeContext {
   onInvalidated(callback: () => void): unknown;
@@ -91,11 +99,15 @@ interface ContentScriptRuntimeContext {
 type TranslationSurface = 'overleaf' | 'general' | 'pdf';
 
 interface SelectionTranslatorOptions {
+  createBilingualPageTranslator?: (
+    options: BilingualPageTranslatorOptions,
+  ) => BilingualPageTranslator;
   pageUrl?: () => string;
   sourceLabel?: () => string | undefined;
   citationMetadata?: () => CitationMetadata;
   documentId?: () => string | undefined;
   glossaryDocumentId?: () => string | undefined;
+  pdfFingerprint?: () => string | undefined;
   allowSitePause?: boolean;
   viewportInsets?: ViewportInsetsProvider;
   onSidebarLayoutChange?: (layout: SelectionTranslatorSidebarLayout) => void;
@@ -156,6 +168,10 @@ export interface PdfRegionTextTranslationCapture {
 type TextTranslationMetadata = {
   sourceLabel?: string;
   sourceLocation?: PdfSourceLocation;
+  targetLanguageOverride?: string;
+  sourceLanguageOverride?: string;
+  styleOverride?: PublicSettings['style'];
+  contentModeOverride?: PublicSettings['contentMode'];
   /** In-memory only; allows an explicitly selected webpage region to be adjusted. */
   webRegionSelection?: WebRegionSelectionSeed;
   clientPerformance?: { captureMs?: number; queueMs?: number };
@@ -308,8 +324,11 @@ async function startSelectionTranslatorInstance(
   let refreshTimer: ReturnType<typeof setTimeout> | undefined;
   let autoTranslateTimer: ReturnType<typeof setTimeout> | undefined;
   let lastAutoSelectionHash: string | undefined;
+  let selectionDuringEdit: string | undefined;
+  const sidebarEditPorts = new Set<ReturnType<typeof browser.runtime.connect>>();
   let dismissedPassiveSelectionHash: string | undefined;
   let browserSidebarActive = false;
+  let browserSidebarPage: string | undefined;
   let continuousTranslationPaused = false;
   let readingAnnotationMode = false;
   let annotationModeRevision = 0;
@@ -334,35 +353,52 @@ async function startSelectionTranslatorInstance(
       // Reconnect on the next selection after an extension worker restart.
     }
   }
-  const bilingualPageTranslator = surface === 'general'
-    ? createBilingualPageTranslator({
-        pageUrl: () => options.pageUrl?.() ?? location.href,
-        requestConfig: () => ({
-          sourceLanguage: settings.sourceLanguage,
-          style: temporaryStyle,
-          contentMode: settings.contentMode,
-        }),
-        preferredTargetLanguage: () => isSupportedTargetLanguage(temporaryTargetLanguage)
-          ? temporaryTargetLanguage
-          : 'zh-CN',
-        launcherEnabled: () => settings.generalPageMode !== 'off',
-        launcherSuppressed: () => browserSidebarActive,
-        onRecognizeVisualFormula: (rect) => startWebRegionSelection({ rect, mode: 'image' }),
-        onStateChange: (state) => {
-          void browser.runtime.sendMessage({
-            type: 'BILINGUAL_PAGE_STATE_UPDATED',
-            payload: { state },
-          } satisfies RuntimeMessage).catch(() => undefined);
-        },
-      })
-    : undefined;
-  const paragraphClick=(event:MouseEvent)=>{
-    const modifier=settings.paragraphShortcut;if(!bilingualPageTranslator||!modifier||modifier==='off'||event.ctrlKey||event.metaKey||event.button!==0||event.altKey!==(modifier==='alt')||event.shiftKey!==(modifier==='shift')||getSelection()?.toString())return;
-    const target=event.target instanceof Element?event.target:null;if(!target||target.closest('a,button,input,textarea,select,label,summary,audio,video,[contenteditable],pre,code,dialog,[role=button],[role=link],[role=textbox],[role=checkbox],[role=radio],[role=switch],[role=combobox],[role=slider]'))return;
-    const paragraph=target.closest<HTMLElement>('p,blockquote,li,figcaption');if(!paragraph)return;event.preventDefault();event.stopPropagation();
-    void bilingualPageTranslator.translateParagraph(paragraph,isSupportedTargetLanguage(temporaryTargetLanguage)?temporaryTargetLanguage:'zh-CN');
+  const bilingualPageTranslator =
+    surface === 'general' && options.createBilingualPageTranslator
+      ? options.createBilingualPageTranslator({
+          pageUrl: () => options.pageUrl?.() ?? location.href,
+          requestConfig: () => ({
+            sourceLanguage: settings.sourceLanguage,
+            style: temporaryStyle,
+            contentMode: settings.contentMode,
+          }),
+          preferredTargetLanguage: () => isSupportedTargetLanguage(temporaryTargetLanguage)
+            ? temporaryTargetLanguage
+            : 'zh-CN',
+          launcherEnabled: () => settings.generalPageMode !== 'off',
+          launcherSuppressed: () => browserSidebarActive,
+          onRecognizeVisualFormula: (rect) => startWebRegionSelection({ rect, mode: 'image' }),
+          onStateChange: (state) => {
+            void browser.runtime.sendMessage({
+              type: 'BILINGUAL_PAGE_STATE_UPDATED',
+              payload: { state },
+            } satisfies RuntimeMessage).catch(() => undefined);
+          },
+        })
+      : undefined;
+  const paragraphClick = (event: MouseEvent) => {
+    const modifier = settings.paragraphShortcut;
+    if (!bilingualPageTranslator || !modifier || modifier === 'off' || event.ctrlKey || event.metaKey ||
+        event.button !== 0 || event.altKey !== (modifier === 'alt') || event.shiftKey !== (modifier === 'shift') ||
+        (event.type === 'mousedown' && !event.shiftKey) || getSelection()?.toString()) return;
+    const target = event.target instanceof Element ? event.target : null;
+    if (!target || target.closest('a,button,input,textarea,select,label,summary,audio,video,[contenteditable],pre,code,dialog,[role=button],[role=link],[role=textbox],[role=checkbox],[role=radio],[role=switch],[role=combobox],[role=slider]')) return;
+    const paragraph = target.closest<HTMLElement>('[data-pi-bilingual-translation]') ??
+      target.closest<HTMLElement>('p,blockquote,li,figcaption,dd,h1,h2,h3,h4,div[role="paragraph"]');
+    if (!paragraph) return;
+    // Shift-mousedown would extend a collapsed caret to the translation before
+    // click arrives. Existing ranges and interactive elements keep native behavior.
+    event.preventDefault();
+    if (event.type === 'mousedown') return;
+    event.stopPropagation();
+    void bilingualPageTranslator.translateParagraph(
+      paragraph, isSupportedTargetLanguage(temporaryTargetLanguage) ? temporaryTargetLanguage : 'zh-CN',
+    );
   };
-  document.addEventListener('click',paragraphClick,true);
+  if (bilingualPageTranslator) {
+    document.addEventListener('mousedown', paragraphClick, true);
+    document.addEventListener('click', paragraphClick, true);
+  }
   const markerAnchors = new Map<string, TranslationMarkerAnchor>();
   const segmentMarkerAnchors = new Map<string, TranslationMarkerAnchor>();
   let pendingSelectionMarkerRequestId: string | undefined;
@@ -394,6 +430,29 @@ async function startSelectionTranslatorInstance(
     let tail=saved;for(let index=1;tail.previous;index++){if(index>=20){delete tail.previous;break}tail=tail.previous}
     summaryReturn?.onCancel(()=>{delete saved.summaryReturn;if(webReadingReturn===saved)showWebReadingReturn()});
     showWebReadingReturn();
+  }
+  // A reused tab does not get the browser's normal text-fragment navigation.
+  // Resolve a unique quote without changing the user's selection or editing the page text.
+  function revealReadingQuote(directive:string):boolean{
+    const parts=/^(?:([^,]*)-,)?([^,]+)(?:,-([^,]*))?$/u.exec(directive);
+    if(!parts||!document.body)return false;
+    try{
+      const range=rangeFromTextQuote(document.body,decodeURIComponent(parts[2]!),decodeURIComponent(parts[1]??''),decodeURIComponent(parts[3]??''));
+      const target=range?.startContainer.parentElement;
+      if(!range||!target||target.closest('textarea,input,[contenteditable="true"],script,style')||!range.getClientRects().length)return false;
+      rememberWebReadingPosition(target);
+      target.scrollIntoView({block:'center',behavior:'instant'});
+      if(typeof Highlight!=='undefined' && CSS.highlights){
+        const mark=new Highlight(range), style=document.createElement('style');
+        style.textContent='::highlight(pi-reading-quote){background-color:rgba(244,185,66,.42)}';
+        document.head.append(style);CSS.highlights.set('pi-reading-quote',mark);
+        window.setTimeout(()=>{
+          if(CSS.highlights.get('pi-reading-quote')===mark)CSS.highlights.delete('pi-reading-quote');
+          style.remove();
+        },5000);
+      }
+      return true;
+    }catch{return false}
   }
   const webReadingRouteChanged=()=>{if(webReadingReturn?.url!==readingPageUrl(options.pageUrl?.()??location.href))clearWebReadingReturn()};
   if(surface!=='pdf'){window.addEventListener('popstate',webReadingRouteChanged);window.addEventListener('hashchange',webReadingRouteChanged)}
@@ -658,6 +717,7 @@ async function startSelectionTranslatorInstance(
           },
         }
       : {}),
+    onVocabularySource: vocabularySourceForResult,
     canMarkSource: (result: TranslateResult, segment?: TranslationSegment) => Boolean(
       markerAnchorForTarget(result, segment),
     ),
@@ -728,9 +788,9 @@ async function startSelectionTranslatorInstance(
       type: 'UPSERT_DOCUMENT_TERM',
       payload: { ...currentDocumentLocator(), term },
     }),
-    onRemoveDocumentTerm: (termId) => documentMemoryRequest({
+    onRemoveDocumentTerm: (termId,expectedVersion) => documentMemoryRequest({
       type: 'REMOVE_DOCUMENT_TERM',
-      payload: { ...currentDocumentLocator(), termId },
+      payload: { ...currentDocumentLocator(), termId, expectedVersion },
     }),
     onDismissDocumentTermCandidate: (candidateId) => documentMemoryRequest({
       type: 'DISMISS_DOCUMENT_TERM_CANDIDATE',
@@ -795,6 +855,8 @@ async function startSelectionTranslatorInstance(
               },
             } satisfies RuntimeMessage) as RuntimeResponse<{ opened: true }>;
             if (!response.ok) throw new Error(response.error.message);
+            if (overlay.hasActiveDraft()) return;
+            browserSidebarPage = readingPageUrl(pageUrl);
             browserSidebarActive = true;
             overlay.deactivateSidebar();
             lastAutoSelectionHash = activeSelection?.selectionHash;
@@ -825,6 +887,8 @@ async function startSelectionTranslatorInstance(
     onSidebarChange: (active) => {
       options.onSidebarActiveChange?.(active);
       if (active) {
+        browserSidebarActive = false;
+        browserSidebarPage = undefined;
         lastAutoSelectionHash = activeSelection?.selectionHash;
         scheduleRefresh();
         return;
@@ -845,6 +909,16 @@ async function startSelectionTranslatorInstance(
       bilingualPageTranslator?.refreshLayout();
     },
     onSurfaceLayoutChange: () => bilingualPageTranslator?.refreshLayout(),
+    ...(bilingualPageTranslator ? { paragraphInspection: (result: TranslateResult) => {
+      const task = bilingualPageTranslator.state();
+      if ((!task.translated && !task.reviewCount) || result.sourceKind !== 'text') return;
+      const anchor = markerAnchorForTarget(result);
+      if (anchor?.kind !== 'dom-range') return;
+      const node = anchor.range.commonAncestorContainer;
+      const element = node instanceof HTMLElement ? node : node.parentElement;
+      if (!element?.isConnected || !element.closest('p,li,blockquote,figcaption,dd,h1,h2,h3,h4,div[role="paragraph"],[data-pi-bilingual-translation]')) return;
+      return () => void bilingualPageTranslator.control('inspect-paragraph',element);
+    } } : {}),
     onPreferencesChange: (preferences) => {
       if (temporaryTargetLanguage !== preferences.targetLanguage) hasTemporaryTargetLanguage = true;
       if (temporaryStyle !== preferences.style) hasTemporaryStyle = true;
@@ -1021,6 +1095,33 @@ async function startSelectionTranslatorInstance(
       prefix: persisted.prefix,
       suffix: persisted.suffix,
     };
+  }
+
+  async function vocabularySourceForResult(result: TranslateResult): Promise<Partial<SaveVocabularyInput>> {
+    const content = markerContentForTarget(result);
+    const sourceUrl = safeWordSourceUrl(content.sourceUrl);
+    const source: Partial<SaveVocabularyInput> = {
+      sourceTitle:content.sourceTitle.slice(0,200),sourceUrl,
+      ...(result.documentId ? {documentId:result.documentId} : {}),
+    };
+    const anchor = stablePdfMarkerAnchor(markerAnchorForTarget(result));
+    if (!anchor) return source;
+    if (anchor.kind !== 'pdf-region') {
+      const sentence=vocabularyContext(anchor);
+      if (sentence!==result.originalText.trim()) source.contextSentence=sentence;
+    }
+    if (surface==='pdf') {
+      const fingerprint=options.pdfFingerprint?.();
+      const persisted = persistablePdfMarkerAnchor(anchor);
+      if (fingerprint && persisted) {
+        const readingId=await pdfReadingStateId(`pdf-content:${fingerprint}`);
+        if(fingerprint!==options.pdfFingerprint?.())throw new Error('文档已切换，请重新划词。');
+        source.origin={kind:'pdf',readingId,anchor:persisted};
+      }
+    } else if (sourceUrl && anchor.kind==='dom-range') {
+      source.origin={kind:'web',prefix:anchor.prefix,suffix:anchor.suffix};
+    }
+    return source;
   }
 
   function markerPageNumber(anchor?: TranslationMarkerAnchor): number | undefined {
@@ -1529,6 +1630,31 @@ async function startSelectionTranslatorInstance(
       : undefined;
   }
 
+  function editingTranslation(): boolean {
+    return overlay.hasActiveDraft() || (browserSidebarActive && sidebarEditPorts.size > 0);
+  }
+
+  function holdSelectionDuringEdit(snapshot: SelectionSnapshot | undefined): void {
+    if (autoTranslateTimer) clearTimeout(autoTranslateTimer);
+    autoTranslateTimer = undefined;
+    selectionDuringEdit = snapshot?.selectionHash;
+    latestSelection = undefined;
+    overlay.hideTrigger();
+  }
+
+  function onSidebarEdit(port: ReturnType<typeof browser.runtime.connect>): void {
+    if (port.name !== SIDEBAR_EDIT_PORT || port.sender?.id !== browser.runtime.id ||
+        port.sender.url?.split(/[?#]/u, 1)[0] !== browser.runtime.getURL('/sidepanel.html')) return;
+    sidebarEditPorts.add(port);
+    if (browserSidebarActive) holdSelectionDuringEdit(captureSelectionSnapshot(settings.contextMode));
+    port.onDisconnect.addListener(() => {
+      sidebarEditPorts.delete(port);
+      if (!invalidated && browserSidebarActive && !sidebarEditPorts.size) {
+        holdSelectionDuringEdit(captureSelectionSnapshot(settings.contextMode));
+      }
+    });
+  }
+
   function refreshSelection(allowAutomaticTranslation = true, explicitSidebarOpen = false): void {
     ensureWebpageDocumentConnection();
     if (surface === 'pdf' && pdfSelectionInProgress) {
@@ -1549,6 +1675,14 @@ async function startSelectionTranslatorInstance(
       return;
     }
     const snapshot = captureSelectionSnapshot(settings.contextMode);
+    // Inspecting another passage must not replace an editor (or start a
+    // request in the background). A scroll after saving must not replay it.
+    if (editingTranslation()) {
+      holdSelectionDuringEdit(snapshot);
+      return;
+    }
+    if (!explicitSidebarOpen && snapshot && snapshot.selectionHash === selectionDuringEdit) return;
+    selectionDuringEdit = undefined;
     latestSelection = snapshot;
     if (surface === 'pdf' && readingAnnotationMode) {
       if (autoTranslateTimer) clearTimeout(autoTranslateTimer);
@@ -1558,14 +1692,16 @@ async function startSelectionTranslatorInstance(
       else overlay.hideTrigger();
       return;
     }
-    if (snapshot) rememberSelectionMarkerAnchor(snapshot);
+    const protectedField = settings.protectSensitiveFields && snapshot?.sensitiveField;
+    if (snapshot && !protectedField) rememberSelectionMarkerAnchor(snapshot);
     if (!snapshot || snapshot.selectionHash !== dismissedPassiveSelectionHash) {
       dismissedPassiveSelectionHash = undefined;
     }
     if (!allowAutomaticTranslation || (surface !== 'pdf' && !explicitSidebarOpen && settings.pausedSiteHosts.includes(location.hostname.toLowerCase()))) {
       if (autoTranslateTimer) clearTimeout(autoTranslateTimer);
       autoTranslateTimer = undefined;
-      lastAutoSelectionHash = snapshot?.selectionHash;
+      // A settings refresh has not displayed a sensitive-input notice.
+      if (!protectedField) lastAutoSelectionHash = snapshot?.selectionHash;
       if (!shouldShowFloatingButton(settings, surface)) overlay.hideTrigger();
       return;
     }
@@ -1579,6 +1715,17 @@ async function startSelectionTranslatorInstance(
         autoTranslateTimer = undefined;
         return;
       }
+      if (snapshot && protectedField) {
+        if (autoTranslateTimer) clearTimeout(autoTranslateTimer);
+        autoTranslateTimer = undefined;
+        // A field and a paragraph may contain exactly the same text.
+        const skipped = 'sensitive:' + snapshot.selectionHash;
+        if (lastAutoSelectionHash !== skipped && !browserSidebarActive) {
+          overlay.showSensitiveNotice(selectionRect(snapshot));
+        }
+        lastAutoSelectionHash = skipped;
+        return;
+      }
       if (
         !snapshot ||
         (surface === 'general' &&
@@ -1587,11 +1734,6 @@ async function startSelectionTranslatorInstance(
         (snapshot.selectionHash === lastAutoSelectionHash &&
           (!explicitSidebarOpen || snapshot.selectionHash === activeSelection?.selectionHash))
       ) {
-        return;
-      }
-      if (settings.protectSensitiveFields && snapshot.sensitiveField) {
-        lastAutoSelectionHash = snapshot.selectionHash;
-        if (!browserSidebarActive) overlay.showSensitiveNotice(selectionRect(snapshot));
         return;
       }
       if (autoTranslateTimer) clearTimeout(autoTranslateTimer);
@@ -1607,8 +1749,14 @@ async function startSelectionTranslatorInstance(
         return;
       }
       autoTranslateTimer = setTimeout(() => {
+        autoTranslateTimer = undefined;
         if (readingAnnotationMode) return;
         const current = captureSelectionSnapshot(settings.contextMode);
+        if (editingTranslation()) {
+          holdSelectionDuringEdit(current);
+          return;
+        }
+        if (settings.protectSensitiveFields && current?.sensitiveField) return;
         if (!current || current.selectionHash !== snapshot.selectionHash) return;
         lastAutoSelectionHash = snapshot.selectionHash;
         void translateSelection(snapshot);
@@ -1716,7 +1864,7 @@ async function startSelectionTranslatorInstance(
       kind: adjustment.kind,
       label: adjustment.label,
       instruction: adjustment.instruction.slice(0, 500),
-      previousTranslation: result.translatedText,
+      ...(adjustment.omitPreviousTranslation ? {} : { previousTranslation: result.translatedText }),
       scope: adjustment.scope,
       ...(result.sourceKind ? { sourceKind: result.sourceKind } : {}),
       ...(result.formulaLatex?.length ? { formulaLatex: [...result.formulaLatex] } : {}),
@@ -1740,7 +1888,7 @@ async function startSelectionTranslatorInstance(
     };
   }
 
-  async function replayRetryContext(context: TranslationRetryContext): Promise<void> {
+  async function replayRetryContext(context: TranslationRetryContext, targetLanguage?: string): Promise<void> {
     if (context.kind === 'image') {
       await translateImageRegion(context.capture, true, context.revision);
       return;
@@ -1748,7 +1896,9 @@ async function startSelectionTranslatorInstance(
     await translate(
       cloneSnapshotForRetry(context.snapshot),
       true,
-      context.metadata,
+      targetLanguage
+        ? { ...context.metadata, targetLanguageOverride: targetLanguage, sourceLanguageOverride: 'auto' }
+        : context.metadata,
       context.revision,
     );
   }
@@ -1762,6 +1912,17 @@ async function startSelectionTranslatorInstance(
       return;
     }
     const context = retryContextForResult(target.result);
+    if (target.intent === 'repeat' && target.result.offlineFallback && context?.kind === 'text') {
+      // Preserve lexical lookup, language and the original selection. No automatic
+      // replay on a settings change, and no reuse after a document switch.
+      const source = options.pageUrl?.() ?? location.href;
+      if (readingPageUrl(context.snapshot.pageUrl) !== readingPageUrl(source)) {
+        overlay.showError({message:t('原文位置已变化，请重新划词。'),showSettings:false,retryable:false});
+        return;
+      }
+      await replayRetryContext(context, target.result.targetLanguage);
+      return;
+    }
     if (
       target.intent === 'repeat' &&
       target.result.sourceKind === 'image-region' &&
@@ -1787,6 +1948,7 @@ async function startSelectionTranslatorInstance(
     }
     await adjustTranslation(target.result, {
       kind: 'custom',
+      ...(target.intent === 'language-change' ? { targetLanguage: temporaryTargetLanguage } : {}),
       label: target.intent === 'language-change' ? '切换目标语言' : '重新翻译',
       instruction: target.intent === 'language-change'
         ? 'Translate the source into the newly selected target language while preserving all technical details and formulas.'
@@ -1831,6 +1993,10 @@ async function startSelectionTranslatorInstance(
       };
     }
 
+    if (result?.offlineFallback && result.targetLanguage === targetLanguage) {
+      await retryTranslation({ kind:'result', result, intent:'repeat' });
+      return { ok:true, data:{started:true} };
+    }
     hasTemporaryTargetLanguage = true;
     temporaryTargetLanguage = targetLanguage;
     overlay.setPreferences({
@@ -1845,7 +2011,7 @@ async function startSelectionTranslatorInstance(
     if (result) {
       await retryTranslation({ kind: 'result', result, intent: 'language-change' });
     } else if (activeRetryContext) {
-      await replayRetryContext(activeRetryContext);
+      await replayRetryContext(activeRetryContext, targetLanguage);
     } else {
       return {
         ok: false,
@@ -2096,6 +2262,7 @@ async function startSelectionTranslatorInstance(
     const requestId = crypto.randomUUID();
     carryRevisionAnchor(result, requestId);
     const sourceContext = retryContextForResult(result);
+    const prior = sourceContext?.kind === 'text' ? sourceContext.metadata : undefined;
     const contextSnapshot = sourceContext?.kind === 'text'
       ? sourceContext.snapshot
       : undefined;
@@ -2128,6 +2295,12 @@ async function startSelectionTranslatorInstance(
     await translate(snapshot, true, {
       ...(locator.sourceLabel ? { sourceLabel: locator.sourceLabel } : {}),
       ...(result.sourceLocation ? { sourceLocation: result.sourceLocation } : {}),
+      targetLanguageOverride: adjustment.targetLanguage ?? result.targetLanguage ??
+        prior?.targetLanguageOverride ?? temporaryTargetLanguage,
+      sourceLanguageOverride: adjustment.targetLanguage ? 'auto' : prior?.sourceLanguageOverride ?? settings.sourceLanguage,
+      styleOverride: adjustment.style ?? result.style ?? prior?.styleOverride ?? temporaryStyle,
+      contentModeOverride: adjustment.contentMode ?? prior?.contentModeOverride ??
+        (result.revision?.kind === 'academic-polish' ? 'latex' : settings.contentMode),
       ...(webRegionSelectionForContext(sourceContext)
         ? { webRegionSelection: webRegionSelectionForContext(sourceContext)! }
         : {}),
@@ -2156,12 +2329,6 @@ async function startSelectionTranslatorInstance(
     activePdfRegionLocation = metadata?.sourceLocation;
     activeTextMetadata = metadata;
     activeSelection = snapshot;
-    activeRetryContext = {
-      kind: 'text',
-      snapshot,
-      ...(metadata ? { metadata } : {}),
-      ...(revision ? { revision } : {}),
-    };
     inFlightRequestId = snapshot.requestId;
     completedEarlyRequestId = undefined;
     if (pendingSelectionMarkerRequestId === snapshot.requestId) {
@@ -2184,6 +2351,36 @@ async function startSelectionTranslatorInstance(
         ? normalizePdfSelectionText(snapshot.contextText)
         : snapshot.contextText
       : undefined;
+    const autoOverleafAcademicEnglish =
+      surface === 'overleaf' &&
+      !revision &&
+      !metadata?.targetLanguageOverride &&
+      isOverleafChineseDraftSelection(requestText, temporaryTargetLanguage);
+    const effectiveTargetLanguage =
+      metadata?.targetLanguageOverride ??
+      (autoOverleafAcademicEnglish ? 'en' : temporaryTargetLanguage);
+    const effectiveSourceLanguage = metadata?.sourceLanguageOverride ??
+      (autoOverleafAcademicEnglish ? 'auto' : settings.sourceLanguage);
+    const effectiveStyle =
+      metadata?.styleOverride ??
+      (autoOverleafAcademicEnglish ? 'academic' : temporaryStyle);
+    const effectiveContentMode =
+      metadata?.contentModeOverride ??
+      (autoOverleafAcademicEnglish ? 'latex' : settings.contentMode);
+    // Keep the resolved choices with this selection, including failed requests
+    // and settings recovery. An English draft must not change the next selection.
+    activeRetryContext = {
+      kind: 'text',
+      snapshot,
+      metadata: {
+        ...metadata,
+        targetLanguageOverride: effectiveTargetLanguage,
+        sourceLanguageOverride: effectiveSourceLanguage,
+        styleOverride: effectiveStyle,
+        contentModeOverride: effectiveContentMode,
+      },
+      ...(revision ? { revision } : {}),
+    };
     const bilingualPauseToken = bilingualPageTranslator
       ?.suspendForInteractiveTranslation();
     try {
@@ -2194,11 +2391,13 @@ async function startSelectionTranslatorInstance(
           text: requestText,
           pageUrl: options.pageUrl?.() ?? snapshot.pageUrl,
           ...(sourceLabel ? { sourceLabel } : {}),
-          targetLanguage: temporaryTargetLanguage,
-          sourceLanguage: settings.sourceLanguage,
-          style: temporaryStyle,
-          contentMode: settings.contentMode,
+          targetLanguage: effectiveTargetLanguage,
+          sourceLanguage: effectiveSourceLanguage,
+          style: effectiveStyle,
+          contentMode: effectiveContentMode,
           ...(requestContext ? { contextText: requestContext } : {}),
+          ...(snapshot.contextOffset !== undefined && requestContext === snapshot.contextText
+            ? { contextOffset: snapshot.contextOffset } : {}),
           ...(bypassCache ? { bypassCache: true } : {}),
           ...(metadata?.sourceLocation ? { sourceLocation: metadata.sourceLocation } : {}),
           ...(metadata?.clientPerformance
@@ -2492,6 +2691,7 @@ async function startSelectionTranslatorInstance(
   const handleMessage = (
     message: unknown,
   ): void | Promise<
+    RuntimeResponse<Partial<SaveVocabularyInput>> |
     RuntimeResponse<{matched:boolean;draft?:true}> |
     SettingsRecoveryAck |
     RuntimeResponse<{ started: true }> |
@@ -2500,6 +2700,15 @@ async function startSelectionTranslatorInstance(
   > => {
     if (!message || typeof message !== 'object' || !('type' in message)) return;
     const typed = message as RuntimeMessage;
+    if(typed.type==='GET_VOCABULARY_SOURCE_IN_TAB'){
+      if(!isRuntimeMessage(message)||surface==='pdf')return;
+      const {word,requestId,pageUrl}=typed.payload;
+      const anchor=markerAnchors.get(requestId);
+      if(!anchor||anchor.kind!=='dom-range'||!anchor.range.commonAncestorContainer.isConnected||
+        !markerTextStillMatches(anchor.range.toString(),word)||readingPageUrl(pageUrl)!==readingPageUrl(location.href))return;
+      return vocabularySourceForResult({requestId,originalText:word,translatedText:'',warnings:[]})
+        .then(data=>({ok:true as const,data}));
+    }
     if(typed.type==='REUSE_READING_SOURCE'){
       if(!isRuntimeMessage(message))return;
       return (async()=>{
@@ -2513,6 +2722,9 @@ async function startSelectionTranslatorInstance(
           if(target!==current())return {ok:true as const,data:{matched:false}};
           if(hasReadingDraft())return {ok:true as const,data:{matched:true,draft:true as const}};
           if(storedWebExcerpts.some(item=>item.markerId===marker))await navigateSourceMark(marker);
+        }else{
+          const directive=new URL(typed.payload.url).hash.split(':~:text=')[1];
+          if(directive&&!revealReadingQuote(directive))return {ok:true as const,data:{matched:false}};
         }
         return {ok:true as const,data:{matched:true}};
       })().catch(()=>({ok:true as const,data:{matched:false}}));
@@ -2684,11 +2896,19 @@ async function startSelectionTranslatorInstance(
       }
       return;
     }
+    if (typed.type === 'TEXT_API_STATE_CHANGED') {
+      void overlay.refreshOfflineAction();
+      return;
+    }
     if (typed.type === 'PUBLIC_SETTINGS_UPDATED') {
       overlay.refreshDocumentGlossary();
+      void overlay.refreshOfflineAction();
+      if (typed.payload.sidebarMode === 'floating' && settings.sidebarMode !== 'floating') {
+        browserSidebarActive = false;
+        browserSidebarPage = undefined;
+      }
       settings = typed.payload;
       applyPublicUiLanguage(settings.uiLanguage, settings.englishUi);
-      if (settings.sidebarMode === 'floating') browserSidebarActive = false;
       options.onPublicSettingsChange?.(settings);
       if (!hasTemporaryTargetLanguage) {
         temporaryTargetLanguage = surface === 'pdf' ? settings.targetLanguage : settings.siteTargetLanguage ?? settings.targetLanguage;
@@ -2708,6 +2928,18 @@ async function startSelectionTranslatorInstance(
       return;
     }
     if (typed.type === 'BROWSER_SIDEBAR_ACTIVE' && surface !== 'pdf') {
+      // A stored tab result can outlive its page, even on a same-URL reload.
+      // Only a deliberate handoff in this document can temporarily override
+      // floating mode. Do not dismiss an editor or reclaim an open result.
+      if (overlay.hasActiveDraft()) return;
+      const currentPage = readingPageUrl(options.pageUrl?.() ?? location.href);
+      if (typed.passive) {
+        if (overlay.isShowingCard()) return;
+        if (settings.sidebarMode === 'floating' &&
+            (typed.passive !== 'resume' || !currentPage || currentPage !== browserSidebarPage)) return;
+      } else {
+        browserSidebarPage = currentPage;
+      }
       browserSidebarActive = true;
       overlay.deactivateSidebar();
       lastAutoSelectionHash = activeSelection?.selectionHash;
@@ -2716,6 +2948,8 @@ async function startSelectionTranslatorInstance(
       return;
     }
     if (typed.type === 'BROWSER_SIDEBAR_CLOSED' && surface !== 'pdf') {
+      if (!typed.switchingTab) browserSidebarPage = undefined;
+      if (!browserSidebarActive && overlay.isShowingCard()) return;
       browserSidebarActive = false;
       lastAutoSelectionHash = undefined;
       dismissedPassiveSelectionHash = undefined;
@@ -2783,6 +3017,7 @@ async function startSelectionTranslatorInstance(
   };
 
   const handledMessageTypes = new Set([
+    'GET_VOCABULARY_SOURCE_IN_TAB',
     'REUSE_READING_SOURCE',
     'START_BILINGUAL_PAGE_IN_TAB',
     'GET_BILINGUAL_PAGE_STATE_IN_TAB',
@@ -2792,6 +3027,7 @@ async function startSelectionTranslatorInstance(
     'SETTINGS_RECOVERY_READY',
     'TRANSLATION_PROGRESS',
     'PUBLIC_SETTINGS_UPDATED',
+    'TEXT_API_STATE_CHANGED',
     'BROWSER_SIDEBAR_ACTIVE',
     'BROWSER_SIDEBAR_CLOSED',
     'CONTINUOUS_TRANSLATION_STATE_UPDATED',
@@ -2830,6 +3066,7 @@ async function startSelectionTranslatorInstance(
   // for restore so an early idle snapshot cannot conceal saved translations.
   // The registered listener also prevents duplicate injection while waiting.
   browser.runtime.onMessage.addListener(messageListener);
+  if (surface !== 'pdf') browser.runtime.onConnect.addListener(onSidebarEdit);
   if (surface !== 'general') {
     await initializationPromise;
   }
@@ -2842,6 +3079,9 @@ async function startSelectionTranslatorInstance(
       (event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement)
       ? event.target : undefined;
   };
+  const returnedToReader = () => { if (!document.hidden) void overlay.refreshOfflineAction(); };
+  window.addEventListener('focus', returnedToReader);
+  document.addEventListener('visibilitychange', returnedToReader);
   document.addEventListener('focusout', rememberKeyboardSelectionControl, true);
   document.addEventListener('pointerdown', beginPdfSelection, true);
   document.addEventListener('pointerup', finishPdfSelection, true);
@@ -2865,6 +3105,8 @@ async function startSelectionTranslatorInstance(
     webpageDocumentPort = undefined;
     if (refreshTimer) clearTimeout(refreshTimer);
     if (autoTranslateTimer) clearTimeout(autoTranslateTimer);
+    window.removeEventListener('focus', returnedToReader);
+    document.removeEventListener('visibilitychange', returnedToReader);
     document.removeEventListener('focusout', rememberKeyboardSelectionControl, true);
     keyboardSelectionControl = undefined;
     document.removeEventListener('pointerdown', beginPdfSelection, true);
@@ -2876,9 +3118,13 @@ async function startSelectionTranslatorInstance(
     window.removeEventListener('resize', scheduleRefresh);
     window.removeEventListener('scroll', scheduleRefresh, true);
     browser.runtime.onMessage.removeListener(messageListener);
+    if (surface !== 'pdf') browser.runtime.onConnect.removeListener(onSidebarEdit);
+    for (const port of sidebarEditPorts) port.disconnect();
+    sidebarEditPorts.clear();
     activeWebRegionSelection?.cancel();
     activeWebRegionSelection = undefined;
-    document.removeEventListener('click',paragraphClick,true);
+    document.removeEventListener('mousedown', paragraphClick, true);
+    document.removeEventListener('click', paragraphClick, true);
     bilingualPageTranslator?.dispose();
     overlay.destroy();
     markerManager?.destroy();
@@ -2957,6 +3203,7 @@ async function startSelectionTranslatorInstance(
       pendingSelectionMarkerRequestId = undefined;
       lastAutoSelectionHash = undefined;
       dismissedPassiveSelectionHash = undefined;
+      selectionDuringEdit = undefined;
       if (refreshTimer) clearTimeout(refreshTimer);
       if (autoTranslateTimer) clearTimeout(autoTranslateTimer);
       pdfSelectionPointerId = undefined;

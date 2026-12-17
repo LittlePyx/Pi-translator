@@ -29,8 +29,9 @@ export function mergePdfAreaNotes(local:unknown,incoming:unknown):PdfAreaNotes{
   return normalizePdfAreaNotes(a);
 }
 export async function listPdfAreaNotes():Promise<PdfAreaNotes>{return normalizePdfAreaNotes((await browser.storage.local.get(PDF_AREA_NOTES_KEY))[PDF_AREA_NOTES_KEY])}
-export function mutatePdfAreaNote(documentId:string,next:PdfAreaNote|undefined,expected?:PdfAreaNote):Promise<void>{return withDocumentStorageLock(async()=>{
+export function mutatePdfAreaNote(documentId:string,next:PdfAreaNote|undefined,expected?:PdfAreaNote,options?:{requireNewAnchor:boolean}):Promise<void>{return withDocumentStorageLock(async()=>{
   const all=await listPdfAreaNotes(),state=all[documentId]??{notes:[],updatedAt:0},id=next?.id??expected?.id,old=state.notes.find(note=>note.id===id);
+  if(options?.requireNewAnchor&&next&&state.notes.some(item=>JSON.stringify(item.anchor)===JSON.stringify(next.anchor)))throw new Error('这段原文已有新笔记，草稿已保留。');
   if(!id||JSON.stringify(old)!==JSON.stringify(expected))throw new Error('区域笔记已在其他窗口变化，草稿仍保留。');
   const notes=state.notes.filter(note=>note.id!==id);if(next)notes.push(next);
   all[documentId]={notes,updatedAt:Math.max(Date.now(),state.updatedAt+1)};await browser.storage.local.set({[PDF_AREA_NOTES_KEY]:normalizePdfAreaNotes(all)});

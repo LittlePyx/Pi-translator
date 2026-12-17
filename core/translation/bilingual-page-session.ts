@@ -41,6 +41,8 @@ export interface BilingualPageSessionBlock {
 export interface BilingualPageSessionSnapshot extends BilingualPageSessionDescriptor {
   documentSignatures: string[];
   excludedSignatures: string[];
+  /** Anonymous paragraph fingerprints awaiting an explicit translation. */
+  reviewSignatures?: string[];
   displayMode: BilingualPageDisplayMode;
   translationsHidden: boolean;
   controlCollapsed: boolean;
@@ -53,6 +55,7 @@ export interface BilingualPageSessionUpdate {
   descriptor: BilingualPageSessionDescriptor;
   documentSignatures: string[];
   excludedSignatures: string[];
+  reviewSignatures?: string[];
   displayMode: BilingualPageDisplayMode;
   translationsHidden: boolean;
   controlCollapsed: boolean;
@@ -172,6 +175,14 @@ export function isBilingualPageSessionBlock(
   );
 }
 
+function validReviewSignatures(value: unknown, document: string[], excluded: string[]): boolean {
+  if (value === undefined) return true;
+  if (!uniqueSignatures(value)) return false;
+  const allowed = new Set(document);
+  excluded.forEach(signature => allowed.delete(signature));
+  return value.every(signature => allowed.has(signature));
+}
+
 export function isBilingualPageSessionUpdate(
   value: unknown,
 ): value is BilingualPageSessionUpdate {
@@ -181,6 +192,7 @@ export function isBilingualPageSessionUpdate(
     'descriptor',
     'documentSignatures',
     'excludedSignatures',
+    'reviewSignatures',
     'displayMode',
     'translationsHidden',
     'controlCollapsed',
@@ -194,6 +206,7 @@ export function isBilingualPageSessionUpdate(
     !isBilingualPageSessionDescriptor(update.descriptor) ||
     !uniqueSignatures(update.documentSignatures) ||
     !uniqueSignatures(update.excludedSignatures) ||
+    !validReviewSignatures(update.reviewSignatures,update.documentSignatures,update.excludedSignatures) ||
     !validDisplayMode(update.displayMode) ||
     typeof update.translationsHidden !== 'boolean' ||
     update.translationsHidden !== (update.displayMode === 'source') ||
@@ -239,6 +252,7 @@ function validStoredSession(value: unknown): value is StoredBilingualPageSession
     isBilingualPageSessionDescriptor(descriptor) &&
     uniqueSignatures(session.documentSignatures) &&
     uniqueSignatures(session.excludedSignatures) &&
+    validReviewSignatures(session.reviewSignatures,session.documentSignatures,session.excludedSignatures) &&
     session.excludedSignatures.every((signature) => (
       (session.documentSignatures as string[]).includes(signature)
     )) &&
@@ -280,6 +294,7 @@ function cloneSession(session: StoredBilingualPageSession): BilingualPageSession
     ...snapshot,
     documentSignatures: [...snapshot.documentSignatures],
     excludedSignatures: [...snapshot.excludedSignatures],
+    ...(snapshot.reviewSignatures ? {reviewSignatures:[...snapshot.reviewSignatures]} : {}),
     blocks: snapshot.blocks.map((block) => ({ ...block })),
   };
 }
@@ -308,6 +323,7 @@ function nextStoredSession(
     behaviorKey,
     documentSignatures,
     excludedSignatures: [...update.excludedSignatures],
+    ...(update.reviewSignatures?.length ? {reviewSignatures:[...update.reviewSignatures]} : {}),
     displayMode: update.displayMode,
     translationsHidden: update.translationsHidden,
     controlCollapsed: update.controlCollapsed,
@@ -405,7 +421,7 @@ async function readRetained(): Promise<StoredBilingualPageSession[]> {
 }
 
 export function sanitizeRetainedWebRecord(value:unknown):StoredBilingualPageSession|undefined{
-  if(!validStoredSession(value)||!Object.keys(value).every(key=>['pageKey','targetLanguage','sourceLanguage','style','contentMode','documentSignatures','excludedSignatures','displayMode','translationsHidden','controlCollapsed','activity','blocks','updatedAt','behaviorKey'].includes(key)))return undefined;
+  if(!validStoredSession(value)||!Object.keys(value).every(key=>['pageKey','targetLanguage','sourceLanguage','style','contentMode','documentSignatures','excludedSignatures','reviewSignatures','displayMode','translationsHidden','controlCollapsed','activity','blocks','updatedAt','behaviorKey'].includes(key)))return undefined;
   return JSON.parse(JSON.stringify(value)) as StoredBilingualPageSession;
 }
 export async function retainedWebRecordsForBackup():Promise<StoredBilingualPageSession[]>{return (await readRetained()).flatMap(value=>{const record=sanitizeRetainedWebRecord(value);return record?[record]:[]})}
