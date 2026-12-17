@@ -1,0 +1,9 @@
+Pi Translator v0.22.1 local candidate
+
+The vocabulary book now supports local library backup and merge, undo for removal, and navigation to a saved word's source. When a verified source is available, the reader can add a note or explicitly confirm a translation for that document. Input-only lookups do not acquire a page location. The book does not sync to a server.
+
+The PDF document language selector affects the open document. Selecting a language reads local translations and does not start translation. The popup and sidebar isolate concurrent lookups and discard obsolete results. The OpenReview reading shortcut avoids repeated DOM writes.
+
+The model picker supports search and filtering. Overleaf supports Chinese-to-English academic translation and English editing with LaTeX protection. On permitted sites Pi checks the current paper's PDF link before opening it in the reader. This applies to Hugging Face Papers, ACL Anthology, CVF, PMLR and PubMed Central.
+
+PDF citation previews render locally. The webpage paragraph shortcut reuses completed translations. Quick lookup and first-use selections without an API key can use a browser language pack that is already available. Pi does not request a model download. The extension permissions are unchanged.

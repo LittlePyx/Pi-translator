@@ -1,16 +1,26 @@
 # Pi Translator（PI划词翻译器）
 
-用自己的翻译 API，在 Google Chrome 与 Microsoft Edge 里读双语网页、Overleaf 文稿和 PDF。
+<p>
+  <a href="https://chromewebstore.google.com/detail/pi-translator/kjmmpddgnleabbdnkbocmpknionejgfd"><img src="https://img.shields.io/chrome-web-store/v/kjmmpddgnleabbdnkbocmpknionejgfd?label=Chrome%20Web%20Store&logo=googlechrome&logoColor=white&color=1a73e8" alt="Chrome Web Store"></a>
+  <a href="https://microsoftedge.microsoft.com/addons/detail/edfkcddhenkhdkedhnmcebmmfacabcjf"><img src="https://img.shields.io/badge/Edge%20Add--ons-Live-0078D7?logo=microsoftedge&logoColor=white" alt="Microsoft Edge Add-ons"></a>
+  <a href="https://github.com/LittlePyx/Pi-translator/releases"><img src="https://img.shields.io/badge/version-0.23.0-2ea043" alt="Version 0.23.0"></a>
+  <a href="PRIVACY.md"><img src="https://img.shields.io/badge/Privacy-Local--First%20BYOK-6e5494" alt="Local-First BYOK"></a>
+</p>
+
+用自己的翻译 API，在 Google Chrome 与 Microsoft Edge 里读双语网页、Overleaf 文稿和 PDF。未配 API Key 时也可先用本机词表与浏览器已就绪语言包快速查词。
 
 <a id="快速上手"></a>
 
 ## 首次设置
 
 1. **安装扩展。** 从 [Chrome 应用商店](https://chromewebstore.google.com/detail/pi-translator/kjmmpddgnleabbdnkbocmpknionejgfd) 或 [Edge 扩展商店](https://microsoftedge.microsoft.com/addons/detail/edfkcddhenkhdkedhnmcebmmfacabcjf) 安装 Pi Translator。安装后会打开首次设置。
-2. **配置文字翻译。** 选择你的服务商（如 DeepSeek 或 Qwen），按提示填写 API Key，选择或输入模型名称，点 **保存并开始**。
-3. **翻译第一句。** 在设置完成页点 **启用网页划词按钮**，按 Edge 提示授权。打开 Git 讲义，选中一句英文，点选区旁的 Pi 按钮查看译文。[试读 Git 讲义](https://missing.csail.mit.edu/2026/version-control/#modeling-history-relating-snapshots)
+2. **配置翻译 API。** 选择服务商，填入该平台的 API Key，点 **连接并读取模型**。选择模型或输入模型 ID，点 **保存并开始**。
+3. **翻译第一句。** 在设置完成页点 **启用网页划词按钮**，按浏览器提示授权。打开 Git 讲义，选中一句英文，点选区旁的 Pi 按钮查看译文。[试读 Git 讲义](https://missing.csail.mit.edu/2026/version-control/#modeling-history-relating-snapshots)
 
-![首次设置第 2、3 步：左侧选择 DeepSeek 官方并填写 API Key，右侧在模型名称中选择 deepseek-v4-flash 后点保存并开始](docs/images/first-setup.png)
+<p>
+  <img src="docs/images/first-api-connect.png" width="49%" align="top" alt="第一步，选择服务商并填写 API Key。获取 Key 链接在输入框上方">
+  <img src="docs/images/first-api-choices.png" width="49%" align="top" alt="第二步，从模型列表选择或手动输入模型 ID，点击保存并开始">
+</p>
 
 [网页阅读](#网页阅读) · [Overleaf](#overleaf) · [PDF 阅读](#科研阅读图解) · [文档库与笔记](#文档库与笔记)
 
@@ -19,6 +29,8 @@
 ### 划词翻译
 
 连续查词时，可以从译文卡片切到侧栏。也可用右键菜单或 `Alt+Shift+T` 翻译选区。
+
+暂时没配 API 时，常用英文单词和短语可以在本机查中文释义。要沿用自己的译法，修正后选 **记住本文**。需要长期固定的译法，存为 **本文术语**。
 
 ![Git 讲义中选中的英文句子和旁边的中文译文卡片](docs/images/article-selection.png)
 
@@ -30,7 +42,7 @@
 
 ## Overleaf
 
-在 LaTeX 源码中选中要翻译的句子，点翻译按钮。译文在编辑器内打开，右侧仍可对照编译后的公式。[打开示例论文项目](https://www.overleaf.com/read/khpgmxpdccwv)
+在 LaTeX 源码中选中要翻译的句子，点翻译按钮；中文草稿可直接译为学术英文，并支持一键「学术润色（锁定 LaTeX）」与可确认术语的双向复用。译文在编辑器内打开，右侧仍可对照编译后的公式。[打开示例论文项目](https://www.overleaf.com/read/khpgmxpdccwv)
 
 ![Overleaf 左侧源码中的选区和中文译文，右侧为同一段的 PDF 编译预览](docs/images/overleaf-manuscript.png)
 
@@ -38,7 +50,7 @@
 
 ### PDF 全文翻译
 
-从扩展面板点 **打开 PDF 阅读器**，选好文件，点 **译全文**。选择整篇、当前页或指定页码，点 **开始翻译**。阅读时，点右侧译段即可定位左侧原文。[下载示例论文 FastVPINNs](https://joss.theoj.org/papers/10.21105/joss.06764.pdf)
+从扩展面板点 **打开 PDF 阅读器**，或在已授权的 arXiv / OpenReview / Hugging Face Papers / ACL Anthology / CVF / PMLR / PMC 论文页点 **用 Pi 阅读**。选好文件后点 **译全文**，按整篇、当前页或指定页码对照阅读；点击右侧译段可定位左侧原文，悬停或按 `Alt + Enter` 可微预览内部公式、图表与文献交叉引用。[下载示例论文 FastVPINNs](https://joss.theoj.org/papers/10.21105/joss.06764.pdf)
 
 ![FastVPINNs 第 3 页，左侧高亮英文段落，右侧显示对应中文](docs/images/paper-body.png)
 
@@ -73,7 +85,9 @@
 <details>
 <summary>研究领域和术语方案</summary>
 
-在 **翻译偏好** 填写研究领域，可获得本机已有术语方案的推荐，确认后应用。启用「后续翻译参考此领域」后，领域名称会随相关翻译请求发送给服务商。
+在 **翻译偏好** 填写研究领域，确认后可应用推荐的术语方案。启用「后续翻译参考此领域」后，本机查词也会参考领域，使用 API 翻译时会把领域名称发给服务商。例如，机器学习领域查 `kernel` 优先显示“核函数”。开启上下文后，如果这句话在讲 Linux，就优先显示“内核”。
+
+同一项目的论文共用译法时，在 **检查术语 → 从其他论文复用** 查看本文用到的词条。核对出处、勾选词条和适用语言，再点 **确认复用**。已有译文保留。
 
 ![翻译偏好中的用途、研究领域和术语设置](docs/images/preferences.png)
 
@@ -96,6 +110,10 @@
 
 </details>
 
+在网页或 Pi PDF 划词，点 **☆ 生词本** 收藏。再遇到同一个词，点 **★ 已收藏 → 收藏此处**，就能多存一个例句。
+
+在 **设置 → 文档库 → 生词本** 切换出处，返回原句、写笔记，或点 **更多 → 设为本文术语**。以后在同篇文章查这个词，优先显示你确认的译法。
+
 文档库支持按项目和标签筛选。重开文档时，阅读回顾会列出上次停留处附近的标记和最近修改的笔记。勾选笔记可生成带出处的小结。
 
 <details>
@@ -107,7 +125,7 @@
 
 ## 隐私与备份
 
-笔记、术语和阅读位置保存在本机。可在文档库保留原 PDF 副本，导出备份时选择是否包含原件，导入前预览恢复范围。
+生词、笔记、术语和阅读位置保存在本机。导入备份时，同名生词保留本机释义，补齐缺少的出处。含多个出处的备份需要支持格式 12 的版本。备份原 PDF 前，先在阅读器保留本机副本，再在导出时勾选原件。
 
 文字翻译发送待译文本，框选翻译发送确认后的图像区域，笔记小结发送勾选的笔记。请求由你配置的服务商处理并按其规则计费。[隐私政策与权限说明](PRIVACY.md)
 
@@ -126,6 +144,7 @@ npm run build:edge
 
 ```bash
 npm run typecheck
+npm run test:lookup    # 本机查词、术语、修正与公式保护
 npm test
 npm run test:e2e       # 需要本机 Microsoft Edge
 npm run check:secrets

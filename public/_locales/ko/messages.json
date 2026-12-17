@@ -1,0 +1,14 @@
+{
+  "extensionName": {
+    "message": "Pi Translator"
+  },
+  "extensionDescription": {
+    "message": "웹·PDF·Overleaf 이중언어 번역 확장 프로그램. LaTeX 수식 보호, 로컬 사전 조회, 용어집과 노트를 지원합니다."
+  },
+  "actionTitle": {
+    "message": "Pi Translator 빠른 제어"
+  },
+  "commandDescription": {
+    "message": "선택한 텍스트 번역(선택 영역이 없으면 Pi Translator 설정 열기)"
+  }
+}

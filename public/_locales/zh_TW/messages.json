@@ -1,0 +1,14 @@
+{
+  "extensionName": {
+    "message": "Pi Translator"
+  },
+  "extensionDescription": {
+    "message": "網頁劃詞與原位雙語、PDF 論文雙欄對照及 Overleaf 翻譯擴充功能，支援公式保護、零 Key 本機查詞與術語筆記。"
+  },
+  "actionTitle": {
+    "message": "Pi Translator 快速控制"
+  },
+  "commandDescription": {
+    "message": "翻譯選取文字；未選取時開啟 Pi Translator 設定"
+  }
+}

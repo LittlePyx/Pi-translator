@@ -1,5 +1,7 @@
 # Pi Translator：Microsoft Edge Add-ons 提交材料
 
+> 2026-10-27 更新准备：准确候选`output/frontend-release-2026-10-27/pi-translator-0.17.0-frontend-release-v5.zip`，0.17.0构建`d851c1cc`；不要上传根.output中的旧包。完整本地验收见[记录](frontend-release-2026-10-27.md)。本轮尚未上传或提交：Partner Center待用户登录，当前公开隐私政策与本地存在差异；审核接口/模型/临时Key/有效期及商店版本未核实。干净审核说明在`output/frontend-release-2026-10-27/certification-ready.txt`，字段填妥并核对公开披露后才能使用；不要直接粘贴本地历史草案或把Key存入仓库。旧提交流程保留在下方。
+
 > 适用版本：`package.json` 中准备发布的当前版本。本文不写死版本号；上传前按下面的命令解析并核对文件。
 
 ## 1. 上传文件
@@ -14,9 +16,10 @@ $certificationNotesPath = "docs/edge-certification-notes-v$releaseVersion.txt"
 - 扩展包：上述 `$packagePath`
 - 审核说明：上述 `$certificationNotesPath`
 - 商店 Logo：`store-assets/logo-300.png`
-- 小型宣传图：`store-assets/small-promo-440x280.png`
-- 大型宣传图：`store-assets/large-promo-1400x560.png`
-- PDF 框选截图：`store-assets/screenshots/product-pdf-region-1280x800.png`
+- 当前 0.16.0 小型宣传图：`store-assets/edge-v0.16.0-2026-10-17/small-promo-440x280.png`
+- 当前 0.16.0 大型宣传图：`store-assets/edge-v0.16.0-2026-10-17/large-promo-1400x560.png`
+- 当前截图按 `store-assets/edge-v0.16.0-2026-10-17/assets-manifest.json` 的顺序上传：网页划词、连续侧栏、网页原位双语、PDF 对照、人工校订、带来源的人工确认术语。网页翻译为产品核心；科研 / PDF 功能作为辅助。
+- 原宣传图与 `store-assets/screenshots/product-pdf-region-1280x800.png` 保留作历史素材，不再用于本轮草稿。新图均重新从最终 0.16.0 包取界面，网页示例与实际模型旧结果离线重开须区分；详见新素材目录 README 与 capture-evidence.json。
 - 隐私政策 URL：`https://github.com/LittlePyx/Pi-translator/blob/main/PRIVACY.md`
 
 上传前必须先把 `PRIVACY.md` 推送到公开 GitHub 仓库，并用未登录/无痕窗口确认 URL 可访问。

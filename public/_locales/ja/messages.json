@@ -1,0 +1,14 @@
+{
+  "extensionName": {
+    "message": "Pi Translator"
+  },
+  "extensionDescription": {
+    "message": "Web・PDF・Overleaf対応の対訳拡張機能。LaTeX数式保護、ローカル辞書検索、用語集とメモ管理をブラウザ内で完結。"
+  },
+  "actionTitle": {
+    "message": "Pi Translator クイック操作"
+  },
+  "commandDescription": {
+    "message": "選択テキストを翻訳（未選択時は Pi Translator 設定を開く）"
+  }
+}

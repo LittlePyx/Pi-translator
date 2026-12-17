@@ -1,6 +1,6 @@
 {
   "name": "tex-selection-translator",
-  "version": "0.22.0",
+  "version": "0.23.0",
   "private": true,
   "description": "Browser extension for Microsoft Edge and Google Chrome: bilingual & selection translation on web pages, Overleaf, and PDF documents.",
   "type": "module",
@@ -17,6 +17,7 @@
     "zip:chrome": "node tools/write-build-info.mjs && wxt zip -b chrome",
     "typecheck": "npm run prepare && tsc --noEmit",
     "test": "vitest run",
+    "test:lookup": "vitest run tests/reading-lookup.test.ts tests/selection-context.test.ts tests/personal-lookup.test.ts tests/document-lookup.test.ts tests/applied-glossary.test.ts tests/runtime-messages.test.ts tests/local-speech.test.ts tests/document-memory-repository.test.ts tests/document-term-reuse.test.ts tests/offline-lexicon.test.ts tests/vocabulary-repository.test.ts tests/translation-cache.test.ts tests/overleaf-academic-writing.test.ts tests/pdf-term-consistency.test.ts tests/latex-protector.test.ts tests/latex-safe-translation.test.ts",
     "test:e2e": "npm run build:edge && npm run test:e2e:built",
     "test:e2e:built": "node tools/run-e2e.mjs",
     "test:pdf-reading:built": "playwright test tests/e2e/pdf-reader-real-papers.spec.ts tests/e2e/pdf-reader-retained-papers.spec.ts",

@@ -1,6 +1,14 @@
 {
-  "extensionName": { "message": "Pi Translator" },
-  "extensionDescription": { "message": "Translate web pages, PDFs and Overleaf with bilingual reading, LaTeX formula protection, glossary and local notes." },
-  "actionTitle": { "message": "Pi Translator quick controls" },
-  "commandDescription": { "message": "Translate selected text; open Pi Translator settings when nothing is selected" }
+  "extensionName": {
+    "message": "Pi Translator"
+  },
+  "extensionDescription": {
+    "message": "Bilingual web, PDF & Overleaf translator with LaTeX formula protection, local lookup, document glossaries and private notes."
+  },
+  "actionTitle": {
+    "message": "Pi Translator quick controls"
+  },
+  "commandDescription": {
+    "message": "Translate selected text; open Pi Translator settings when nothing is selected"
+  }
 }

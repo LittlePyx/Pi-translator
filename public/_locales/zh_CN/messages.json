@@ -3,7 +3,7 @@
     "message": "Pi Translator"
   },
   "extensionDescription": {
-    "message": "网页划词与原位双语、PDF 全文对照及 Overleaf 翻译扩展，支持公式保护、术语校订与本机笔记，自带 API。"
+    "message": "网页划词与原位双语、PDF 论文双栏对照及 Overleaf 翻译扩展，支持公式保护、零 Key 本机查词与术语笔记。"
   },
   "actionTitle": {
     "message": "Pi Translator 快速控制"

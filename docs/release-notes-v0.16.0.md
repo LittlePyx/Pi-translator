@@ -1,6 +1,8 @@
 # Pi Translator v0.16.0
 
-状态：最终 CI ZIP、独立 Edge 新安装和两条 0.15.0 → 0.16.0 升级验收已完成；尚未创建 GitHub Release 或提交 Edge 商店审核。最终来源为 `bcee17d` / [CI 38929968829](https://github.com/LittlePyx/Pi-translator/actions/runs/38929968829)，精确包 SHA-256 与安装记录见本轮验收依据。
+状态：2026-10-17 已提交 Edge 0.16.0 更新，Partner Center 显示 In review（审核中）；当前公开版本仍为 0.15.0。最终 CI ZIP、独立 Edge 新安装及两条 0.15.0 → 0.16.0 升级验收已完成。最终来源为 `bcee17d` / [CI 38929968829](https://github.com/LittlePyx/Pi-translator/actions/runs/38929968829)，未重编译验收包，未创建 GitHub Release。本轮送审凭证见 `output/edge-submission-2026-10-17/partner-center-in-review.png`。
+
+产品主功能仍为网页划词翻译，连续侧栏和网页原位双语紧随其后；以下新增科研阅读功能作为辅助能力。商店前 3 张新截图明确展示这 3 种网页翻译方式。
 
 ## 科研阅读与资料管理
 
@@ -32,4 +34,4 @@ English: Research reading now includes source-linked PDF references, unified exc
 
 本轮最终 ZIP 的来源、版本、SHA-256、安装与跨版本升级结果，以及旧数据逐字段比较见 `output/edge-0.16.0-2026-10-16/` 中的最终验收记录。模拟提供方功能测试与既有实际模型结果的离线回放分开记录；没有新的整篇语义准确性保证。
 
-送审前仍须在 Partner Center 中填入临时审核专用 API 凭据、模型和有效期；真实 Key 不进入本仓库或 ZIP。本轮不执行此步骤。
+用户已授权并完成送审；API 凭据和通过测试的模型已填写在 Partner Center，真实 Key 未进入本仓库或 ZIP。三次真实 API 冒烟测试通过，不替代扩展端到端或整篇 PDF 语义验收；额度限制未核实，未编造固定到期日期。

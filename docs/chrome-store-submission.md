@@ -1,6 +1,6 @@
 # Pi Translator：Chrome Web Store（Chrome 应用商店）完整提审手册
 
-> 适用版本：当前构建 `v0.22.0`（Chrome 专用包 `.output/tex-selection-translator-0.22.0-chrome.zip`，完整中英文商店介绍同步见 `docs/store-listing-zh-CN.md`）。所有文案均针对 `Google Chrome` 与 `v0.22.0` 全部权限及隐私说明对齐，可直接逐框复制粘贴。
+> 适用版本：当前构建 `v0.23.0`（Chrome 专用包 `.output/tex-selection-translator-0.23.0-chrome.zip`，完整 5 语种合规商店介绍与 Featured 徽章自荐材料同步见 `docs/store-listing-multilingual-v0.23.0.md`）。所有文案均针对 `Google Chrome` 与 `v0.23.0` 全部权限及隐私说明对齐，严禁罗列第三方模型品牌/厂商关键词，可直接逐框复制粘贴。
 
 ---
 
@@ -18,7 +18,7 @@
 ## 二、上传安装包与图片素材清单
 
 ### 1. 上传扩展 ZIP 包
-- **文件路径**：`.output/tex-selection-translator-0.22.0-chrome.zip`
+- **文件路径**：`.output/tex-selection-translator-0.23.0-chrome.zip`
 - *(如上传前有新改动，先在终端运行 `npm run check:release:chrome` 重新生成并通过一致性与 132 字符描述长度校验。)*
 
 ### 2. Store listing 图片素材（尺寸均已精确匹配 Chrome 要求）

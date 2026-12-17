@@ -1,11 +1,12 @@
-Pi Translator v0.16.0 uses the user's API key; no Pi account/backend. Replace ONLY in Partner Center before submission:
-TEXT: Base URL [HTTPS URL]; model [MODEL]; key [REVIEW-ONLY KEY].
+Pi Translator v0.16.0 is a BYOK client; no Pi account/backend. Temporary review-only credentials (keep valid through [DATE]):
+TEXT: Base URL [HTTPS URL]; model [TEXT MODEL]; key [REVIEW-ONLY KEY].
 VISION: Base URL [HTTPS URL]; model [IMAGE MODEL]; key [REVIEW-ONLY KEY].
-Valid through [DATE AFTER REVIEW]. Optional scan OCR: official Qwen configuration supporting qwen3.5-ocr.
 
-1. Settings: enter text credentials, connect/save. Select text on a public HTTPS article; invoke Pi Translator from the context menu. Check translation, copy and correction.
-2. Set vision credentials separately. "Select webpage region": draw and confirm. Reliable extracted text uses the text API; screenshot mode sends only the confirmed visible region. Cancel sends nothing; sensitive fields block sending.
-3. Open a local PDF. "Translate document" previews locally; choose a range and start. Check pause/resume, source navigation/export. Unified multimodal tasks authorize formula regions and scan OCR via vision; preview sends nothing. "Recognize page" needs separate confirmation.
-4. Retain a document, correct prose with formulas locked, pin, back up and reopen. Check excerpts/notes and source references. PDF terminology reuse requires selecting confirmed source terms and confirming applicability; old text is not rewritten.
+1. Settings: enter TEXT credentials, connect/save. If model discovery is unavailable, enter the model ID and validate/save that model.
+2. On a public HTTPS article, select English text and invoke the context-menu translation command. Check the card, copy, and full/sentence views. Pin the page sidebar and select different text to update it.
+3. Start webpage bilingual translation (Translate article). Check inline source/translation pairs, pause/resume, display options, and clear to restore the page.
+4. Configure VISION separately. Select webpage region, draw and confirm. Reliable locally extracted text uses TEXT; screenshot mode sends only the confirmed visible region. Cancel sends nothing.
+5. Open a local PDF: preview stays local; choose a range and start. Check pause/resume, source comparison, formula rendering and export. Multimodal tasks authorize paragraph images/scan OCR only within the confirmed scope. Optional OCR-specific mode needs an official Qwen profile supporting qwen3.5-ocr.
+6. Save a document locally, correct prose with formulas locked, pin, back up and reopen. Check excerpts/notes. Term reuse shows sources and requires selecting confirmed terms plus confirming applicability; old text is not rewritten.
 
-Offscreen runs bundled code for authorized PDF tasks only. Saved results, notes and term sources stay local; backups include source titles/URLs/filenames. Requests go directly to the provider. No bundled keys/PDFs, analytics or remote code. Same-ID upgrades retain local data; session data follows Edge's session lifetime.
+Offscreen runs bundled code only for user-started PDF tasks. Requests go directly to the configured provider. No bundled keys/PDFs, analytics or remote code. Saved records stay local; backups can include source titles/URLs/filenames. Same-ID upgrades retain local data; session data follows Edge session lifetime.

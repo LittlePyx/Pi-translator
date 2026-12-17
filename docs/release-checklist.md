@@ -30,6 +30,8 @@ npm run check:release
 `check:release` 会重新生成 `$packagePath`，并核对源码版本、构建清单、Manifest V3、ZIP 路径、文件清单、内容及 SHA-256。任何一步失败都不能创建 tag 或上传商店。
 
 - `build:edge` / `zip:edge` 生成 `build-info.json`，记录源码内容指纹、提交标识与构建时间；诊断报告必须能区分同版本号的不同产物。源码指纹不代表真实模型质量已验收。
+- 复核 Chrome 包时设置 `PI_E2E_BROWSER=chrome` 并指向对应的 `.output/chrome-mv3`，离线夹具默认使用 Playwright 的完整 Chromium。仅装 headless shell 时扩展后台无法启动。
+- `test:e2e:built` 通过 `PI_E2E_OFFLINE=1` 使用本地回放。直接运行独立的离线用例时同样设置这个变量。测试页面和接口由夹具提供，保留回环地址供本机测试服务器使用。
 - 默认 Edge 回归包含 `pdf-equation-numbering.spec.ts` 和 `pdf-product-workflow.spec.ts`。便携编号用例使用本地生成的测试 PDF，不能因缺少本机论文而跳过；HATNet 专项仍需显式配置 `PI_PDF_REGRESSION_SOURCE`。不要把可选跳过计为通过。
 - 本轮开发验证不要覆盖原有同版本 ZIP。发布时先确定最终版本，再为最终精确包运行一致性与加载验收。
 
@@ -145,16 +147,22 @@ npm run check:release
 
 ### 精确 ZIP 安装与跨版本升级
 
-`tests/e2e/release-upgrade.spec.ts` 是旧设置迁移与重启检查，不能替代跨版本验收。另以 `release-package-acceptance.spec.ts` 在独立临时 Edge 档案运行精确 ZIP：
+`release-upgrade.spec.ts` 负责旧设置迁移。精确包验收另用临时 Edge 档案，分别加载归档版、固定目录所用旧版和最近开发版。示例路径按本轮已有的本地包填写。
 
 ```powershell
-$env:PI_RELEASE_PACKAGE_ZIP = '最终 0.16.0 ZIP 的绝对路径'
-$env:PI_RELEASE_PUBLISHED_BASELINE_ZIP = '正式发布 0.15.0 ZIP 的绝对路径'
-$env:PI_RELEASE_DEVELOPMENT_BASELINE_ZIP = '最近开发 0.15.0 ZIP 的绝对路径'
+$env:PI_RELEASE_PACKAGE_ZIP = (Resolve-Path -LiteralPath $packagePath).Path
+$env:PI_RELEASE_BASELINE_VERSION = '0.16.0'
+$env:PI_RELEASE_ARCHIVED_BASELINE_ZIP = (Resolve-Path -LiteralPath '.output/tex-selection-translator-0.16.0-edge.zip').Path
+$env:PI_RELEASE_RECENT_BASELINE_ZIP = (Resolve-Path -LiteralPath '.output/tex-selection-translator-0.17.0-edge.zip').Path
+$env:PI_RELEASE_DEVELOPMENT_BASELINE_VERSION = '0.22.0'
+$env:PI_RELEASE_DEVELOPMENT_BASELINE_ZIP = (Resolve-Path -LiteralPath '.output/tex-selection-translator-0.22.0-edge.zip').Path
 $env:PI_RELEASE_STORAGE_FIXTURE = '脱敏本机保护样本 JSON 的绝对路径'
 npx playwright test tests/e2e/release-package-acceptance.spec.ts --output='新的验收目录'
 ```
 
-记录三个 ZIP 的 SHA-256 和来源。保护样本只含白名单旧译文 / 公式 / 人工修正 / 历史、固定记录、术语出处、摘录笔记与假凭据；不读取日常 Edge 档案或真实 Key。在同一临时安装路径解包新版本，并调用扩展 Reload，等新后台运行 0.16.0 后再完全退出 / 重启 Edge；仅替换文件后重启可能仍执行旧后台缓存。必须确认扩展 ID 不变、0.15.0 → 0.16.0、整份受保护本机值相等、可续读与备份、再次重启仍相等。历史收藏键也须保留，但不包含在当前文档库备份中。仅会话数据应先由用户显式保留，不能把 Edge 会话生命周期误判为升级删除。
+- 记录每个 ZIP 的版本、来源和 SHA-256。只使用脱敏样本与假凭据。核对旧译文、公式、人工修正、修订、固定记录、术语、摘录、笔记和阅读位置。
+- 完整样本的 `local` 与 `developmentAdditions` 合并后，`piPdfReadingAnnotationsV1` 至少应有一份含批注的 PDF，并提供对应的 `annotationPdf`。旧版基础样本缺少批注，无法验证从最近列表隐藏文档后保留笔记及恢复的流程。
+- 在同一路径替换测试包，调用扩展 Reload，等新后台运行候选版本，再完全退出并重启临时 Edge。核对扩展 ID 和受保护的本机值，验证继续阅读及备份恢复。仅会话数据应提前显式保留。
+- 使用 0.22.0 基线时先在旧版快捷面板保存一个词。核对同 ID 重载、重启及新档案恢复后的完整词条。没有原文定位的旧词不应关联当前标签页。含生词的文档库备份为 v11，导入时保留本机同名词。未保存的草稿不属于备份内容。
 
 最终 ZIP 可解压后通过 `PI_E2E_EXTENSION_PATH` 指向现有模拟提供方功能夹具，避免复验时重新编译取代已核验的 ZIP；测试结果应明确标识模拟请求与实际旧结果离线回放，不据此增加模型语义质量结论。未设置路径的精确包用例会跳过，跳过不等于验收通过。
