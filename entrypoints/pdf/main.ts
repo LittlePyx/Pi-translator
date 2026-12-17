@@ -69,9 +69,19 @@ import type { SelectionSnapshot } from '../../core/selection/types';
 import { extractPdfRegionText, type PositionedPdfText } from '../../core/pdf/region-text';
 import { resolvePdfFormulaCaptureRegion } from '../../core/pdf/formula-capture-region';
 import {
-  resolvePdfTextSelectionSnap,
   type PdfTextSelectionSnap,
 } from '../../core/pdf/text-selection-snap';
+import {
+  closestTextLayer,
+  compactSelectionGestureText,
+  snapPdfSelectionSmartlyInDom,
+} from './pdf-selection-dom';
+import {
+  rangeForSearchPart,
+  renderedSearchSpans,
+  searchTextItemsForPdfPage,
+  searchTextItemsForTemporaryOcrPage as extractSearchTextItemsForTemporaryOcrPage,
+} from './pdf-search-dom';
 import type { ImageTranslationPurpose, PdfSourceLocation } from '../../core/translation/types';
 import { shouldUseVisionForPdfFormula } from '../../core/translation/formula-detection';
 import { formulaDocumentIssues, formulaDocumentText, type FormulaDocument } from '../../core/translation/formula-document';
@@ -5371,120 +5381,17 @@ function updateRegionAction(): void {
   renderRegionQueue();
 }
 
-function closestTextLayer(node: Node | null): HTMLElement | undefined {
-  const element = node instanceof Element ? node : node?.parentElement;
-  return element?.closest<HTMLElement>('.textLayer') ?? undefined;
-}
-
-function boundaryTextNode(
-  container: Node,
-  offset: number,
-  edge: 'start' | 'end',
-): { node: Text; offset: number } | undefined {
-  if (container instanceof Text) {
-    return { node: container, offset: clamp(offset, 0, container.data.length) };
-  }
-  const children = [...container.childNodes];
-  const candidate = edge === 'start'
-    ? children[Math.min(offset, children.length - 1)]
-    : children[Math.max(0, Math.min(offset - 1, children.length - 1))];
-  if (!candidate) return undefined;
-  if (candidate instanceof Text) {
-    return { node: candidate, offset: edge === 'start' ? 0 : candidate.data.length };
-  }
-  const walker = document.createTreeWalker(candidate, NodeFilter.SHOW_TEXT);
-  const textNodes: Text[] = [];
-  let current = walker.nextNode();
-  while (current) {
-    textNodes.push(current as Text);
-    current = walker.nextNode();
-  }
-  const node = edge === 'start' ? textNodes[0] : textNodes.at(-1);
-  if (!node) return undefined;
-  return { node, offset: edge === 'start' ? 0 : node.data.length };
-}
-
 function snapPdfSelectionSmartly(
   gesture?: TextSelectionGesture,
   gestureEndX?: number,
   gestureEndY?: number,
 ): PdfTextSelectionSnap | undefined {
-  const selection = window.getSelection();
-  if (!selection || selection.isCollapsed || selection.rangeCount !== 1) return;
-  const range = selection.getRangeAt(0);
-  const start = boundaryTextNode(range.startContainer, range.startOffset, 'start');
-  const end = boundaryTextNode(range.endContainer, range.endOffset, 'end');
-  if (!start || !end) return;
-  const startLayer = closestTextLayer(start.node);
-  if (!startLayer || startLayer !== closestTextLayer(end.node)) return;
-  const layerBounds = startLayer.getBoundingClientRect();
-  const nodes: Text[] = [];
-  const items = [...startLayer.querySelectorAll<HTMLElement>('span')]
-    .flatMap((span) => {
-      const bounds = span.getBoundingClientRect();
-      const textNodes: Text[] = [];
-      const walker = document.createTreeWalker(span, NodeFilter.SHOW_TEXT);
-      let current = walker.nextNode();
-      while (current) {
-        const text = current as Text;
-        if (text.data) textNodes.push(text);
-        current = walker.nextNode();
-      }
-      return textNodes.map((node) => {
-        nodes.push(node);
-        return {
-          text: node.data,
-          left: bounds.left - layerBounds.left,
-          top: bounds.top - layerBounds.top,
-          right: bounds.right - layerBounds.left,
-          bottom: bounds.bottom - layerBounds.top,
-        };
-      });
-    });
-  const startIndex = nodes.indexOf(start.node);
-  const endIndex = nodes.indexOf(end.node);
-  if (startIndex < 0 || endIndex < 0) return;
-  const resolved = resolvePdfTextSelectionSnap(items, {
-    startIndex,
-    startOffset: start.offset,
-    endIndex,
-    endOffset: end.offset,
-    pageWidth: layerBounds.width,
-    pageHeight: layerBounds.height,
-    ...(gesture ? { gestureStartX: gesture.startX - layerBounds.left } : {}),
-    ...(gesture ? { gestureStartY: gesture.startY - layerBounds.top } : {}),
-    ...(gestureEndX !== undefined ? { gestureEndX: gestureEndX - layerBounds.left } : {}),
-    ...(gestureEndY !== undefined ? { gestureEndY: gestureEndY - layerBounds.top } : {}),
+  return snapPdfSelectionSmartlyInDom({
+    gesture,
+    gestureEndX,
+    gestureEndY,
     allowExplicitCrossColumn: !continuousSidebarActive,
   });
-  if (!resolved) return;
-  const startNode = nodes[resolved.startIndex];
-  const endNode = nodes[resolved.endIndex];
-  if (!startNode || !endNode) return;
-  const snapped = document.createRange();
-  try {
-    snapped.setStart(startNode, resolved.startOffset);
-    snapped.setEnd(endNode, resolved.endOffset);
-  } catch {
-    return;
-  }
-  if (!snapped.toString().trim()) return;
-  selection.removeAllRanges();
-  selection.addRange(snapped);
-  requestAnimationFrame(() => {
-    const endOfContent = startLayer.querySelector<HTMLElement>('.endOfContent');
-    if (endOfContent) {
-      startLayer.append(endOfContent);
-      endOfContent.style.removeProperty('width');
-      endOfContent.style.removeProperty('height');
-    }
-    startLayer.classList.remove('selecting');
-  });
-  return resolved;
-}
-
-function compactSelectionGestureText(value: string): string {
-  return value.replaceAll(/\s+/gu, ' ').trim();
 }
 
 function rememberCompletedTextSelectionGesture(
@@ -6732,66 +6639,6 @@ function stopSearchIndexing(): void {
   searchIndexing = false;
 }
 
-function renderedSearchSpans(pageElement: HTMLElement): HTMLElement[] {
-  const textLayer = pageElement.querySelector<HTMLElement>('.textLayer');
-  if (!textLayer) return [];
-  return [...textLayer.querySelectorAll<HTMLElement>('span')].filter((span) => (
-    !span.classList.contains('markedContent') &&
-    span.getAttribute('role') !== 'img' &&
-    Boolean(normalizePdfSearchText(span.textContent ?? ''))
-  ));
-}
-
-function originalOffsetForNormalizedOffset(value: string, normalizedOffset: number): number {
-  const leadingWhitespace = value.length - value.trimStart().length;
-  const trimmed = value.trim();
-  if (normalizedOffset <= 0) return leadingWhitespace;
-  for (let offset = 1; offset <= trimmed.length; offset += 1) {
-    if (normalizePdfSearchText(trimmed.slice(0, offset)).length >= normalizedOffset) {
-      return leadingWhitespace + offset;
-    }
-  }
-  return leadingWhitespace + trimmed.length;
-}
-
-function textPositionAtOffset(
-  element: HTMLElement,
-  requestedOffset: number,
-): { node: Text; offset: number } | undefined {
-  const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
-  let remaining = Math.max(0, requestedOffset);
-  let last: Text | undefined;
-  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-    const text = node as Text;
-    last = text;
-    if (remaining <= text.data.length) return { node: text, offset: remaining };
-    remaining -= text.data.length;
-  }
-  return last ? { node: last, offset: last.data.length } : undefined;
-}
-
-function rangeForSearchPart(
-  span: HTMLElement | undefined,
-  startOffset: number,
-  endOffset: number,
-): Range | undefined {
-  if (!span) return undefined;
-  const value = span.textContent ?? '';
-  const start = textPositionAtOffset(
-    span,
-    originalOffsetForNormalizedOffset(value, startOffset),
-  );
-  const end = textPositionAtOffset(
-    span,
-    originalOffsetForNormalizedOffset(value, endOffset),
-  );
-  if (!start || !end) return undefined;
-  const range = document.createRange();
-  range.setStart(start.node, start.offset);
-  range.setEnd(end.node, end.offset);
-  return range.collapsed ? undefined : range;
-}
-
 function refreshPdfSearchHighlightsForPage(pageElement: HTMLElement): void {
   const spans = renderedSearchSpans(pageElement);
   for (const span of spans) {
@@ -7062,33 +6909,11 @@ function navigateToPdfSearchResult(index: number): void {
 function searchTextItemsForTemporaryOcrPage(
   page: CoordinateOcrPage | undefined,
 ): PdfSearchTextItem[] {
-  if (!page) return [];
-  return selectableOcrBlocks(page).map((block) => ({
-    str: block.text,
-    hasEOL: true,
-    topRatio: clamp(rotatePdfViewRect({leftRatio:block.box.left,topRatio:block.box.top,widthRatio:block.box.width,heightRatio:block.box.height},viewRotation).topRatio,0,1),
-  }));
+  return extractSearchTextItemsForTemporaryOcrPage(page, viewRotation);
 }
 
 async function searchTextItemsForPage(page: PDFPageProxy): Promise<PdfSearchTextItem[]> {
-  const content = await page.getTextContent();
-  const viewport = page.getViewport({ scale: 1, rotation:(page.rotate+viewRotation)%360 });
-  const items: PdfSearchTextItem[] = [];
-  for (const item of content.items) {
-    if (!('str' in item) || !normalizePdfSearchText(item.str)) continue;
-    const point = viewport.convertToViewportPoint(item.transform[4],item.transform[5]);
-    const topRatio = viewport.height > 0
-      ? clamp(point[1]! / viewport.height, 0, 1)
-      : undefined;
-    items.push({
-      str: item.str,
-      ...(item.hasEOL ? { hasEOL: true } : {}),
-      ...(topRatio === undefined ? {} : { topRatio }),
-    });
-  }
-  return items.length
-    ? items
-    : searchTextItemsForTemporaryOcrPage(temporaryOcrPages.get(page.pageNumber));
+  return searchTextItemsForPdfPage(page, viewRotation, temporaryOcrPages.get(page.pageNumber));
 }
 
 function updatePdfSearchIndexFromTemporaryOcrPage(
