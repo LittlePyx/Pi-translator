@@ -1,0 +1,7 @@
+Pi Translator v0.23.1 patch release
+
+Fixes an issue in Pi PDF reader where region-selecting a scanned or text-layer-free PDF without a configured multimodal/vision model could silently fall back to a text-only model that ignores image_url payloads and repeatedly outputs the same hallucinated prompt text.
+
+Before auto-falling back to the active text profile for image-region translation, Pi Translator now verifies image-input capability with a lightweight bundled visual check. If the active model does not support vision, Pi Translator immediately stops and guides the user to Settings -> Formula & Image Enhancement instead of sending the screenshot or saving a non-vision model as the vision profile.
+
+Also expands HTTP 400/422 error classification for text-only providers rejecting image_url payloads. Extension permissions, locales, and privacy practices are unchanged.

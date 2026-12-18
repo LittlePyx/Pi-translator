@@ -3,7 +3,7 @@
 <p>
   <a href="https://chromewebstore.google.com/detail/pi-translator/kjmmpddgnleabbdnkbocmpknionejgfd"><img src="https://img.shields.io/chrome-web-store/v/kjmmpddgnleabbdnkbocmpknionejgfd?label=Chrome%20Web%20Store&logo=googlechrome&logoColor=white&color=1a73e8" alt="Chrome Web Store"></a>
   <a href="https://microsoftedge.microsoft.com/addons/detail/edfkcddhenkhdkedhnmcebmmfacabcjf"><img src="https://img.shields.io/badge/Edge%20Add--ons-Live-0078D7?logo=microsoftedge&logoColor=white" alt="Microsoft Edge Add-ons"></a>
-  <a href="https://github.com/LittlePyx/Pi-translator/releases"><img src="https://img.shields.io/badge/version-0.23.0-2ea043" alt="Version 0.23.0"></a>
+  <a href="https://github.com/LittlePyx/Pi-translator/releases"><img src="https://img.shields.io/badge/version-0.23.1-2ea043" alt="Version 0.23.1"></a>
   <a href="PRIVACY.md"><img src="https://img.shields.io/badge/Privacy-Local--First%20BYOK-6e5494" alt="Local-First BYOK"></a>
 </p>
 

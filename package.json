@@ -1,6 +1,6 @@
 {
   "name": "tex-selection-translator",
-  "version": "0.23.0",
+  "version": "0.23.1",
   "private": true,
   "description": "Browser extension for Microsoft Edge and Google Chrome: bilingual & selection translation on web pages, Overleaf, and PDF documents.",
   "type": "module",
