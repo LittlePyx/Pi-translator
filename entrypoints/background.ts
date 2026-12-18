@@ -22,6 +22,7 @@ import {
 } from '../core/diagnostics/event-log';
 import { buildLocalDiagnosticReport } from '../core/diagnostics/local-report';
 import { reportedProviderUsage } from '../core/translation/provider-usage';
+import { getApiModelCapabilities } from '../core/translation/api-capability-repository';
 import {createNoteSummaryHandlers} from '../core/background/note-summary-handlers';
 import {createPassageExplanationHandlers} from '../core/background/passage-explanation-handlers';
 import {preparePdfFormulaProseRepair,finishPdfFormulaProseRepair,type RepairPdfFormulaProseRequest} from '../core/pdf/formula-prose-repair';
@@ -3801,6 +3802,35 @@ async function translateImageRegion(
         'API_PERMISSION_REQUIRED',
         `Permission for ${apiPermission} is required.`,
       );
+    }
+    if (autoSelectedVisionProfile) {
+      const capabilities = await getApiModelCapabilities(profile.apiBaseUrl, visionModel);
+      assertActiveRequest(tabId, request.requestId, controller);
+      if (capabilities.vision === false) {
+        throw new TranslationError(
+          'VISION_NOT_CONFIGURED',
+          '当前未配置支持视觉的多模态模型，且默认文字模型不支持图片输入。请在「设置 → 公式与图像增强」配置视觉模型。',
+        );
+      }
+      if (capabilities.vision !== true) {
+        try {
+          await translator.testVisionCapability(
+            { model: visionModel },
+            { apiKey, apiBaseUrl: profile.apiBaseUrl },
+            controller.signal,
+          );
+        } catch (error) {
+          const normalized = toTranslationError(error);
+          if (normalized.code === 'VISION_MODEL_UNSUPPORTED') {
+            throw new TranslationError(
+              'VISION_NOT_CONFIGURED',
+              '当前未配置支持视觉的多模态模型，且默认文字模型不支持图片输入。请在「设置 → 公式与图像增强」配置视觉模型。',
+            );
+          }
+          throw normalized;
+        }
+        assertActiveRequest(tabId, request.requestId, controller);
+      }
     }
     queueProgress({
       requestId: request.requestId,

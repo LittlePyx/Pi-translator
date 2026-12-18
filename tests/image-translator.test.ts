@@ -307,6 +307,20 @@ describe('image region translator', () => {
     expect(fetchMock).toHaveBeenCalledOnce();
   });
 
+  it('maps DeepSeek and common text-only image_url rejections to VISION_MODEL_UNSUPPORTED', () => {
+    expect(mapHttpError(
+      400,
+      null,
+      'Failed to deserialize the JSON body into the target type: messages[0]: unknown variant `image_url`, expected `text`',
+    )).toMatchObject({ code: 'VISION_MODEL_UNSUPPORTED' });
+    expect(mapHttpError(400, null, 'messages[0].content must be a string')).toMatchObject({
+      code: 'VISION_MODEL_UNSUPPORTED',
+    });
+    expect(mapHttpError(400, null, '当前模型不支持图片输入')).toMatchObject({
+      code: 'VISION_MODEL_UNSUPPORTED',
+    });
+  });
+
   it('streams the translation field while retaining the final recognized text', async () => {
     const encoder = new TextEncoder();
     const deltas = [

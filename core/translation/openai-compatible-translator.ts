@@ -228,7 +228,7 @@ export function mapHttpError(
   }
   if (
     (status === 400 || status === 422) &&
-    /does not support.{0,40}(?:image|vision|multimodal)|(?:image_url|vision|multimodal).{0,40}(?:unsupported|not support|invalid)|not an? (?:vision|multimodal) model/i.test(providerMessage ?? '')
+    /does not support.{0,40}(?:image|vision|multimodal)|(?:image_url|vision|multimodal).{0,40}(?:unsupported|not support|invalid|not allowed)|unknown variant\s*['"`]?image_url['"`]?|expected\s*['"`]?text['"`]?|content must be a string|not an? (?:vision|multimodal) model|不支持(?:图片|图像|视觉|多模态)/i.test(providerMessage ?? '')
   ) {
     return new TranslationError(
       'VISION_MODEL_UNSUPPORTED',

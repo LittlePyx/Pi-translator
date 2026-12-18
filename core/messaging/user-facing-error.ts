@@ -40,7 +40,7 @@ const ERROR_MESSAGES: Record<TranslationErrorCode, string> = {
   LOCAL_TRANSLATION_INCOMPLETE: '浏览器未译完所有段落，请分段重试。',
   INVALID_RESPONSE: 'API 返回格式异常，请重试或切换模型。',
   LATEX_VALIDATION_FAILED: '模型没有完整保留 LaTeX 结构，结果已被拦截。',
-  VISION_NOT_CONFIGURED: '需要先配置公式与图像增强，才能处理截图或扫描区域。普通文字翻译仍可使用；扫描页“识别本页”需要官方 Qwen / 阿里云百炼。',
+  VISION_NOT_CONFIGURED: '当前未配置支持视觉的多模态模型（或默认文字模型不支持图片输入），无法识别截图、扫描页或复杂公式。请在「设置 → 公式与图像增强」配置视觉模型；普通文字翻译仍可使用；扫描页“识别本页”需要官方 Qwen / 阿里云百炼。',
   VISION_MODEL_UNSUPPORTED: '当前视觉模型不支持图片输入，请在设置中选择支持图像理解的模型。',
   OCR_NOT_SUPPORTED: '当前接口不能生成可靠的扫描 PDF 文字层；仍可使用框选翻译。坐标 OCR 目前支持官方 Qwen / 阿里云百炼接口。',
   OCR_INVALID_RESPONSE: 'OCR 没有返回可靠的文字坐标，未生成文字层；请调整识别区域或继续使用框选翻译。',

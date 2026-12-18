@@ -1,3 +1,13 @@
+## 2026-12-18 · 未配置多模态模型时，无文字层/扫描 PDF 框选反复返回同一句话
+
+- **现象**　真实用户反馈：使用 Pi PDF 阅读器打开某篇文献时，无法划词翻译，且无论框选页面何处，翻译结果始终是同一句话（形似内部测试句）；更换另一篇 PDF 后恢复正常。用户未单独配置多模态/视觉模型。
+- **原因**　两篇 PDF 的差异在于文字层：有正常内嵌文字层的 PDF，划词与普通框选均走本地文字提取 → 文字翻译接口；而扫描件或缺少可用文字层的 PDF，既无法拖选文字，框选也会因 `extractPdfRegionText` 无可靠文本而强制进入 `TRANSLATE_IMAGE_REGION`。此前 `entrypoints/background.ts` 在 `visionApiProfileId` 为空时直接静默回退到当前纯文字接口 `activeApiProfileId`，**未经 `testVisionCapability()` 核验**即发送 `{ type: 'image_url' }` + 固定中文提示词 `basePrompt`（`temperature=0`）。部分纯文字模型或兼容网关不会返回 400，而是静默忽略 `image_url` 并仅按固定提示词确定性幻觉出同一句示例/占位 JSON，同时还会把该盲模型错误写入 `vision: true` 能力缓存与 `rememberSuccessfulVisionProfile`。此外 `openai-compatible-translator.ts` 的 400 报错正则遗漏了 `unknown variant 'image_url'`、`expected 'text'`、`content must be a string` 与中文“不支持图片/多模态”等典型拒收响应，且 `testVisionCapability()` 在 200 错答时未缓存 `vision: false`。
+- **处理**　
+  1. 在 `entrypoints/background.ts` 的 `translateImageRegion` 中，当 `autoSelectedVisionProfile` 为真（未显式配置独立视觉模型）且能力缓存尚未确认 `vision === true` 时，先执行 `testVisionCapability()` 核验 4 字符测试图；若为 `vision === false` 或核验失败，立即抛出 `VISION_NOT_CONFIGURED` 引导用户前往「设置 → 公式与图像增强」配置支持图像理解的多模态模型，不再向盲模型发送框选图，也不会错误保存视觉配置。
+  2. 在 `core/translation/openai-compatible-translator.ts` 中扩展 `VISION_MODEL_UNSUPPORTED` 匹配规则覆盖主流纯文字接口拒收图片报错（保留显式视觉配置下不因 4 字符探测偏差永久锁死 `vision: false` 的既有策略）。
+  3. 优化 `core/messaging/user-facing-error.ts` 中 `VISION_NOT_CONFIGURED` 提示文案，明确说明未配置视觉模型或默认文字模型不支持识图时的处理方案。
+- **离线验证**　在 `tests/image-translator.test.ts` 新增离线单元测试，验证 `unknown variant image_url`、`content must be a string` 与中文拒收文案均正确映射为 `VISION_MODEL_UNSUPPORTED`；全量 `typecheck` 与 `vitest run` 通过。未调用真实模型，后续需在真实纯文字接口 + 扫描 PDF 上复核实测体验。
+
 ## 2026-12-16 · 第 47 页含公式正文缺少“解释本段”
 
 - **现场**　78 页综述第 47 页第三段 `P47B3` 介绍残差连接，式（6.2）和对图 6.2 的引用都在这段里。构建 `3eef57a7c48a` 首次长程检查在 300 秒超时前只写完 11 项，未拿到该次中断点的完整轨迹。另查第 39、41 页可以往返。加入分步计时后，前 16 项通过，到第 47 页能找到原段，等了 14.5 秒仍没有解释按钮。见 `output/0221-passage-sources-20261216/` 中的 `modern1.log`、`modern-diagnose.log`、`modern2.log` 和 `modern2` 下的 `failed.png`。两次中断分开记录。
