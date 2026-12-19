@@ -37,6 +37,8 @@ describe('PDF translation prose completeness', () => {
     ['b Train Predict x1 x2 x3 r1 r2 h h g g', 'b 训练 预测 $x_1$ $x_2$ $x_3$ $r_1$ $r_2$ $h$ $h$ $g$ $g$'],
     ['C-SA(F) = F * Sigmoid(ReLU(GAP(F)W_1)W_2), (17)', String.raw`\[C-SA(F)=F*Sigmoid(ReLU(GAP(F)W_1)W_2)\tag{17}\]`],
     [String.raw`\[x=y\]`, String.raw`\[x=y\]`],
+    ['vk = { v0,p ≠ 0, over Kk, elsewhere.', String.raw`\[v_k = \begin{cases} v^p \neq 0, & \text{over } K_k, \\ 0, & \text{elsewhere.} \end{cases}\]`],
+    ['f(x) = { 1, x > 0, 0, otherwise.', String.raw`\[f(x) = \begin{cases} 1, & x > 0, \\ 0, & \text{otherwise.} \end{cases}\]`],
   ])('allows concise headings, identifiers and non-prose: %s', (text, translation) => {
     expect(pdfTranslationProseIssues(text, translation, 'zh-CN')).toEqual([]);
   });
@@ -160,6 +162,18 @@ describe('PDF translation prose completeness', () => {
     })));
     expect(combined.visualFallbackMessage).toContain('区域 1');
     expect(combined.formulaDocument).toBeUndefined();
+  });
+
+  it('merges repeated model uncertainty spans into one concise review message', () => {
+    const outcome = pdfBackgroundVisualOutcome({ id: 'P3B1', text: 'Figure 1: Framework architecture.', visualPurpose: 'figure', containsFormula: false }, {
+      translatedText: '图 1：框架结构。',
+      formulaNeedsReview: true,
+      formulaLatex: [],
+      uncertainSpans: ['[无法辨认]les', 'Func[无法辨认]', '[无法辨认]les'],
+    }, 'zh-CN');
+    expect(outcome.formulaReviewMessage).toContain('模型报告局部内容不确定：[无法辨认]les、Func[无法辨认]');
+    expect(outcome.formulaReviewMessage?.match(/模型报告局部内容不确定：/g)).toHaveLength(1);
+    expect(outcome.visualProcessed).toBe(false);
   });
 
   it('does not throw away a legacy reply when optional registration exceeds its limits', () => {

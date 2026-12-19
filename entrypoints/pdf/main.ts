@@ -3053,7 +3053,13 @@ function renderPdfFormulaReview(
   const notice = document.createElement('div');
   notice.className = 'pdf-formula-review-notice';
   notice.textContent = block.formulaReviewMessage
-    ? block.formulaReviewDraft ? t('待核对译文 · 请对照原文') : t('正文译文已保留 · 公式待核对')
+    ? block.formulaReviewDraft
+      ? t('待核对译文 · 请对照原文')
+      : block.kind === 'figure'
+        ? t('图注已翻译 · 局部标签待核对')
+        : block.kind === 'table'
+          ? t('表格已保留 · 局部数据待核对')
+          : t('正文译文已保留 · 公式待核对')
     : block.visualFallbackMessage === '纯文本模式下公式保持原样'
       ? t('当前仅文字模式 · 本段保留原文')
       : t('未取得可靠译文 · 暂保留原文');
@@ -3062,7 +3068,6 @@ function renderPdfFormulaReview(
   container.append(notice, content);
   const details = document.createElement('details');
   details.className = 'pdf-formula-review-details';
-  if (block.formulaReviewMessage) details.open = true;
   if (block.formulaDocument) {
     notice.textContent = /正文|漏译|目标语言/u.test(block.formulaReviewMessage ?? '')
       ? t('译文完整性待核对 · 已保留译文与公式')

@@ -80,5 +80,9 @@ describe('rendered formula detection', () => {
     )).toBe(false);
     expect(shouldUseVisionForPdfFormula('We log every result for later inspection.')).toBe(false);
     expect(shouldUseVisionForPdfFormula('The experiment finishes in 10 min.')).toBe(false);
+    expect(shouldUseVisionForPdfFormula('²This hypothesis, however, is still an open question. See [28].')).toBe(false);
+    expect(shouldUseVisionForPdfFormula('¹ Note that all layers share the same dimension.')).toBe(false);
+    expect(shouldUseVisionForPdfFormula('²Here F(x) = H(x) - x holds for all layers.')).toBe(true);
+    expect(shouldUseVisionForPdfFormula('The residual norm is x² + y².')).toBe(true);
   });
 });

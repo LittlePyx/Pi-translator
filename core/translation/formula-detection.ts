@@ -73,9 +73,11 @@ export function shouldUseVisionForPdfFormula(text: string): boolean {
 
   // Query strings and documentation links commonly contain '=' and '_'. Strip
   // them before applying deliberately permissive PDF-text-layer heuristics.
-  // A superscript before "Surname, I.," is a bibliography marker, not an exponent.
-  // Keep genuine powers, equation labels and superscripts elsewhere unchanged.
+  // A superscript before "Surname, I.," is a bibliography marker, and a leading
+  // superscript before a capitalized prose word (e.g. "²This hypothesis...") is
+  // a footnote marker, not an exponent. Keep genuine powers and equations intact.
   const withoutUrls = normalized.replace(URL_LIKE, ' ').replace(EMAIL_LIKE, ' ')
+    .replace(/^[¹²³⁴⁵⁶⁷⁸⁹⁰]+(?=\s*[A-Z][a-z]{2,})/u, '')
     .replace(/(^|\s)[¹²³⁴⁵⁶⁷⁸⁹⁰]+(?=\s+[A-Z][A-Za-z’'-]+(?:\s+[A-Z][A-Za-z’'-]+){0,2},\s*[A-Z]\.)/gu,'$1').trim();
   if (!withoutUrls) return false;
   return Boolean(

@@ -1,3 +1,24 @@
+## 2026-12-19 · 纯文字脚注因段首上标数字被误判为含公式段落而提示「部分公式待核对」（真实千问模型复现）
+
+- **真实模型证据**　在双栏论文 `ResNet_TwoColumn_CVPR.pdf` 第 3 页（`1512.03385.pdf`）使用真实千问多模态模型翻译整页时，左栏底部纯文字脚注 `²This hypothesis, however, is still an open question. See [28].` 虽已完整翻出 `²然而，该假设仍是一个未决问题。参见文献[28]。`，却仍触发「部分公式待核对 · 其余公式与正文已保留」并进入核对清单。
+- **原因**　`core/translation/formula-detection.ts` 中的 `shouldUseVisionForPdfFormula()` 仅排除了参考文献作者前的上标（`Surname, I.,`），未排除脚注段首引导上标数字（如 `²This ...`）。因此 `SCRIPT_CHARACTER` 将该纯文字脚注误判为 `containsFormula: true`；当真实模型正确译出正文且未登记多余公式时，后续校验 `block.containsFormula && !formulaDocument.formulas.length` 触发「模型未登记本段公式」误报。
+- **处理**　在 `core/translation/formula-detection.ts` 的 `shouldUseVisionForPdfFormula()` 中剥离段首紧接首字母大写英文正文词（≥3 字母）的脚注上标数字 `^[¹²³⁴⁵⁶⁷⁸⁹⁰]+(?=\s*[A-Z][a-z]{2,})`；不放宽公式登记校验，且含真实公式的脚注（如 `²Here F(x) = H(x) - x`）及普通幂次（如 `x²`）仍保持 `true`。
+- **验证**
+  - **离线单元测试**：在 `tests/formula-detection.test.ts` 新增脚注段首上标回归用例，9/9 通过（纯文字脚注返回 `false`、含公式脚注与 `x²` 仍返回 `true`）；`npm run typecheck` 及 `npm run build:chrome`（`87c244b37897`）通过。
+  - **真实模型复测**：使用 `87c244b37897` 配合真实千问多模态模型重跑 `ResNet_TwoColumn_CVPR.pdf` 第 3 页整页翻译，`20/20` 全部完成，纯文字脚注不再因段首上标 `²` 误判为含公式段落。
+
+## 2026-12-18 · 独立分段函数公式因含 over/elsewhere 被误判漏译正文而回退原文（真实千问模型复现）
+
+- **真实模型证据**　在 `FastVPINNs_JOSS.pdf`（SHA-256 开源论文第 2 页）使用真实千问多模态模型翻译当前页时，独立分段函数公式 $v_k = \{ v^p \neq 0,\ \text{over } K_k;\ 0,\ \text{elsewhere.}\}$ 显示「未取得可靠译文 · 暂保留原文」并回退为 PDF.js 破损原文 `vk = {v0,p ≠ 0, over Kk, elsewhere.`。同时第 3 页 `Figure 1` 出现标签不确定时，UI 曾错误显示「公式待核对」且默认展开 10 行重复前缀诊断墙。
+- **原因**　`core/pdf/translation-completeness.ts` 的 `isStandaloneMath()` 未将分段函数常见条件词 `over`、`elsewhere`、`otherwise` 纳入独立数学式允许词表；当真实模型将整条分段函数正确转写为单一 LaTeX `cases` 公式后，公式外正文为空，`pdfTranslationProseIssues()` 误判为「模型仅返回公式或符号，遗漏正文译文」并丢弃了合法译文。另 `entrypoints/pdf/main.ts` 渲染待核对块时强制 `details.open = true` 且未按 `figure`/`table`/`formula` 区分提示文案，`background-document-translation.ts` 对每条不确定词段重复拼接前缀。
+- **处理**　
+  1. 在 `core/pdf/translation-completeness.ts` 的 `isStandaloneMath()` 补充 `over|elsewhere|otherwise`（仍严格要求存在数学关系符且不含英文正文连接词，不放宽正文完整性校验）。
+  2. 在 `entrypoints/pdf/main.ts` 默认折叠 `查看原因与原文截图`（保留顶部单行提示，按需或点公式占位符展开），并区分 `figure`（「图注已翻译 · 局部标签待核对」）与 `table`（「表格已保留 · 局部数据待核对」）。
+  3. 在 `core/pdf/background-document-translation.ts` 抽离 `formatModelUncertaintySummary()`，统一去重并合并多条 `模型报告局部内容不确定：` 前缀，避免回退路径与综述路径重复拼接。
+- **验证**
+  - **离线单元测试**：在 `tests/pdf-translation-completeness.test.ts` 新增分段函数公式（`over`/`elsewhere`/`otherwise`）与重复不确定前缀去重回归用例，`npm run typecheck` 及该测试文件 42/42 用例通过。
+  - **真实模型复测**：使用真实千问多模态模型重跑 `FastVPINNs_JOSS.pdf` 第 2 页（见验证截图 `store-assets/video/_verify/scene3-pdf-reader.png`），前 3 段正文与分段函数 $v_k = \{ v^p \neq 0,\ \text{over } K_k;\ 0,\ \text{elsewhere.}\}$ 均以完整 KaTeX 渲染，0 段回退原文、0 条核对提醒。
+
 ## 2026-12-18 · 未配置多模态模型时，无文字层/扫描 PDF 框选反复返回同一句话
 
 - **现象**　真实用户反馈：使用 Pi PDF 阅读器打开某篇文献时，无法划词翻译，且无论框选页面何处，翻译结果始终是同一句话（形似内部测试句）；更换另一篇 PDF 后恢复正常。用户未单独配置多模态/视觉模型。

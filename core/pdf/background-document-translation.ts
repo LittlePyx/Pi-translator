@@ -144,6 +144,13 @@ export function pdfBackgroundVisualResultIsStructurallySafe(
   );
 }
 
+function formatModelUncertaintySummary(uncertainSpans: readonly string[] | undefined): string | undefined {
+  const items = [...new Set((uncertainSpans ?? [])
+    .map(issue => issue.trim())
+    .filter(issue => issue && !issue.startsWith('公式 LaTeX 未通过自动校验：')))];
+  return items.length ? `模型报告局部内容不确定：${items.join('、')}` : undefined;
+}
+
 export function pdfBackgroundVisualFallbackMessage(
   block: PdfVisualStructureBlock,
   result: PdfVisualStructureResult,
@@ -152,7 +159,8 @@ export function pdfBackgroundVisualFallbackMessage(
     issue.startsWith('公式 LaTeX 未通过自动校验：')
   ));
   if (validationIssue) return validationIssue.replace('公式 LaTeX 未通过自动校验：', '公式结构未通过校验：');
-  if (result.uncertainSpans?.some(issue => issue.trim())) return `模型报告局部内容不确定：${result.uncertainSpans.filter(Boolean).join('；')}`;
+  const uncertaintySummary = formatModelUncertaintySummary(result.uncertainSpans);
+  if (uncertaintySummary) return uncertaintySummary;
   if (!block.containsFormula && !result.formulaNeedsReview) return '视觉结果未通过正文校验';
   if (!result.formulaLatex?.length) return '模型未返回可核对的公式结构';
   return '含公式段落的视觉结果未通过结构校验';
@@ -203,8 +211,8 @@ export function pdfBackgroundVisualOutcome(
           .join('；').slice(0, 1800) };
     }
     const issues = [...formulaDocumentIssues(formulaDocument), ...proseIssues,...pdfFormulaProseIssues(formulaDocument,targetLanguage),...(block.containsFormula?pdfMathFontIssues(block.sourceFontHints,formulaDocument):[])];
-    issues.push(...(result.uncertainSpans ?? []).filter(issue => !issue.startsWith('公式 LaTeX 未通过自动校验：'))
-      .map(issue => `模型报告局部内容不确定：${issue}`));
+    const uncertaintySummary = formatModelUncertaintySummary(result.uncertainSpans);
+    if (uncertaintySummary) issues.push(uncertaintySummary);
     // A correctly bound number remains known even when its mathematical body
     // is a review placeholder. Do not misreport a symbol issue as a missing tag.
     const reviewedNumbers = formulaDocumentParts(formulaDocument).flatMap((part) => 'formula' in part &&
@@ -216,17 +224,18 @@ export function pdfBackgroundVisualOutcome(
       ...(issues.length ? { formulaReviewMessage: issues.join('；').slice(0, 1800) } : {}) };
   }
   const proseIssues = pdfTranslationProseIssues(block.text, translatedText ?? '', targetLanguage, result.recognizedText);
-  const modelUncertainty = (result.uncertainSpans ?? []).filter(issue => !issue.startsWith('公式 LaTeX 未通过自动校验：'));
+  const uncertaintyItem = formatModelUncertaintySummary(result.uncertainSpans);
+  const uncertaintySummary = uncertaintyItem ? [uncertaintyItem] : [];
   if (translatedText && !proseIssues.length && pdfBackgroundVisualResultIsStructurallySafe(block, result)) {
     const issues = [...pdfEquationCoverageIssues(block.equationNumbers, translatedText),...pdfCitationIssues(result.recognizedText??'',translatedText),
-      ...modelUncertainty.map(issue => `模型报告局部内容不确定：${issue}`)];
+      ...uncertaintySummary];
     return { blockId: block.id, translatedText, visualProcessed: !issues.length,
       ...(issues.length ? { formulaReviewMessage: issues.join('；') } : {}) };
   }
   const structuralIssues = pdfBackgroundVisualResultIsStructurallySafe(block, result) ? []
     : [pdfBackgroundVisualFallbackMessage(block, result)];
   const reason = [...new Set([...proseIssues, ...structuralIssues,
-    ...modelUncertainty.map(issue => `模型报告局部内容不确定：${issue}`)])].join('；');
+    ...uncertaintySummary])].join('；');
   const prose = block.containsFormula && translatedText
     ? extractFormulaReviewProse(translatedText, targetLanguage)
     : undefined;

@@ -38,7 +38,7 @@ function isStandaloneMath(text: string): boolean {
   if (!/[=≈≠≤≥∈]/u.test(text) || /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u.test(text) ||
       /\b(?:the|and|is|are|of|to|in|that|with|for|we|where|from|it|as|by|if|or)\b/iu.test(text)) return false;
   return words(text).every(word => word.length <= 2 || /^[A-Z]+(?:-[A-Z]+)*$/u.test(word) ||
-    /^(?:sigmoid|relu|softmax|concat|sin|cos|tan|exp|log|lim|max|min|det|diag|tr|vec)$/iu.test(word));
+    /^(?:sigmoid|relu|softmax|concat|sin|cos|tan|exp|log|lim|max|min|det|diag|tr|vec|over|elsewhere|otherwise)$/iu.test(word));
 }
 
 /** Author/affiliation metadata can retain Latin names while translating only
