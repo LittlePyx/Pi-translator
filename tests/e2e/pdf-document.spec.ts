@@ -835,6 +835,21 @@ for(const limit of [1,2])test(`repairs formula prose once within the whole-task 
     const block=reader.locator('[data-translation-block]').first();expect(images).toBe(1);expect(texts).toBe(limit-1);
     if(limit===2){await expect(block).toContainText('能量关系');await expect(block.locator('.pdf-formula-reference-review')).toHaveCount(0);await expect(block.locator('math')).toHaveCount(1)}else await expect(block).toContainText('待核对');
     await expect(reader.locator('#pdf-document-request-usage')).toContainText(`文字 ${limit-1} 次`);
+    if(limit===1){
+      await reader.locator('#pdf-document-review > summary').click();
+      const repair=reader.locator('#pdf-document-review-list').getByRole('button',{name:'仅修正文'});
+      await expect(repair).toBeVisible();
+      await openPdfTranslationOptions(reader);
+      const budget=reader.locator('#pdf-document-budget-details');
+      if(await budget.getAttribute('open')===null)await budget.locator('summary').click();
+      await reader.locator('#pdf-document-request-limit').fill('2');
+      await reader.locator('#pdf-document-request-limit').press('Tab');
+      await repair.click();
+      await expect(block).toContainText('能量关系');
+      await expect(block.locator('math')).toHaveCount(1);
+      expect(images).toBe(1);
+      expect(texts).toBe(1);
+    }
   }finally{await context.unroute(endpoint,handler);await reader.close();await worker.evaluate(async saved=>{const c=(globalThis as any).chrome;await c.storage.local.clear();await c.storage.session.clear();await c.storage.local.set(saved.local);await c.storage.session.set(saved.session)},saved)}
 });
 

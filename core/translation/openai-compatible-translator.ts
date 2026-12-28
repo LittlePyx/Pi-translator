@@ -12,7 +12,7 @@ import {
 import { buildSystemPrompt, buildUserPrompt } from './prompt-builder';
 import { chatCompletionParameters } from './chat-completion-parameters';
 import {noteSummaryMessages,parseNoteSummary,type NoteSummarySource,type NoteSummaryPoint} from '../content/note-summary';
-import {passageMessages,parsePassageExplanation,type PassageInput} from '../content/passage-explanation';
+import {extractStreamingPassagePoints,passageMessages,parsePassageExplanation,type PassageInput} from '../content/passage-explanation';
 import type {PurposeId} from '../settings/purpose-preferences';
 import { parseCompatibleApiEnvelope, parseStructuredTranslation } from './response-parser';
 import {
@@ -479,6 +479,7 @@ export async function streamedChatContent(
   response: Response,
   onPartialText: (text: string) => void,
   signal?: AbortSignal,
+  onRawContent?: (raw: string) => void,
 ): Promise<string> {
   if (
     !response.body ||
@@ -602,8 +603,12 @@ export async function streamedChatContent(
     if (typeof delta === 'string') {
       if (delta.length > 0) receivedOutputText = true;
       content += delta;
-      const partial = extractPartialTranslation(content);
-      if (partial) onPartialText(partial);
+      if (onRawContent) {
+        onRawContent(content);
+      } else {
+        const partial = extractPartialTranslation(content);
+        if (partial) onPartialText(partial);
+      }
     }
   };
 
@@ -644,11 +649,81 @@ export async function streamedChatContent(
 }
 
 export class OpenAiCompatibleTranslator implements Translator {
-  async explainPassage(input:PassageInput,language:string,model:string,credentials:ProviderCredentials,signal:AbortSignal):Promise<NoteSummaryPoint[]>{
-    const capabilities=await getApiModelCapabilities(credentials.apiBaseUrl,model);
-    if(signal.aborted)throw new TranslationError('REQUEST_ABORTED','解释已取消。',false);
-    const envelope=await fetchJson(apiEndpoint(credentials.apiBaseUrl,'chat/completions'),{method:'POST',headers:{Authorization:`Bearer ${credentials.apiKey}`,'Content-Type':'application/json'},body:JSON.stringify({model,messages:passageMessages(input,language),...chatCompletionParameters(credentials.apiBaseUrl,model,0,2048),stream:false,...directAnswerParameters(credentials.apiBaseUrl,capabilities.thinkingControl!==false)})},signal,{maxAttempts:1,shouldRetry:()=>false});
-    if(signal.aborted)throw new TranslationError('REQUEST_ABORTED','解释已取消。',false);return parsePassageExplanation(parseCompatibleApiEnvelope(envelope),input);
+  async explainPassage(
+    input: PassageInput,
+    language: string,
+    model: string,
+    credentials: ProviderCredentials,
+    signal: AbortSignal,
+    onPartialPoints?: (points: string[]) => void,
+  ): Promise<NoteSummaryPoint[]> {
+    const capabilities = await getApiModelCapabilities(credentials.apiBaseUrl, model);
+    if (signal.aborted) throw new TranslationError('REQUEST_ABORTED', '解释已取消。', false);
+    const endpoint = apiEndpoint(credentials.apiBaseUrl, 'chat/completions');
+    const baseBody = {
+      model,
+      messages: passageMessages(input, language),
+      ...chatCompletionParameters(credentials.apiBaseUrl, model, 0, 2048),
+      ...directAnswerParameters(credentials.apiBaseUrl, capabilities.thinkingControl !== false),
+    };
+    const fetchNonStreaming = async (): Promise<string> => {
+      const envelope = await fetchJson(
+        endpoint,
+        {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${credentials.apiKey}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({ ...baseBody, stream: false }),
+        },
+        signal,
+        { maxAttempts: 1, shouldRetry: () => false },
+      );
+      return parseCompatibleApiEnvelope(envelope);
+    };
+
+    let content: string;
+    if (onPartialPoints && capabilities.textStreaming !== false) {
+      let lastEmitted = '';
+      try {
+        content = await requestWithRetry(
+          endpoint,
+          {
+            method: 'POST',
+            headers: {
+              Authorization: `Bearer ${credentials.apiKey}`,
+              'Content-Type': 'application/json',
+              Accept: 'text/event-stream',
+            },
+            body: JSON.stringify({ ...baseBody, stream: true }),
+          },
+          signal,
+          (response) =>
+            streamedChatContent(response, () => undefined, signal, (raw) => {
+              const partialPoints = extractStreamingPassagePoints(raw);
+              if (!partialPoints.length) return;
+              const signature = partialPoints.join('\u0000');
+              if (signature === lastEmitted) return;
+              lastEmitted = signature;
+              onPartialPoints(partialPoints);
+            }),
+          { maxAttempts: 1, shouldRetry: () => false },
+        );
+      } catch (error) {
+        const normalized = toTranslationError(error);
+        if (!streamEventWasReceived(normalized) && rejectsStreaming(normalized)) {
+          void updateApiModelCapabilities(credentials.apiBaseUrl, model, { textStreaming: false }).catch(() => undefined);
+          content = await fetchNonStreaming();
+        } else {
+          throw normalized;
+        }
+      }
+    } else {
+      content = await fetchNonStreaming();
+    }
+    if (signal.aborted) throw new TranslationError('REQUEST_ABORTED', '解释已取消。', false);
+    return parsePassageExplanation(content, input);
   }
   async summarizeNotes(sources:readonly NoteSummarySource[],language:string,purpose:PurposeId,model:string,credentials:ProviderCredentials,signal:AbortSignal):Promise<NoteSummaryPoint[]>{
     const capabilities=await getApiModelCapabilities(credentials.apiBaseUrl,model);

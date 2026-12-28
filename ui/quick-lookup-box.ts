@@ -33,19 +33,31 @@ export interface QuickLookupBoxOptions {
 const QUICK_LOOKUP_STYLE_ID = 'pi-quick-lookup-style';
 const QUICK_LOOKUP_CSS = `
 .quick-lookup-host { display:grid; gap:6px; margin:8px 0 0; min-width:0; }
-.pi-quick-lookup-form { display:flex; align-items:center; gap:5px; min-width:0; padding:3px 4px 3px 9px; border:1px solid var(--pi-line); border-radius:var(--pi-radius); background:var(--pi-subtle); transition:border-color .14s ease,background-color .14s ease; }
-.pi-quick-lookup-form:focus-within { border-color:var(--pi-focus); background:var(--pi-surface); }
+.pi-quick-lookup-form { display:flex; align-items:center; gap:4px; min-width:0; padding:3px 4px 3px 10px; border:1px solid color-mix(in srgb, var(--pi-line) 90%, transparent); border-radius:var(--pi-radius); background:var(--pi-surface); transition:border-color .14s ease,background-color .14s ease,box-shadow .14s ease; }
+.pi-quick-lookup-form:focus-within { border-color:var(--pi-focus); background:var(--pi-surface); box-shadow:0 0 0 2px color-mix(in srgb, var(--pi-focus) 14%, transparent); }
 .pi-quick-lookup-input { flex:1 1 0%; width:auto; min-width:48px; min-height:28px; height:28px; margin:0; padding:0; border:0!important; outline:none!important; box-shadow:none!important; background:transparent!important; color:var(--pi-text); font:12.5px/1.4 var(--pi-font); }
+.pi-quick-lookup-input::-webkit-search-cancel-button { -webkit-appearance:none; appearance:none; }
 .pi-quick-lookup-input::placeholder { color:var(--pi-muted); }
-.pi-quick-lookup-submit { flex:0 0 auto; width:auto; min-height:26px; padding:3px 9px; border:1px solid var(--pi-line); border-radius:calc(var(--pi-radius) - 2px); color:var(--pi-text); background:var(--pi-surface); font-size:11.5px; font-weight:550; cursor:pointer; white-space:nowrap; }
-.pi-quick-lookup-submit:hover:not(:disabled) { border-color:var(--pi-primary); color:var(--pi-primary); }
-.pi-quick-lookup-result { display:grid; gap:6px; min-width:0; padding:9px 10px; border:1px solid var(--pi-line); border-radius:var(--pi-radius); background:var(--pi-surface); font-size:12.5px; line-height:1.55; }
+.pi-quick-lookup-clear { flex:0 0 auto; display:grid; place-items:center; width:22px; height:22px; min-height:22px; padding:0; border:0; border-radius:50%; background:transparent; color:var(--pi-muted); font-size:14px; line-height:1; cursor:pointer; }
+.pi-quick-lookup-clear[hidden] { display:none; }
+.pi-quick-lookup-clear:hover { color:var(--pi-text); background:var(--pi-subtle); }
+.pi-quick-lookup-submit { flex:0 0 auto; width:auto; min-height:26px; padding:3px 10px; border:0; border-radius:calc(var(--pi-radius) - 2px); color:var(--pi-muted); background:transparent; font-size:12px; font-weight:550; cursor:pointer; white-space:nowrap; transition:background-color .12s ease,color .12s ease; }
+.pi-quick-lookup-form:has(.pi-quick-lookup-input:not(:placeholder-shown)) .pi-quick-lookup-submit { color:var(--pi-primary-text); background:var(--pi-primary); }
+.pi-quick-lookup-form:has(.pi-quick-lookup-input:not(:placeholder-shown)) .pi-quick-lookup-submit:hover:not(:disabled) { background:var(--pi-primary-hover); color:var(--pi-primary-text); }
+.pi-quick-lookup-submit:hover:not(:disabled) { color:var(--pi-text); background:var(--pi-hover); }
+.pi-quick-lookup-result { display:grid; gap:6px; min-width:0; padding:10px 11px; border:1px solid color-mix(in srgb, var(--pi-line) 82%, transparent); border-radius:var(--pi-radius); background:var(--pi-surface); font-size:12.5px; line-height:1.55; }
 .pi-quick-lookup-result[hidden] { display:none; }
-.pi-quick-lookup-head { display:flex; flex-wrap:wrap; align-items:center; gap:6px; min-width:0; color:var(--pi-muted); font-size:11px; }
-.pi-quick-lookup-badge { display:inline-flex; align-items:center; padding:1px 6px; border-radius:999px; background:var(--pi-subtle); color:var(--pi-primary); font-weight:600; font-size:10.5px; }
+.pi-quick-lookup-head { display:flex; flex-wrap:wrap; align-items:center; gap:6px; min-width:0; color:var(--pi-muted); font-size:11.5px; }
+.pi-quick-lookup-dismiss { margin-left:auto; display:grid; place-items:center; width:22px; height:22px; min-height:22px; padding:0; border:0; border-radius:5px; background:transparent; color:var(--pi-muted); font-size:15px; line-height:1; cursor:pointer; }
+.pi-quick-lookup-dismiss:hover { background:var(--pi-subtle); color:var(--pi-text); }
+.pi-quick-lookup-badge { display:inline-flex; align-items:center; padding:0; border-radius:0; background:transparent; color:var(--pi-muted); font-weight:550; font-size:11.5px; }
 .pi-quick-lookup-phonetic { font-family:ui-sans-serif,system-ui,-apple-system,sans-serif; color:var(--pi-muted); }
-.pi-quick-lookup-pos { color:var(--pi-text); font-weight:600; }
-.pi-quick-lookup-body { min-width:0; color:var(--pi-text); overflow-wrap:anywhere; white-space:pre-wrap; max-height:180px; overflow:auto; }
+.pi-quick-lookup-pos { color:var(--pi-muted); font-style:italic; font-weight:500; }
+.pi-quick-lookup-body { min-width:0; color:var(--pi-text); overflow-wrap:anywhere; white-space:pre-wrap; max-height:180px; overflow:auto; scrollbar-width:auto; }
+.pi-quick-lookup-body::-webkit-scrollbar { width:5px; height:5px; }
+.pi-quick-lookup-body::-webkit-scrollbar-track { background:transparent; }
+.pi-quick-lookup-body::-webkit-scrollbar-thumb { border-radius:999px; background:color-mix(in srgb, var(--pi-muted) 28%, transparent); }
+.pi-quick-lookup-body::-webkit-scrollbar-button { display:none; width:0; height:0; }
 .pi-quick-lookup-extra { min-width:0; font-size:12px; color:var(--pi-muted); }
 .pi-quick-lookup-extra > summary { width:fit-content; padding:2px 0; cursor:pointer; font:inherit; }
 .pi-quick-lookup-extra > summary:hover { color:var(--pi-text); }
@@ -53,13 +65,29 @@ const QUICK_LOOKUP_CSS = `
 .pi-quick-lookup-senses { display:grid; gap:3px; margin:3px 0 0; padding:0; list-style:none; overflow-wrap:anywhere; }
 .pi-quick-lookup-senses b { color:var(--pi-text); margin-right:4px; }
 .pi-quick-lookup-saved { color:var(--pi-muted); font-size:12px; overflow-wrap:anywhere; }
-.pi-quick-lookup-actions { display:flex; flex-wrap:wrap; align-items:center; gap:6px; padding-top:4px; border-top:1px solid var(--pi-line); }
-.pi-quick-lookup-actions button { width:auto; min-height:25px; padding:2px 8px; border:1px solid var(--pi-line); border-radius:calc(var(--pi-radius) - 2px); background:transparent; color:var(--pi-muted); font-size:11px; cursor:pointer; }
+.pi-quick-lookup-actions { display:flex; flex-wrap:wrap; align-items:center; gap:2px; padding-top:4px; margin-left:-5px; border-top:0; }
+.pi-quick-lookup-actions button { width:auto; min-height:24px; padding:2px 6px; border:0; border-radius:6px; background:transparent; color:var(--pi-muted); font-size:11.5px; font-weight:500; cursor:pointer; }
+.pi-quick-lookup-actions button.pi-ql-icon-btn { display:inline-grid; place-items:center; width:26px; height:26px; min-height:26px; padding:0; }
+.pi-quick-lookup-actions button.pi-ql-icon-btn[data-copied="true"] { color:var(--pi-success); }
+.pi-quick-lookup-actions button.pi-ql-icon-btn.active { color:var(--pi-primary); }
+.pi-quick-lookup-actions svg { width:14.5px; height:14.5px; fill:none; stroke:currentColor; stroke-width:1.75; stroke-linecap:round; stroke-linejoin:round; }
 .pi-quick-lookup-actions button:hover { color:var(--pi-text); background:var(--pi-subtle); }
 .pi-quick-lookup-unavailable { font-size:12px; color:var(--pi-muted); line-height:1.55; }
 .pi-quick-lookup-actions .pi-quick-lookup-error { flex-basis:100%; overflow-wrap:anywhere; }
 .pi-quick-lookup-error { color:var(--pi-danger, #b4233b); font-size:12px; }
 `;
+
+const QL_ICON_COPY = '<rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>';
+const QL_ICON_CHECK = '<path d="M5 12.5 9.5 17 19 7.5"/>';
+const QL_ICON_SPEAK = '<path d="M11 5 6 9H2v6h4l5 4V5Z"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/><path d="M18.5 6a8.5 8.5 0 0 1 0 12"/>';
+
+function quickLookupSvg(doc: Document, paths: string): SVGSVGElement {
+  const svg = doc.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('aria-hidden', 'true');
+  svg.innerHTML = paths;
+  return svg;
+}
 
 function ensureQuickLookupStyle(doc: Document): void {
   if (doc.getElementById(QUICK_LOOKUP_STYLE_ID)) return;
@@ -90,6 +118,13 @@ export function bindQuickLookupBox(options: QuickLookupBoxOptions): {
   input.placeholder = t('输入单词或句子查词 / 互译…');
   input.ariaLabel = t('输入单词或句子查词与互译');
 
+  const clearBtn = doc.createElement('button');
+  clearBtn.type = 'button';
+  clearBtn.className = 'pi-quick-lookup-clear';
+  clearBtn.textContent = '×';
+  clearBtn.title = clearBtn.ariaLabel = t('清空输入');
+  clearBtn.hidden = true;
+
   const submit = doc.createElement('button');
   submit.id = 'quick-lookup-submit';
   submit.className = 'pi-quick-lookup-submit';
@@ -102,8 +137,22 @@ export function bindQuickLookupBox(options: QuickLookupBoxOptions): {
   panel.hidden = true;
   panel.setAttribute('aria-live', 'polite');
 
-  form.append(input, submit);
+  form.append(input, clearBtn, submit);
   options.host.replaceChildren(form, panel);
+
+  const syncClearButton = () => {
+    clearBtn.hidden = input.value.length === 0;
+  };
+  input.addEventListener('input', syncClearButton);
+  clearBtn.addEventListener('click', () => {
+    activeEpoch += 1;
+    previewing = false;
+    input.value = '';
+    syncClearButton();
+    panel.hidden = true;
+    panel.replaceChildren();
+    input.focus({ preventScroll: true });
+  });
 
   let activeEpoch = 0;
   let activeLanguage = options.getTargetLanguage();
@@ -162,6 +211,20 @@ export function bindQuickLookupBox(options: QuickLookupBoxOptions): {
       pos.textContent = input.lexical.partOfSpeech;
       head.append(pos);
     }
+    const dismiss = doc.createElement('button');
+    dismiss.type = 'button';
+    dismiss.className = 'pi-quick-lookup-dismiss';
+    dismiss.textContent = '×';
+    dismiss.title = dismiss.ariaLabel = t('收起查词结果');
+    dismiss.addEventListener('click', () => {
+      activeEpoch += 1;
+      previewing = false;
+      form.reset();
+      syncClearButton();
+      panel.hidden = true;
+      panel.replaceChildren();
+    });
+    head.append(dismiss);
     panel.append(head);
 
     const body = doc.createElement('div');
@@ -197,13 +260,20 @@ export function bindQuickLookupBox(options: QuickLookupBoxOptions): {
 
     const copy = doc.createElement('button');
     copy.type = 'button';
-    copy.className = 'pi-quick-lookup-copy';
-    copy.textContent = t('复制');
+    copy.className = 'pi-quick-lookup-copy pi-ql-icon-btn';
+    copy.title = copy.ariaLabel = t('复制');
+    copy.append(quickLookupSvg(doc, QL_ICON_COPY));
+    let copyReset = 0;
     copy.addEventListener('click', () => {
       void navigator.clipboard.writeText(normalizeLatexForClipboard(input.primaryMeaning)).then(() => {
-        copy.textContent = t('已复制');
-        setTimeout(() => {
-          copy.textContent = t('复制');
+        window.clearTimeout(copyReset);
+        copy.dataset.copied = 'true';
+        copy.title = copy.ariaLabel = t('已复制');
+        copy.replaceChildren(quickLookupSvg(doc, QL_ICON_CHECK));
+        copyReset = window.setTimeout(() => {
+          delete copy.dataset.copied;
+          copy.title = copy.ariaLabel = t('复制');
+          copy.replaceChildren(quickLookupSvg(doc, QL_ICON_COPY));
         }, 1500);
       }).catch(() => undefined);
     });
@@ -213,7 +283,9 @@ export function bindQuickLookupBox(options: QuickLookupBoxOptions): {
         isLexicalLookupCandidate({text:input.sourceWord,contentMode:'plain'})) {
       const speak = doc.createElement('button');
       speak.type = 'button';
-      speak.textContent = t('朗读');
+      speak.className = 'pi-ql-icon-btn';
+      speak.title = speak.ariaLabel = t('朗读');
+      speak.append(quickLookupSvg(doc, QL_ICON_SPEAK));
       const message = doc.createElement('div');
       message.className = 'pi-quick-lookup-unavailable';
       message.setAttribute('role','status');
@@ -233,7 +305,8 @@ export function bindQuickLookupBox(options: QuickLookupBoxOptions): {
     if (isVocabCandidate) {
       const vocabBtn = doc.createElement('button');
       vocabBtn.type = 'button';
-      vocabBtn.className = 'pi-quick-lookup-vocab';
+      vocabBtn.className = 'pi-quick-lookup-vocab pi-ql-icon-btn';
+      vocabBtn.dataset.iconOnly = 'true';
       const issue = doc.createElement('span');
       issue.className = 'pi-quick-lookup-error';
       issue.setAttribute('role','status');

@@ -1,6 +1,7 @@
 import { isFormulaDocument, type FormulaDocument } from '../translation/formula-document';
 import { normalizeFormula, structuralIssues } from '../translation/formula-output-validation';
 import { validSourceEquations, type SourceEquation } from '../translation/source-equations';
+import { PDF_EQUATION_TAG } from './source-equations';
 
 // Only a simple outer equation group is splittable. Nested arrays, conditions,
 // tags and optional row spacing require richer source evidence; never guess.
@@ -50,10 +51,10 @@ export function bindPdfEquationNumbers(doc: FormulaDocument, sources: readonly S
   if (!sources || !validSourceEquations(sources)) return doc;
   const result: FormulaDocument = { ...doc, issues: [...doc.issues], formulas: doc.formulas.map((entry) => ({ ...entry })) };
   for (const entry of result.formulas) {
-    const tags = [...entry.latex.matchAll(/\\tag\*?\s*\{(\d{1,4}[a-z]?)\}/giu)].map(match => match[1]!);
+    const tags = [...entry.latex.matchAll(PDF_EQUATION_TAG)].map(match => match[1]!);
     const source = entry.sourceEquationId ? sources.find(candidate => candidate.id === entry.sourceEquationId)
       : tags.length === 1 ? sources.find(candidate => candidate.number === tags[0]) : undefined;
-    const rows = independentRows(entry.latex.replace(/\\tag\*?\s*\{\d{1,4}[a-z]?\}/giu, ''));
+    const rows = independentRows(entry.latex.replace(PDF_EQUATION_TAG, ''));
     if (!source || source.rowCount || !rows) continue;
     const members = source.groupId ? sources.filter(candidate => candidate.groupId === source.groupId) : adjacentIndependentGroup(sources, source, rows);
     if (!members) continue;
@@ -87,10 +88,11 @@ export function bindPdfEquationNumbers(doc: FormulaDocument, sources: readonly S
     if (isFormulaDocument(candidate)) return bindPdfEquationNumbers(candidate, groupedSources);
   }
   const claims = result.formulas.map((entry) => {
-    const tags = [...entry.latex.matchAll(/\\tag\*?\s*\{(\d{1,4}[a-z]?)\}/giu)].map((m) => m[1]!);
+    const tags = [...entry.latex.matchAll(PDF_EQUATION_TAG)].map((m) => m[1]!);
+    const body = entry.latex.replace(PDF_EQUATION_TAG, '').trim();
     const candidates = entry.sourceEquationId ? sources.filter((s) => s.id === entry.sourceEquationId)
       : tags.length === 1 ? sources.filter((s) => s.number === tags[0]) : [];
-    return { entry, tags, source: candidates.length === 1 ? candidates[0] : undefined };
+    return { entry, body, tags, source: candidates.length === 1 ? candidates[0] : undefined };
   });
   // A locally observed multirow equation may be transcribed as one item per
   // row. Join only adjacent, distinct rows in the same source/translation order.
@@ -99,10 +101,10 @@ export function bindPdfEquationNumbers(doc: FormulaDocument, sources: readonly S
     if (!source.rowCount) continue;
     const members = claims.filter((claim) => claim.source?.id === source.id)
       .sort((a, b) => result.sourceTemplate.indexOf(`{{${a.entry.id}}}`) - result.sourceTemplate.indexOf(`{{${b.entry.id}}}`));
-    if (members.length !== source.rowCount || members.some(({ entry, tags }) => !entry.display || entry.review ||
-      structuralIssues(entry.latex).length || /\\begin\b|\\\\|&/u.test(entry.latex) ||
+    if (members.length !== source.rowCount || members.some(({ entry, body, tags }) => !entry.display || entry.review ||
+      structuralIssues(entry.latex).length || /\\begin\b|\\\\|&/u.test(entry.latex) || /\\tag\b/iu.test(body) ||
       tags.length > 1 || tags.some((tag) => tag !== source.number))) continue;
-    const rows = members.map(({ entry }) => entry.latex.replace(/\\tag\*?\s*\{\d{1,4}[a-z]?\}/giu, '').trim());
+    const rows = members.map(({ body }) => body);
     if (new Set(rows.map((row) => normalizeFormula(row).replace(/[,.;]+$/u, ''))).size !== rows.length) continue;
     const ids = members.map(({ entry }) => entry.id);
     const adjacent = new RegExp(ids.map((id) => `\\{\\{${id}\\}\\}`).join('\\s*'), 'u');
@@ -118,7 +120,7 @@ export function bindPdfEquationNumbers(doc: FormulaDocument, sources: readonly S
     result.formulas = result.formulas.filter((entry) => entry.id === first.id || !ids.includes(entry.id));
     return bindPdfEquationNumbers(result, sources);
   }
-  for (const { entry, tags, source } of claims) {
+  for (const { entry, body, tags, source } of claims) {
     delete entry.equationNumber;
     delete entry.equationGroupId;
     if (!source) {
@@ -128,7 +130,7 @@ export function bindPdfEquationNumbers(doc: FormulaDocument, sources: readonly S
     const refs = (text: string) => [...text.matchAll(/\{\{(m[1-9]\d{0,2})\}\}/gu)].filter((m) => m[1] === entry.id).length;
     if (!entry.display || claims.filter((claim) => claim.source?.id === source.id).length !== 1 ||
       refs(result.sourceTemplate) !== 1 || refs(result.translationTemplate) !== 1 ||
-      tags.length > 1 || tags.some((tag) => tag !== source.number)) {
+      /\\tag\b/iu.test(body) || tags.length > 1 || tags.some((tag) => tag !== source.number)) {
       result.issues.push(`${entry.id}: 原文公式 (${source.number}) 的行绑定冲突，请对照原图`);
       continue;
     }
@@ -138,7 +140,7 @@ export function bindPdfEquationNumbers(doc: FormulaDocument, sources: readonly S
     }
     entry.sourceEquationId = source.id;
     entry.equationNumber = source.number;
-    entry.latex = entry.latex.replace(/\\tag\*?\s*\{\d{1,4}[a-z]?\}/giu, '').trim();
+    entry.latex = body;
   }
   for (const source of sources) {
     if (!source.groupId) continue;

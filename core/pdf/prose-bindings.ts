@@ -1,7 +1,8 @@
 import type {FormulaDocument} from '../translation/formula-document';
 import {pdfTranslationProseIssues} from './translation-completeness';
 const REF=/\{\{m[1-9]\d{0,2}\}\}/gu;
-export const PDF_CITATION=/[⁰¹²³⁴⁵⁶⁷⁸⁹]+|\[\d+(?:\s*[-–,]\s*\d+)*\]|\\(?:cite[pt]?|eqref|ref)\{[^{}]+\}/gu;
+const CONTINUATION_BEFORE_REF=/(?:\.\.\.|\b(?:s\.\s*t|e\.g|i\.e|eqs?|figs?|refs?|secs?|thms?|def|cf|resp|no|approx|vs)\.)\s*$/iu;
+export const PDF_CITATION=/[⁰¹²³⁴⁵⁶⁷⁸⁹]+|\[\s*\d+(?:\s*[-–,，]\s*\d+)*\s*\]|\\(?:cite[pt]?|eqref|ref)\{[^{}]+\}/gu;
 const refs=(text:string)=>[...text.matchAll(REF)].map(match=>match[0]);
 const sameRefs=(a:string,b:string)=>JSON.stringify(refs(a).sort())===JSON.stringify(refs(b).sort());
 export interface PdfProseUnit {id:string;text:string;after:string}
@@ -9,7 +10,16 @@ export interface PdfProseUnit {id:string;text:string;after:string}
 /** Keep offsets against unmodified source; soft wraps cannot split a sentence. */
 export function pdfProseUnits(source:string):PdfProseUnit[]{
   let spans:Array<{index:number;segment:string}>;
-  try{spans=[...new Intl.Segmenter('en',{granularity:'sentence'}).segment(source.replace(/\n+/gu,run=>run.length===1?' ':run))]}
+  try{
+    // ICU can split 。{{m1}} inside the braces or treat ". {{m1}}" as a lowercase
+    // continuation. Mask only for segmentation and keep every UTF-16 offset.
+    const forSegmentation=source.replace(/\n+/gu,run=>run.length===1?' ':run)
+      .replace(REF,(ref,offset:number)=>{
+        const continuation=CONTINUATION_BEFORE_REF.test(source.slice(Math.max(0,offset-32),offset));
+        return (continuation?'m':'M').repeat(ref.length);
+      });
+    spans=[...new Intl.Segmenter('en',{granularity:'sentence'}).segment(forSegmentation)];
+  }
   catch{spans=[{index:0,segment:source}]}
   const chunks:string[]=[];
   for(let index=0;index<spans.length;index++){
@@ -20,9 +30,20 @@ export function pdfProseUnits(source:string):PdfProseUnit[]{
   if(chunks.length>64)chunks.splice(63,chunks.length-63,chunks.slice(63).join(''));
   return chunks.flatMap((raw,index)=>raw.trim()?[{id:`PDF_SENTENCE_${index+1}`,text:raw.trim(),after:raw.match(/\s*$/u)![0]}]:[]);
 }
+function citationCounts(text:string){
+  const counts=new Map<string,{marker:string;count:number}>();
+  for(const [marker] of text.matchAll(PDF_CITATION)){
+    // Normalize only numeric bracket typography. Preserve TeX keys and whole superscript runs.
+    const key=marker.startsWith('[')?marker.replace(/\s/gu,'').replaceAll('，',',').replaceAll('–','-'):marker;
+    const item=counts.get(key);
+    if(item)item.count++;
+    else counts.set(key,{marker,count:1});
+  }
+  return counts;
+}
 export function pdfCitationIssues(source:string,target:string):string[]{
-  const markers=[...source.matchAll(PDF_CITATION)].map(match=>match[0]);
-  return [...new Set(markers)].filter(marker=>target.split(marker).length!==source.split(marker).length).map(marker=>`脚注或引文标记未对应：${marker}`);
+  const expected=citationCounts(source),actual=citationCounts(target);
+  return [...expected].flatMap(([key,{marker,count}])=>actual.get(key)?.count===count?[]:[`脚注或引文标记未对应：${marker}`]);
 }
 function condition(text:string,chinese=false):{condition:string;conclusion:string}|undefined{
   const start=chinese?/(?:如果|假如|倘若|若)/u.exec(text):/\bif\b/iu.exec(text);

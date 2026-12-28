@@ -8,6 +8,7 @@ import {renderTranslationContent} from './translation-content';
 import styles from './note-summary.css?inline';
 import passageStyles from './passage-explanation.css?inline';
 import { passageSources, type PassagePlan } from './passage-sources';
+import { createReadingChat, type PassageDiscussion } from './reading-chat';
 
 export function resultPassageInput(result:TranslateResult):PassageInput{
   return {title:'',sources:[{originalText:result.originalText,translatedText:result.translatedText,label:t('当前原文')}],terms:(result.appliedGlossaryTerms??[]).slice(0,20).map(({source,target})=>({source,target}))};
@@ -49,6 +50,7 @@ export function openPassageExplanation(baseInput: PassageInput, options: {
   host?: HTMLElement | ShadowRoot;
   isCurrent: () => boolean;
   plan?: PassagePlan;
+  discuss?: (source: PassageDiscussion) => void;
 }): void {
   const { plan } = options;
   const host = options.host ?? document.body;
@@ -95,13 +97,22 @@ export function openPassageExplanation(baseInput: PassageInput, options: {
   actions.className = 'note-summary-actions';
   close.type = copyBtn.type = generate.type = refresh.type = 'button';
   copyBtn.textContent = t('复制解释');
+  const follow = document.createElement('button');
+  follow.type = 'button';
+  follow.textContent = t('追问本段');
+  follow.className = 'passage-follow-up';
+  let inlineChat: ReturnType<typeof createReadingChat> | undefined;
   generate.className = 'primary';
   refresh.textContent = t('重新预览');
-  actions.append(close, copyBtn, refresh, generate);
+  actions.append(close, copyBtn, follow, refresh, generate);
   const sources = plan && passageSources(plan, baseInput.sources[0]!.originalText, summary, changeInput, locate);
   const heading = document.createElement('div');
   heading.className = 'passage-heading';
-  heading.append(title, angleBar);
+  const back = document.createElement('button');
+  back.type = 'button';
+  back.textContent = t('← 返回解释');
+  back.hidden = true;
+  heading.append(title, angleBar, back);
   const body = [...(sources ? [sources.container] : []), range, resultNote, result];
   layoutTaskDialog(dialog, heading, body, actions, status);
   dialog.append(style);
@@ -151,6 +162,38 @@ export function openPassageExplanation(baseInput: PassageInput, options: {
       content.append(heading, p);
     }
   }
+  function referenceLabels(ids: readonly string[], original: PassageInput, index: number) {
+    // One passage can contain multiple printed rows. Preserve the user's
+    // ability to choose the precise one in both the explanation and chat.
+    const refs = plan?.choices.find(c=>c.id===ids[index-1])?.references;
+    return refs && refs.length>1 ? refs.map(ref=>ref.label) : [original.sources[index]!.label];
+  }
+  function renderStreamingPoints(partialPoints: readonly string[]) {
+    if (!partialPoints.length || (inlineChat && result.contains(inlineChat.root))) return;
+    result.replaceChildren();
+    partialPoints.forEach((text, idx) => {
+      const article = document.createElement('article');
+      article.className = 'passage-streaming-point';
+      const p = document.createElement('p');
+      p.textContent = text;
+      if (idx === partialPoints.length - 1) {
+        const caret = document.createElement('span');
+        caret.className = 'passage-stream-caret';
+        caret.setAttribute('aria-hidden', 'true');
+        p.append(caret);
+      }
+      article.append(p);
+      result.append(article);
+    });
+    status.textContent = t('正在接收解释…');
+  }
+  function onProgressMessage(message: unknown) {
+    if (!busy || !requestId || disposed || !message || typeof message !== 'object') return;
+    const msgObj = message as { type?: string; payload?: { requestId?: string; points?: string[] } };
+    if (msgObj.type !== 'PASSAGE_EXPLANATION_PROGRESS') return;
+    if (msgObj.payload?.requestId !== requestId || !Array.isArray(msgObj.payload.points)) return;
+    renderStreamingPoints(msgObj.payload.points);
+  }
   function renderPoints() {
     result.replaceChildren();
     const ids = selection();
@@ -162,11 +205,7 @@ export function openPassageExplanation(baseInput: PassageInput, options: {
         const index = Number(id.slice(1)) - 1, source = input.sources[index];
         if (!source) continue;
         const block = ids[index - 1];
-        const refs = plan?.choices.find(c => c.id === block)?.references;
-        // A single sN may contain multiple numbered equations. The model
-        // identifies the block, so let the reader pick the printed row.
-        const labels = refs && refs.length > 1 ? refs.map(ref => ref.label) : [source.label];
-        labels.forEach((label, refIndex) => {
+        referenceLabels(ids,input,index).forEach((label, refIndex) => {
           const button = document.createElement('button');
           button.type = 'button';
           button.textContent = label;
@@ -183,13 +222,21 @@ export function openPassageExplanation(baseInput: PassageInput, options: {
     }
   }
   function sync() {
+    const chatting = !!inlineChat && result.contains(inlineChat.root);
+    dialog.toggleAttribute('data-follow-up', chatting);
+    back.hidden = !chatting;
+    title.hidden = angleBar.hidden = chatting;
+    if (chatting && close.parentElement !== heading) heading.append(close);
+    if (!chatting && close.parentElement !== actions) actions.prepend(close);
     for (const [value, chip] of angleChips) {
       chip.setAttribute('aria-pressed', String(value === angle));
       chip.disabled = busy;
     }
     sources?.setBusy(busy);
-    for (const control of result.querySelectorAll('button')) control.disabled = busy;
+    if (!chatting) for (const control of result.querySelectorAll('button')) control.disabled = busy;
     copyBtn.hidden = !answer;
+    follow.hidden = !answer || stale || chatting || !preview;
+    follow.disabled = busy || loading || !current();
     copyBtn.disabled = busy;
     generate.hidden = Boolean(answer && (!stale || !preview));
     generate.textContent = preview?.setupFocus
@@ -204,6 +251,8 @@ export function openPassageExplanation(baseInput: PassageInput, options: {
   }
   function changeInput() {
     if (busy || disposed) return;
+    inlineChat?.dispose();
+    inlineChat = undefined;
     input = buildInput();
     answer = results.get(cacheKey());
     stale = Boolean(answer && dirty);
@@ -260,6 +309,7 @@ export function openPassageExplanation(baseInput: PassageInput, options: {
           changes.apiKey || changes.apiKeysByProfile)) return;
     cancel();
     preview = undefined;
+    if (inlineChat) { inlineChat.dispose(); inlineChat = undefined; renderPoints(); }
     dirty = true;
     stale = Boolean(answer);
     status.textContent = t(answer ? '设置或术语已变化，先前解释保留；请重新预览后更新。' : '设置或术语已变化，请重新预览。');
@@ -270,12 +320,14 @@ export function openPassageExplanation(baseInput: PassageInput, options: {
     if (dialog.open) return;
     forgetReturn?.();
     dialog.showModal();
-    close.focus({ preventScroll:true });
+    if (inlineChat && result.contains(inlineChat.root)) inlineChat.resume();
+    else close.focus({ preventScroll:true });
     sources?.resume();
     void load();
   }
   function dismiss() {
     cancel();
+    inlineChat?.pause();
     sources?.pause();
     dialog.close();
     if (origin instanceof HTMLElement && origin.isConnected) origin.focus({ preventScroll:true });
@@ -287,18 +339,20 @@ export function openPassageExplanation(baseInput: PassageInput, options: {
     cancel();
     sources?.pause();
     results.clear();
+    inlineChat?.dispose();
     browser.storage.onChanged.removeListener(changed);
+    browser.runtime?.onMessage?.removeListener(onProgressMessage);
     window.removeEventListener('pagehide', dispose);
     dialog.remove();
     sessions.delete(host);
   }
-  function locate(id: string | undefined, reference: number) {
-    if (!plan || busy || !dialog.open) return;
+  function locate(id: string | undefined, reference: number, fromChat = false) {
+    if (!plan || busy || (!dialog.open && !fromChat)) return;
     if (!current()) { status.textContent = outdated(); return; }
     const focus = document.activeElement;
     const scroller = dialog.querySelector<HTMLElement>('.pi-task-body')!;
     const scroll = scroller.scrollTop;
-    dismiss();
+    if (dialog.open) dismiss();
     let cleanup: (() => void) | undefined;
     const forget = () => { forgetReturn = undefined; cleanup?.(); };
     forgetReturn = forget;
@@ -315,8 +369,38 @@ export function openPassageExplanation(baseInput: PassageInput, options: {
     });
   }
   browser.storage.onChanged.addListener(changed);
+  browser.runtime?.onMessage?.addListener(onProgressMessage);
   window.addEventListener('pagehide', dispose, { once:true });
   refresh.addEventListener('click', () => { if (!busy && !loading) void load(); });
+  back.onclick = () => {
+    inlineChat?.pause();
+    renderPoints();
+    sync();
+    follow.focus({preventScroll:true});
+  };
+  follow.addEventListener('click', () => {
+    if (!current() || !answer || !preview || stale || busy || loading) return;
+    const ids = selection(), original = input;
+    const seed: PassageDiscussion = {
+      input: original, points: answer.points, current: () => current() && input === original && !dirty,
+      ...(plan?.references ? {refs:plan.references(ids,original)} : {}),
+      referenceLabels: index => referenceLabels(ids,original,index),
+      locate(index,reference=0) {
+        if (plan) locate(ids[index-1],reference,true);
+        else { range.open = true; content.scrollIntoView({block:'nearest'}); }
+      },
+    };
+    if (options.discuss) {
+      dismiss();
+      options.discuss(seed);
+      return;
+    }
+    range.open = false;
+    inlineChat ??= createReadingChat({scope:'passage',current:seed.current,seed,prepare:async()=>seed});
+    result.replaceChildren(inlineChat.root);
+    inlineChat.resume();
+    sync();
+  });
   close.addEventListener('click', dismiss);
   dialog.addEventListener('cancel', event => { event.preventDefault(); dismiss(); });
   copyBtn.addEventListener('click', () => {
@@ -363,7 +447,10 @@ export function openPassageExplanation(baseInput: PassageInput, options: {
       sources?.collapse();
       status.textContent = t('AI 解释已生成，原译文未改变。');
     } catch (error) {
-      if (!disposed && revision === epoch) status.textContent = localizeErrorMessage(error instanceof Error ? error.message : String(error));
+      if (!disposed && revision === epoch) {
+        renderPoints();
+        status.textContent = localizeErrorMessage(error instanceof Error ? error.message : String(error));
+      }
     } finally {
       if (!disposed && revision === epoch) { busy = false; requestId = undefined; sync(); }
     }

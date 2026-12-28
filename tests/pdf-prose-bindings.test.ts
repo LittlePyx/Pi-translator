@@ -1,6 +1,36 @@
 import {describe,it,expect} from 'vitest';
 import {pdfProseUnits,pdfProseBindingIssues,pdfFormulaProseIssues,pdfCitationIssues} from '../core/pdf/prose-bindings';
 describe('academic prose bindings',()=>{
+  it('keeps sentence-initial formula references intact on both sides of a translation',()=>{
+    const sourceTemplate='We observe the function at ({{m1}}).\n{{m2}} consists of {{m3}} observations.';
+    const translationTemplate='我们在（{{m1}}）处观测函数。{{m2}} 由 {{m3}} 次观测组成。';
+    for(const template of [sourceTemplate,translationTemplate]){
+      const units=pdfProseUnits(template);
+      expect(units).toHaveLength(2);
+      expect(units[1]!.text.startsWith('{{m2}}')).toBe(true);
+      expect(units.map(unit=>unit.text+unit.after).join('')).toBe(template);
+    }
+    const doc={version:1 as const,sourceTemplate,translationTemplate,formulas:[],issues:[]};
+    expect(pdfFormulaProseIssues(doc,'zh-CN')).toEqual([]);
+    expect(pdfFormulaProseIssues({...doc,translationTemplate:'我们在（{{m1}}）处观测函数 {{m2}}。共有 {{m3}} 次观测。'},'zh-CN'))
+      .toContain('公式跨越了原文句子或语义单元');
+  });
+  it('distinguishes a new formula-led sentence from academic abbreviations',()=>{
+    const source='See Eq. {{m1}} and Fig. {{m2}}, i.e. {{m3}}. {{m10}} defines a distribution.';
+    expect(pdfProseUnits(source).map(unit=>unit.text)).toEqual([
+      'See Eq. {{m1}} and Fig. {{m2}}, i.e. {{m3}}.', '{{m10}} defines a distribution.']);
+    expect(pdfProseUnits('Minimize {{m1}} s.t. {{m2}}, where {{m3}} is fixed.')).toHaveLength(1);
+    expect(pdfProseUnits('训练 预测 {{m1}} {{m2}} ... {{m3}} {{m4}} ...')).toHaveLength(1);
+  });
+  it('counts complete citation tokens despite separator spacing and typography',()=>{
+    expect(pdfCitationIssues('See [1, 2] and [3–5].','见 [ 1，2 ] 和 [3 - 5]。')).toEqual([]);
+    expect(pdfCitationIssues('See [1, 2] twice [1,2].','见 [1,2]。')).toEqual(['脚注或引文标记未对应：[1, 2]']);
+    expect(pdfCitationIssues('See [1,2].','见 [1,2] 和 [1, 2]。')).toHaveLength(1);
+    for(const target of ['[2,1]','[1–2]','[1 2]','[12]','[1,3]',''])expect(pdfCitationIssues('[1, 2]',target)).toHaveLength(1);
+    expect(pdfCitationIssues('See ¹ and ¹².','见 ¹ 和 ¹²。')).toEqual([]);
+    expect(pdfCitationIssues('See ¹.','见 ¹²。')).toEqual(['脚注或引文标记未对应：¹']);
+    expect(pdfCitationIssues('\\cite{a, b}','\\cite{a,b}')).toHaveLength(1);
+  });
   it('keeps soft wraps, conditions, sentence endings and source paragraph breaks intact',()=>{
     const source='If {{m1}} counters\n{{m2}}, then {{m3}} counters {{m4}}.\nHence an equilibrium point exists. This need not hold in general².';
     const units=pdfProseUnits(source);expect(units).toHaveLength(3);expect(units[0]!.text).toContain('counters\n{{m2}}');expect(units.map(unit=>unit.text+unit.after).join('')).toBe(source);

@@ -1,0 +1,9 @@
+Pi Translator v0.24.0 release
+
+Major UI, reading workflow, and academic Q&A update:
+
+1. Unified minimalist typography, dark-mode parity, English UI coverage, 1.75px linear iconography, and authentic brand logo across Popup, Side Panel, Pi PDF reader, Options, web overlay, and permission guidance.
+2. Upgraded Pi PDF reading Q&A and passage explanation with incremental SSE streaming output (preserving strict final source-citation verification), inline scope tabs, slash prompt commands, citation hover-peek previews, contextual follow-up links, one-click save to PDF bookmark notes, Markdown conversation export, and real-time history search.
+3. Added Alt+K command palette, focus reading mode, four-color semantic highlights, floating PiP reference pin, per-page translation/annotation minimap, inline source peek, reading scene presets, SM-2 vocabulary review, structured JSON knowledge pack export/import, and lazy-loaded PDF dialogs for faster startup.
+
+Extension permissions, local-first storage policy, and privacy practices remain unchanged. All translation and Q&A calls continue to use only the user-configured compatible API endpoint and key.

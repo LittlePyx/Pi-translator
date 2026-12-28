@@ -6,6 +6,44 @@ import type { AppliedGlossaryTerm, GlossaryEntry } from './types';
 export const ACADEMIC_ENGLISH_LATEX_POLISH_INSTRUCTION =
   'Rewrite and polish the source prose into concise, formal, publication-grade academic English suitable for a peer-reviewed LaTeX paper. Strictly preserve every protected LaTeX placeholder, citation, cross-reference, label, environment, mathematical expression, variable name, and technical claim without adding or omitting facts.';
 
+export const ACADEMIC_ENGLISH_LATEX_TIGHTEN_INSTRUCTION =
+  'Tighten and condense the source academic English prose by roughly 20–30% to fit strict conference page limits (e.g., NeurIPS/CVPR/ICLR) without losing any technical rigor, quantitative detail, or claim. Strictly preserve every protected LaTeX placeholder, citation, cross-reference, label, environment, mathematical expression, and variable name.';
+
+export const ACADEMIC_ENGLISH_LATEX_CLARITY_INSTRUCTION =
+  'Refine the source academic English prose for peer-review clarity: replace vague wording or direct-translation phrasing with crisp, unambiguous scholarly transitions and active voice where appropriate. Strictly preserve every protected LaTeX placeholder, citation, cross-reference, label, environment, mathematical expression, variable name, and technical claim without inventing facts.';
+
+export interface OverleafWritingAction {
+  readonly id: 'polish' | 'tighten' | 'clarity';
+  readonly shortLabel: string;
+  readonly menuLabel: string;
+  readonly revisionLabel: string;
+  readonly instruction: string;
+}
+
+export const OVERLEAF_WRITING_ACTIONS: readonly OverleafWritingAction[] = [
+  {
+    id: 'polish',
+    shortLabel: '学术润色',
+    menuLabel: '英文润色（保留 LaTeX）',
+    revisionLabel: '学术润色',
+    instruction: ACADEMIC_ENGLISH_LATEX_POLISH_INSTRUCTION,
+  },
+  {
+    id: 'tighten',
+    shortLabel: '精简篇幅',
+    menuLabel: '精简篇幅（适配页数限制）',
+    revisionLabel: '精简篇幅',
+    instruction: ACADEMIC_ENGLISH_LATEX_TIGHTEN_INSTRUCTION,
+  },
+  {
+    id: 'clarity',
+    shortLabel: '增强逻辑',
+    menuLabel: '增强逻辑与审稿清晰度',
+    revisionLabel: '增强逻辑',
+    instruction: ACADEMIC_ENGLISH_LATEX_CLARITY_INSTRUCTION,
+  },
+] as const;
+
 function stripLatexMarkupForLanguageDetection(text: string): string {
   return text
     .replace(/\$\$[\s\S]*?\$\$/gu, ' ')

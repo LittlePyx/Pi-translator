@@ -438,13 +438,15 @@ function renderPopupReadiness(
   serviceState.textContent = needsSetup ? t('需要配置') : result.contextNote ? t('页面受限') : textApi.value;
   serviceState.title = msg`文字${textApi.value}${shortcut==='missing'?t(' · 快捷键未设'):shortcut==='unknown'?t(' · 快捷键待检查'):''}`;
   serviceState.dataset.tone = needsSetup ? 'issue' : 'ready';
+  openSettings.dataset.issue = String(needsSetup);
+  openSettings.title = needsSetup ? `${t('设置')} · ${serviceState.title}` : t('设置');
   // A missing key already has a single primary action. Keep details under More.
   const firstSetup = Boolean(apiSetupAction && textApi.settingsFocus === 'api');
   if (firstSetup) {
     const controls = targetLanguage.closest('.translation-controls');
     if (controls && quickActions.nextElementSibling !== controls) controls.before(quickActions);
   } else if (quickActions.nextElementSibling?.classList.contains('translation-controls')) {
-    moreActions.closest('.popup-footer')?.before(quickActions);
+    secondaryActions.before(quickActions);
   }
   if (needsSetup && !(firstSetup && blocking.length === 1)) {
     serviceDetails.open = true;
@@ -863,10 +865,13 @@ function updateQuickActions(): void {
         ? 'sidebar'
         : 'reader';
   if(apiSetupAction){
-    for(const action of [translatePage,openSidebar,openPdf]){
-      action.classList.remove('primary-action','secondary-action');
-      secondaryActions.append(action);
-    }
+    translatePage.classList.remove('primary-action','secondary-action');
+    openSidebar.classList.remove('primary-action','secondary-action');
+    openPdf.classList.remove('primary-action','secondary-action');
+    // Keep first-time setup calm: only show 2 quiet secondary tools instead of a 4-button wall.
+    translatePage.hidden = true;
+    openSidebar.hidden = true;
+    secondaryActions.append(openPdf);
     quickActions.prepend(apiSetupAction);
     quickActions.dataset.primary='setup';
   }else{
@@ -1162,6 +1167,45 @@ featureGuideToggle.addEventListener('click', () => {
   renderFeatureGuide();
   featureGuideTitle.focus({ preventScroll: true });
 });
+const paletteMenu = document.getElementById('popup-palette-menu') as HTMLDetailsElement | null;
+if (paletteMenu) {
+  const themeSelect = paletteMenu.querySelector<HTMLSelectElement>('[data-theme-choice]');
+  const themeButtons = [...paletteMenu.querySelectorAll<HTMLButtonElement>('[data-theme-segment]')];
+  const syncThemeSegments = () => {
+    const active = themeSelect?.value || 'auto';
+    for (const btn of themeButtons) {
+      btn.setAttribute('aria-pressed', String(btn.dataset.themeSegment === active));
+    }
+  };
+  for (const btn of themeButtons) {
+    btn.addEventListener('click', () => {
+      if (!themeSelect || !btn.dataset.themeSegment) return;
+      themeSelect.value = btn.dataset.themeSegment;
+      themeSelect.dispatchEvent(new Event('change', { bubbles: true }));
+      syncThemeSegments();
+    });
+  }
+  themeSelect?.addEventListener('change', syncThemeSegments);
+  paletteMenu.addEventListener('toggle', () => { if (paletteMenu.open) syncThemeSegments(); });
+  void browser.storage.local.get('piThemePreference').then((stored) => {
+    const mode = stored.piThemePreference === 'light' || stored.piThemePreference === 'dark'
+      ? stored.piThemePreference
+      : 'auto';
+    if (themeSelect) themeSelect.value = mode;
+    syncThemeSegments();
+  }).catch(syncThemeSegments);
+  document.addEventListener('pointerdown', (event) => {
+    if (paletteMenu.open && event.target instanceof Node && !paletteMenu.contains(event.target)) {
+      paletteMenu.open = false;
+    }
+  });
+  document.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape' && paletteMenu.open) {
+      event.preventDefault();
+      paletteMenu.open = false;
+    }
+  });
+}
 moreActions.addEventListener('toggle', () => {
   if (!moreActions.open && featureGuideRevealOverride) {
     featureGuideRevealOverride = false;

@@ -3,6 +3,7 @@ import { textApiState } from '../settings/text-api-state';
 import {apiOriginPattern} from '../settings/api-access';
 import {noteSummaryHash} from '../content/note-summary';
 import type {PassageInput} from '../content/passage-explanation';
+import {isLocalApiEndpoint} from '../pdf/reading-chat-helpers';
 import {TranslationError} from '../messaging/errors';
 import {errorResponse} from './runtime-response';
 import type {OpenAiCompatibleTranslator} from '../translation/openai-compatible-translator';
@@ -40,6 +41,7 @@ export function createPassageExplanationHandlers(provider:Pick<OpenAiCompatibleT
         const access = await textApiState(c.profile);
         return { ok: true, data: {
           configuration: c.configuration, model: c.profile.model, language: c.language,
+          local: isLocalApiEndpoint(c.profile.apiBaseUrl),
           ...(access !== 'ready' ? { setupFocus: access } : {}),
         } };
       } catch (error) { return errorResponse(error); }
@@ -56,7 +58,62 @@ export function createPassageExplanationHandlers(provider:Pick<OpenAiCompatibleT
         const apiKey=await getApiKey(config.profile.id,config.profile.apiBaseUrl);current();if(!apiKey)throw new TranslationError('NO_API_KEY','请先配置文字翻译接口的 API Key。',false);
         if(!await browser.permissions.contains({origins:[apiOriginPattern(config.profile.apiBaseUrl)]}))throw new TranslationError('API_PERMISSION_REQUIRED','当前文字接口尚未授权，请在设置中完成配置。',false);
         current();if((await configuration(message.payload.input)).configuration!==config.configuration)throw new TranslationError('REQUEST_ABORTED','上下文或设置已变化，请重新预览。',false);current();
-        const points=await provider.explainPassage(message.payload.input,config.language,config.profile.model,{apiBaseUrl:config.profile.apiBaseUrl,apiKey},job.controller.signal);current();
+        let points: Awaited<ReturnType<typeof provider.explainPassage>>;
+        const senderUrl = sender.url ?? sender.tab?.url ?? '';
+        const isExtensionPage = senderUrl.startsWith(browser.runtime.getURL('/'));
+        const tabId = sender.tab?.id;
+        const canPushStream = Boolean(
+          (isExtensionPage && typeof browser.runtime?.sendMessage === 'function')
+          || (!isExtensionPage && tabId !== undefined && typeof browser.tabs?.sendMessage === 'function'),
+        );
+        if (message.payload.input.discussion || canPushStream) {
+          let lastSentAt = 0;
+          let lastSignature = '';
+          let pendingTimer: ReturnType<typeof setTimeout> | undefined;
+          let latestPoints: string[] | undefined;
+          const flushProgress = () => {
+            if (pendingTimer !== undefined) {
+              clearTimeout(pendingTimer);
+              pendingTimer = undefined;
+            }
+            if (!latestPoints || job!.controller.signal.aborted) return;
+            const snapshot = latestPoints;
+            latestPoints = undefined;
+            const payload = { type: 'PASSAGE_EXPLANATION_PROGRESS' as const, payload: { requestId: message.payload.requestId, points: snapshot } };
+            const delivery = isExtensionPage
+              ? browser.runtime?.sendMessage?.(payload)
+              : tabId !== undefined
+                ? browser.tabs?.sendMessage?.(tabId, payload)
+                : undefined;
+            void Promise.resolve(delivery).catch(() => undefined);
+            lastSentAt = Date.now();
+          };
+          const onPartialPoints = (partial: string[]) => {
+            if (job!.controller.signal.aborted || !partial.length) return;
+            const sig = partial.join('\u0000');
+            if (sig === lastSignature) return;
+            lastSignature = sig;
+            latestPoints = partial;
+            const elapsed = Date.now() - lastSentAt;
+            if (elapsed >= 55) flushProgress();
+            else if (pendingTimer === undefined) pendingTimer = setTimeout(flushProgress, 55 - elapsed);
+          };
+          try {
+            points = await provider.explainPassage(
+              message.payload.input,
+              config.language,
+              config.profile.model,
+              { apiBaseUrl: config.profile.apiBaseUrl, apiKey },
+              job.controller.signal,
+              onPartialPoints,
+            );
+          } finally {
+            if (pendingTimer !== undefined) clearTimeout(pendingTimer);
+          }
+        } else {
+          points = await provider.explainPassage(message.payload.input,config.language,config.profile.model,{apiBaseUrl:config.profile.apiBaseUrl,apiKey},job.controller.signal);
+        }
+        current();
         if((await configuration(message.payload.input)).configuration!==config.configuration)throw new TranslationError('REQUEST_ABORTED','上下文或设置已变化，请重新预览。',false);current();return {ok:true,data:{points}};
       }catch(e){return errorResponse(e)}finally{if(job&&jobs.get(key)===job)jobs.delete(key)}
     }

@@ -1,4 +1,5 @@
 import type { ViewportRect } from '../core/selection/types';
+import type { WebTriggerAnchor } from '../core/selection/web-trigger-anchor';
 
 export interface OverlayPosition {
   left: number;
@@ -72,4 +73,55 @@ export function computeOverlayPlacement(
   const below = Math.max(0, bounds.bottom - rect.bottom - gap);
   const top = below >= height || below >= above ? rect.bottom + gap : rect.top - height - gap;
   return constrainOverlayPosition(rect.right - width, top, width, height, bounds);
+}
+
+// A caret hit in blank space may snap to a distant character. Only count
+// glyphs that really intersect the button, not the paragraph's full width.
+function triggerObstruction(box: ViewportRect): number {
+  const probe = document.createRange();
+  let text = false;
+  for (const x of [box.left + 4, (box.left + box.right) / 2, box.right - 4]) {
+    for (const y of [(box.top + box.bottom) / 2, box.top + 4, box.bottom - 4]) {
+      const hit = document.elementFromPoint(x, y);
+      if (hit?.closest('button, a[href], input, textarea, select, [role="button"], [role="toolbar"], [role="menu"], img, video, canvas, svg, pre')) return 2;
+      if (text) continue;
+      const caret = document.caretRangeFromPoint?.(x, y);
+      const node = caret?.startContainer;
+      if (!caret || !(node instanceof Text)) continue;
+      probe.setStart(node, Math.max(0, caret.startOffset - 1));
+      probe.setEnd(node, Math.min(node.length, caret.startOffset + 1));
+      text = Array.from(probe.getClientRects()).some(rect => rect.left < box.right && rect.right > box.left &&
+        rect.top < box.bottom && rect.bottom > box.top);
+    }
+  }
+  return text ? 1 : 0;
+}
+
+export function webTriggerPlacement(
+  {line, atLeft, backward}: WebTriggerAnchor, width: number, height: number,
+  bounds: OverlayViewportBounds, obstruction = triggerObstruction,
+): OverlayPosition {
+  const gap = 7;
+  const x = atLeft ? line.left : line.right;
+  const constrain = (left: number, top: number) => constrainOverlayPosition(left, top, width, height, bounds);
+  const side = constrain(atLeft ? x - gap - width : x + gap, (line.top + line.bottom - height) / 2);
+  const above = constrain(x - width / 2, line.top - height - gap);
+  const below = constrain(x - width / 2, line.bottom + gap);
+  // Wrapped selections can leave just the corner of the button on the
+  // adjacent line. Try shifting it away from the rest of the selection.
+  const aligned = constrain(side.left, backward ? line.bottom - height : line.top);
+  const vertical = backward ? [above, below] : [below, above];
+  let best = vertical[0]!;
+  let score = Infinity;
+  for (const pos of [side, aligned, ...vertical]) {
+    const box = {...pos, right:pos.left + width, bottom:pos.top + height};
+    if (box.left < line.right + 3 && box.right > line.left - 3 &&
+        box.top < line.bottom + 3 && box.bottom > line.top - 3) continue;
+    const cost = obstruction(box);
+    if (!cost) return pos;
+    // If every nearby spot is occupied, leave the current line readable.
+    const rank = cost * 2 + Number(pos === side || pos === aligned);
+    if (rank < score) { score = rank; best = pos; }
+  }
+  return best;
 }

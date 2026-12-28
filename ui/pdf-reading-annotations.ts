@@ -11,7 +11,17 @@ import {showUndoNotice} from './action-feedback';
 import {rangeFromTextQuote,buildTranslationMarkerMarkdown} from '../core/content/session-translation-markers';
 import {citationUrl} from '../core/content/excerpt-citation';
 import {pdfReadingStateId} from '../core/pdf/reading-state';
-import {PDF_READING_ANNOTATIONS_KEY,getPdfReadingAnnotations,mutatePdfReadingAnnotation,pdfReadingAnnotationAnchors,pdfReadingAnnotationText,pdfReadingAnnotationEndPage,type PdfReadingAnnotation} from '../core/pdf/reading-annotation-repository';
+import {
+  PDF_HIGHLIGHT_COLORS,
+  PDF_READING_ANNOTATIONS_KEY,
+  getPdfReadingAnnotations,
+  mutatePdfReadingAnnotation,
+  pdfReadingAnnotationAnchors,
+  pdfReadingAnnotationText,
+  pdfReadingAnnotationEndPage,
+  type PdfHighlightColor,
+  type PdfReadingAnnotation,
+} from '../core/pdf/reading-annotation-repository';
 import {capturePdfReadingAnnotation} from '../core/pdf/reading-annotation-selection';
 import {bindAnchoredMenus} from './anchored-menu';
 
@@ -85,7 +95,7 @@ export function bindPdfReadingAnnotations(options:{
         const range=rangeFromTextQuote(text,anchor.sourceText,anchor.prefix,anchor.suffix);if(!range)continue;
         for(const rect of range.getClientRects()){
           if(rect.width<.5||rect.height<.5)continue;
-          const mark=document.createElement('span');mark.dataset.annotationId=item.id;
+          const mark=document.createElement('span');mark.dataset.annotationId=item.id;mark.dataset.highlightColor=item.color??'yellow';
           Object.assign(mark.style,{left:`${(rect.left-base.left)/scale}px`,top:`${(rect.top-base.top)/scale}px`,width:`${rect.width/scale}px`,height:`${rect.height/scale}px`});layer.append(mark);
         }
       }
@@ -127,8 +137,11 @@ export function bindPdfReadingAnnotations(options:{
       void navigator.clipboard.writeText(text).then(()=>{copy.replaceChildren(icon('check'),document.createTextNode(t('已复制')));copy.title=copy.ariaLabel=t('已复制');setTimeout(()=>{if(copy.isConnected){copy.replaceChildren(icon('copy'),document.createTextNode(t('复制全部')));copy.title=copy.ariaLabel=t('复制批注（含出处）')}},1800)}).catch(error=>showError(body,error));
     });copy.className='pdf-annotation-copy';copy.dataset.piIcon='glyph';copy.title=copy.ariaLabel=t('复制批注（含出处）');copy.prepend(icon('copy'));tools.append(copy);
     for(const item of [...records].sort((a,b)=>a.anchor.pageNumber-b.anchor.pageNumber||a.createdAt-b.createdAt)){
-      const row=document.createElement('article');row.className='pdf-reading-annotation';row.dataset.annotationId=item.id;
-      const meta=document.createElement('div');meta.className='pdf-annotation-meta';const label=document.createElement('small');label.className='pdf-annotation-page';label.textContent=pageLabel(item);
+      const row=document.createElement('article');row.className='pdf-reading-annotation';row.dataset.annotationId=item.id;row.dataset.highlightColor=item.color??'yellow';
+      const meta=document.createElement('div');meta.className='pdf-annotation-meta';
+      const colorInfo=PDF_HIGHLIGHT_COLORS.find(c=>c.value===(item.color??'yellow'))??PDF_HIGHLIGHT_COLORS[0]!;
+      const colorTag=document.createElement('span');colorTag.className='pdf-annotation-color-tag';colorTag.dataset.highlightColor=colorInfo.value;colorTag.textContent=t(colorInfo.label);
+      const label=document.createElement('small');label.className='pdf-annotation-page';label.textContent=pageLabel(item);
       const quote=document.createElement('blockquote');quote.textContent=pdfReadingAnnotationText(item);
       const note=document.createElement('p');note.className='pdf-reading-annotation-note';note.textContent=item.note??'';note.hidden=!item.note;
       const noteLabel=document.createElement('span');noteLabel.className='pdf-annotation-note-label';noteLabel.textContent=t('笔记');noteLabel.hidden=true;
@@ -141,7 +154,7 @@ export function bindPdfReadingAnnotations(options:{
         const doc=options.currentDocument();if(!doc)return;remove.disabled=true;
         void pdfReadingStateId(doc.identity).then(async id=>{await mutatePdfReadingAnnotation(id,undefined,item);await reload();showUndoNotice(t('批注已删除'),async()=>{await mutatePdfReadingAnnotation(id,item);await reload()})}).catch(error=>{remove.disabled=false;showError(row,error)});
       });
-      remove.className='pdf-annotation-delete';more.addEventListener('toggle',()=>{if(!more.open){delete remove.dataset.confirm;remove.textContent=t('删除')}});menu.append(remove);more.append(summary,menu);meta.append(label,more);
+      remove.className='pdf-annotation-delete';more.addEventListener('toggle',()=>{if(!more.open){delete remove.dataset.confirm;remove.textContent=t('删除')}});menu.append(remove);more.append(summary,menu);meta.append(colorTag,label,more);
       remove.addEventListener('blur',()=>{delete remove.dataset.confirm;remove.textContent=t('删除')});
       const pageSelect=document.createElement('select');pageSelect.className='pdf-annotation-page-select';pageSelect.ariaLabel=t('批注页码');
       if(item.continuations){for(const anchor of pdfReadingAnnotationAnchors(item)){const option=document.createElement('option');option.value=String(anchor.pageNumber);option.textContent=msg`第 ${anchor.pageNumber} 页`;pageSelect.append(option)}actions.append(pageSelect)}
@@ -161,9 +174,26 @@ export function bindPdfReadingAnnotations(options:{
     const source=document.createElement('blockquote');source.textContent=pdfReadingAnnotationText(active.item);
     const page=document.createElement('small');page.className='pdf-annotation-page';page.textContent=pageLabel(active.item);
     const label=document.createElement('label');label.textContent=t('个人笔记（可选）');const note=document.createElement('textarea');note.name='note';note.maxLength=2000;note.rows=4;note.value=active.item.note??'';label.append(note);
+    let selectedColor: PdfHighlightColor = active.item.color ?? 'yellow';
+    const colorRow=document.createElement('div');colorRow.className='pdf-annotation-color-picker';colorRow.setAttribute('role','group');colorRow.setAttribute('aria-label',t('高亮语义色'));
+    const colorButtons: HTMLButtonElement[] = [];
+    for(const choice of PDF_HIGHLIGHT_COLORS){
+      const swatch=document.createElement('button');
+      swatch.type='button';
+      swatch.className='pdf-annotation-color-choice';
+      swatch.dataset.highlightColor=choice.value;
+      swatch.setAttribute('aria-pressed',String(selectedColor===choice.value));
+      swatch.textContent=t(choice.label);
+      swatch.addEventListener('click',()=>{
+        selectedColor=choice.value;
+        for(const b of colorButtons)b.setAttribute('aria-pressed',String(b.dataset.highlightColor===selectedColor));
+      });
+      colorButtons.push(swatch);
+      colorRow.append(swatch);
+    }
     const actions=document.createElement('div');actions.className='pdf-annotation-actions';
     const save=document.createElement('button');save.type='submit';save.textContent=active.expected?t('保存笔记'):t('保存高亮');
-    const cancel=button(t('取消'),()=>{draft=undefined;dialog.close()});actions.append(cancel,save);form.append(page,source,label,actions);body.append(form);close.disabled=false;
+    const cancel=button(t('取消'),()=>{draft=undefined;dialog.close()});actions.append(cancel,save);form.append(page,source,colorRow,label,actions);body.append(form);close.disabled=false;
     form.addEventListener('submit',event=>{
       event.preventDefault();if(busy)return;
       if(options.currentDocument()?.identity!==active.document.identity){showError(form,t('文档已切换，尚未保存。请重新选择原文。'));return}
@@ -171,7 +201,7 @@ export function bindPdfReadingAnnotations(options:{
         const metadata=options.currentDocument()?.citation??{};
         active.item=fillMissingCitationFields({...active.item,sourceTitle:metadata.title??active.item.sourceTitle},metadata);
       }
-      busy=true;note.readOnly=true;save.disabled=cancel.disabled=close.disabled=true;active.item={...active.item,note:note.value,updatedAt:Math.max(Date.now(),active.item.updatedAt+1)};
+      busy=true;note.readOnly=true;save.disabled=cancel.disabled=close.disabled=true;active.item={...active.item,...(selectedColor!=='yellow'?{color:selectedColor}:{}),note:note.value,updatedAt:Math.max(Date.now(),active.item.updatedAt+1)};if(selectedColor==='yellow')delete active.item.color;
       let projectFailed=false,projectName:string|undefined;void pdfReadingStateId(active.document.identity).then(async id=>{await mutatePdfReadingAnnotation(id,active.item,active.expected);if(!active.expected&&options.onNewProjectNote)try{projectName=await options.onNewProjectNote('pdf-note',id,active.item.id)}catch{projectFailed=true}}).then(async()=>{
         draft=undefined;dialog.close();await reload();options.notice(projectFailed?t('笔记已保存，但未加入项目；可在文档库重新选择。'):projectName?msg`阅读批注已保存 · 已加入项目 ${projectName}`:t('阅读批注已保存。'));
       }).catch(error=>showError(form,error)).finally(()=>{busy=false;note.readOnly=false;save.disabled=cancel.disabled=close.disabled=false});
@@ -202,6 +232,7 @@ export function bindPdfReadingAnnotations(options:{
     annotateArea:(anchor:PdfAreaAnchor)=>areas.edit(anchor),
     contains:(node:Node)=>dialog.contains(node),
     open:()=>{if(!options.currentDocument())return;draft=undefined;show();renderList();void reload().catch(error=>showError(body,error))},
+    getAnnotatedPages:()=>new Set(records.flatMap(item=>pdfReadingAnnotationAnchors(item).map(a=>a.pageNumber))),
     reload,
     reset:()=>{revision++;loadedIdentity=undefined;records=[];draft=undefined;annotationMode=false;void options.onModeChange(false);refreshMode();dialog.close();schedulePaint()},
   };

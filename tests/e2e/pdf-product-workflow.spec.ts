@@ -1,10 +1,63 @@
 import {openPdfTranslationOptions,openPdfTranslationSettings} from './support/pdf-controls';
 import type {Route} from '@playwright/test';
 import {writeFile} from 'node:fs/promises';
-import {context,createTwoPageTextPdf,createRasterPdf,expect,extensionId,installEdgeExtensionHooks,test,textRequests,visionRequests} from './support/edge-extension-fixture';
+import {context,createMultiPageTextPdf,createTwoPageTextPdf,createRasterPdf,expect,extensionId,installEdgeExtensionHooks,test,textRequests,visionRequests} from './support/edge-extension-fixture';
 import {createNumberedPdf} from '../support/numbered-pdf';
 import {pdfReviewConfirmation} from '../../core/pdf/review-queue';
 installEdgeExtensionHooks();
+
+test('paginates past fifty original formulas and restores their local images without visual requests',async({},info)=>{
+  const reader=await context.newPage();
+  const before=visionRequests.length;
+  const file={name:'local-equations.pdf',mimeType:'application/pdf',
+    buffer:createMultiPageTextPdf(Array.from({length:54},(_,i)=>({text:'F(x) = x + '+(101+i),top:250})))};
+  await reader.addInitScript(()=>Object.defineProperty(File.prototype,'lastModified',{get:()=>1700000001100}));
+  try{
+    await reader.setViewportSize({width:1300,height:850});
+    await reader.goto(`chrome-extension://${extensionId}/pdf.html`);
+    await reader.locator('#file-input').setInputFiles(file);
+    await reader.locator('#translate-document').click();
+    await reader.locator('#pdf-document-translation-multimodal-toggle').uncheck();
+    await reader.locator('#pdf-document-translation-primary').click();
+    await expect(reader.locator('#pdf-document-translation')).toHaveAttribute('data-phase','complete',{timeout:40000});
+    const photo=reader.locator('.pdf-formula-review-content pi-formula-source img').first();
+    await expect(photo).toBeVisible();
+    expect(await photo.evaluate((img:HTMLImageElement)=>img.naturalWidth)).toBeGreaterThan(0);
+    await reader.locator('#pdf-document-review > summary').click();
+    const list=reader.locator('#pdf-document-review-list');
+    await expect(list.locator('[data-review-block]')).toHaveCount(20);
+    await reader.locator('#pdf-review-next').click();
+    await reader.locator('#pdf-review-next').click();
+    await expect(list.locator('[data-review-block]')).toHaveCount(14);
+    await expect(list.locator('[data-review-block]').last()).toContainText('第 54 页');
+    await reader.locator('#pdf-review-jump').click();
+    await expect(list.locator('[aria-current=true]')).toContainText('第 41 页');
+    await reader.locator('#pdf-review-jump').click();
+    await expect(list.locator('[aria-current=true]')).toContainText('第 42 页');
+    await expect(reader.locator('#page-number')).toHaveValue('42');
+    await expect(reader.locator('#pdf-document-translation-page-status')).toHaveText('42 / 54');
+    const last=list.locator('[data-review-block]').last();
+    await last.getByRole('button',{name:'标记已核对'}).click();
+    await expect(list.locator('[data-review-block]')).toHaveCount(13);
+    await reader.locator('#pdf-document-review-filter').selectOption('confirmed');
+    await expect(list.locator('[data-review-block]')).toHaveCount(1);
+    await expect(last).toContainText('第 54 页');
+    await last.getByRole('button',{name:'撤销确认'}).click();
+    await expect(list.locator('[data-review-block]')).toHaveCount(0);
+    await reader.locator('#pdf-document-review-filter').selectOption('all');
+    await expect(reader.locator('#pdf-document-translation-page-status')).toHaveText('42 / 54');
+    await reader.screenshot({path:info.outputPath('review-wide.png')});
+    await reader.setViewportSize({width:360,height:700});
+    const panel=reader.locator('#pdf-document-review');
+    expect(await panel.evaluate(el=>el.scrollWidth-el.clientWidth)).toBeLessThanOrEqual(1);
+    await reader.screenshot({path:info.outputPath('review-narrow.png')});
+    await reader.reload();
+    await reader.locator('#file-input').setInputFiles(file);
+    await reader.locator('#translate-document').click();
+    await expect(photo).toBeVisible();
+    expect(visionRequests.length).toBe(before);
+  }finally{await reader.close();}
+});
 
 test('explains why a formula cannot be trial-translated in text-only mode without issuing a request',async()=>{
   const reader=await context.newPage();
@@ -141,7 +194,11 @@ test(`tries one PDF paragraph, pauses at the request limit and reuses it when co
     await expect(reader.locator('#pdf-document-translation-copy-translation')).toBeHidden();
     await reader.locator('#pdf-document-translation-view-reading').click();
     await expect(reader.locator('body > .toolbar')).toBeHidden();
-    await expect(reader.locator('.pdf-document-translation-view-switch button')).toHaveCount(2);
+    const views=reader.locator('.pdf-document-translation-view-switch button[aria-pressed]');
+    await expect(views).toHaveCount(2);
+    await expect(views.first()).toHaveAttribute('aria-pressed','true');
+    await expect(views.last()).toHaveAttribute('aria-pressed','false');
+    await expect(reader.locator('#pdf-ask-reading')).toHaveAttribute('aria-expanded','false');
     expect((await reader.locator('#pdf-document-translation-reader').boundingBox())!.height).toBeGreaterThan(650);
     await captureState('running');
     await expect.poll(() => reader.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(1);

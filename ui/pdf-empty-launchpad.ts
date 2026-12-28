@@ -25,7 +25,7 @@ export function initPdfEmptyLaunchpad(options: PdfEmptyLaunchpadOptions): void {
     event.preventDefault();
     const resolved = resolveAcademicPdfInput(pdfUrlOpenInput.value);
     if (!resolved) {
-      options.showNotice(t('请输入有效的在线 PDF 链接或 arXiv 编号（如 2312.00752）。'), {
+      options.showNotice(t('请输入有效的在线 PDF 链接、论文页面链接或文献编号（如 arXiv / PMC / ACL）。'), {
         tone: 'error',
       });
       pdfUrlOpenInput.focus();
@@ -48,7 +48,12 @@ export function initPdfEmptyLaunchpad(options: PdfEmptyLaunchpadOptions): void {
       for (const item of visibleItems) {
         const card = document.createElement('a');
         card.className = 'pdf-empty-recent-card';
+        card.title = item.name;
         card.href = browser.runtime.getURL(`/pdf.html?recent=${encodeURIComponent(item.id)}`);
+        const icon = document.createElement('span');
+        icon.className = 'pdf-recent-file';
+        icon.setAttribute('aria-hidden', 'true');
+        icon.textContent = 'PDF';
         const copy = document.createElement('span');
         copy.className = 'pdf-empty-recent-copy';
         const title = document.createElement('strong');
@@ -58,8 +63,8 @@ export function initPdfEmptyLaunchpad(options: PdfEmptyLaunchpadOptions): void {
         meta.className = 'pdf-empty-recent-meta';
         meta.textContent = [
           item.state ? msg`上次第 ${item.state.pageNumber} 页` : t('阅读记录'),
-          item.noteCount ? msg`${item.noteCount} 条批注` : '',
-          item.hasLocalCopy ? t('本机副本直开') : t('需核验原文件'),
+          item.noteCount === 1 ? t('1 条批注') : item.noteCount ? msg`${item.noteCount} 条批注` : '',
+          item.hasLocalCopy ? t('已保留原文件') : t('需选择原文件'),
         ]
           .filter(Boolean)
           .join(' · ');
@@ -67,7 +72,7 @@ export function initPdfEmptyLaunchpad(options: PdfEmptyLaunchpadOptions): void {
         const action = document.createElement('span');
         action.className = 'pdf-empty-recent-action';
         action.textContent = t('继续阅读');
-        card.append(copy, action);
+        card.append(icon, copy, action);
         if (item.hasLocalCopy) {
           card.addEventListener('click', (event) => {
             if (

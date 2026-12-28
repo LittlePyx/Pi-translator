@@ -7,6 +7,28 @@ import {translationErrorMessage} from '../core/messaging/user-facing-error';
 const document=():FormulaDocument=>({version:1,formulas:[{id:'m1',latex:'\\mathbb{R}',display:false},{id:'m2',latex:'\\mathcal{N}',display:false}],sourceTemplate:'The domain {{m1}} supports a distribution {{m2}} and another {{m2}}.',translationTemplate:'定义域 {{m1}} 上的 {{m2}} 和另一个 {{m2}} 位于 {{m1}}。',issues:[]});
 const valid='分布 ⟦PDF_MATH_0002⟧ 与 ⟦PDF_MATH_0003⟧ 定义于 ⟦PDF_MATH_0001⟧。';
 describe('formula-locked complete-sentence repair',()=>{
+  const localized:FormulaDocument={
+    version:1,issues:[],formulas:[{id:'m7',latex:'x',display:false},{id:'m3',latex:'y',display:false}],
+    sourceTemplate:'The input {{m7}} is held constant. The output {{m3}} is measured [4].',
+    translationTemplate:'输入量 {{m7}} 保持不变。测量输出量 {{m3}} [9]。',
+  };
+  it('only sends the defective sentence, retains anchored wording and revalidates the joined result',()=>{
+    const plan=preparePdfFormulaProseRepair(localized)!;
+    expect(plan.input.segments).toEqual([{id:'PDF_SENTENCE_2',text:'The output ⟦PDF_MATH_0002⟧ is measured ⟦PDF_CITE_0001⟧.'}]);
+    expect(plan.input.contextText).not.toContain('"latex":"x"');
+    const fixed={id:'PDF_SENTENCE_2',translatedText:'测量输出量 ⟦PDF_MATH_0002⟧ ⟦PDF_CITE_0001⟧。'};
+    const finish=(items:typeof fixed[])=>finishPdfFormulaProseRepair(plan.document,items,[],'zh-CN',plan.retained);
+    expect(finish([fixed]).translationTemplate).toBe('输入量 {{m1}} 保持不变。测量输出量 {{m2}} [4]。');
+    expect(()=>finish([fixed,{...fixed,id:'PDF_SENTENCE_1'}])).toThrow();
+    expect(()=>finish([{...fixed,translatedText:fixed.translatedText.replace('0002','0001')}])).toThrow();
+  });
+  it('does not lock source echoes, ambiguous alignment or swapped formula ownership',()=>{
+    for(const translationTemplate of [
+      'The input {{m7}} is held constant. 测量输出量 {{m3}} [9]。',
+      '输入量 {{m7}} 保持不变，测量输出量 {{m3}} [9]。',
+      '输入量 {{m3}} 保持不变。测量输出量 {{m7}} [9]。',
+    ])expect(preparePdfFormulaProseRepair({...localized,translationTemplate})!.input.segments).toHaveLength(2);
+  });
   it('translates complete sentences, allows meaning-preserving local reordering, and retains exact fonts',()=>{
     const original=document(),snapshot=structuredClone(original),prepared=preparePdfFormulaProseRepair(original)!;
     expect(prepared.input.segments).toEqual([{id:'PDF_SENTENCE_1',text:'The domain ⟦PDF_MATH_0001⟧ supports a distribution ⟦PDF_MATH_0002⟧ and another ⟦PDF_MATH_0003⟧.'}]);

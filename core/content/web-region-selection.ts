@@ -1,3 +1,5 @@
+import productTheme from '../../ui/product-theme.css?inline';
+import { bindTheme } from '../../ui/theme';
 import { t, uiHtml } from '../i18n/ui-language';
 import { isSensitiveTextControl } from '../selection/selection-context';
 import { type ViewportRect } from '../selection/types';
@@ -100,16 +102,17 @@ function containsSensitiveField(rect: ViewportRect): boolean {
 
 function styleText(): string {
   return `
-    :host { all: initial; }
+    ${productTheme}
+    :host { all: initial; font-family: var(--pi-font); }
     * { box-sizing: border-box; }
     .stage {
       position: fixed;
       inset: 0;
       overflow: hidden;
       color: #f8fafc;
-      background: rgba(15, 23, 42, .42);
+      background: rgba(15, 23, 42, .38);
       cursor: crosshair;
-      font: 13px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      font: 13px/1.45 var(--pi-font);
       user-select: none;
       touch-action: none;
     }
@@ -121,12 +124,14 @@ function styleText(): string {
       left: 50%;
       max-width: min(560px, calc(100vw - 32px));
       transform: translateX(-50%);
-      padding: 9px 14px;
-      border: 1px solid rgba(255, 255, 255, .24);
+      padding: 8px 15px;
+      border: 1px solid rgba(255, 255, 255, .18);
       border-radius: 999px;
-      color: #fff;
-      background: rgba(15, 23, 42, .9);
-      box-shadow: 0 10px 28px rgba(15, 23, 42, .28);
+      color: #f8fafc;
+      background: rgba(15, 23, 42, .82);
+      backdrop-filter: blur(10px);
+      box-shadow: 0 10px 28px rgba(15, 23, 42, .24);
+      font-size: 12.5px;
       pointer-events: none;
       white-space: nowrap;
       overflow: hidden;
@@ -135,20 +140,37 @@ function styleText(): string {
     .selection {
       position: fixed;
       display: none;
-      border: 2px solid #8b7cf6;
-      border-radius: 4px;
-      background: rgba(255, 255, 255, .04);
-      box-shadow: 0 0 0 9999px rgba(15, 23, 42, .5), 0 0 0 1px rgba(255, 255, 255, .78);
+      border: 1.5px solid var(--pi-primary);
+      border-radius: 3px;
+      background: rgba(255, 255, 255, .02);
+      box-shadow: 0 0 0 9999px rgba(15, 23, 42, .46), 0 0 0 1px rgba(255, 255, 255, .85);
       cursor: move;
     }
     .selection[data-visible="true"] { display: block; }
+    .size-badge {
+      position: absolute;
+      left: 0;
+      top: -26px;
+      padding: 2px 8px;
+      border-radius: 6px;
+      background: rgba(15, 23, 42, .82);
+      backdrop-filter: blur(8px);
+      color: #f8fafc;
+      font-size: 11px;
+      font-weight: 550;
+      font-variant-numeric: tabular-nums;
+      line-height: 1.4;
+      white-space: nowrap;
+      pointer-events: none;
+      box-shadow: 0 2px 8px rgba(15, 23, 42, .22);
+    }
     .reticle {
       position: fixed;
       left: -100px;
       top: -100px;
       z-index: 3;
-      width: 34px;
-      height: 34px;
+      width: 30px;
+      height: 30px;
       opacity: 0;
       transform: translate(-50%, -50%);
       pointer-events: none;
@@ -160,70 +182,83 @@ function styleText(): string {
       position: absolute;
       border-radius: 999px;
       background: #fff;
-      box-shadow: 0 0 0 1px rgba(15, 23, 42, .95), 0 0 7px rgba(15, 23, 42, .6);
+      box-shadow: 0 0 0 1px rgba(15, 23, 42, .85), 0 0 6px rgba(15, 23, 42, .45);
     }
-    .reticle::before { left: 1px; right: 1px; top: 16px; height: 2px; }
-    .reticle::after { top: 1px; bottom: 1px; left: 16px; width: 2px; }
+    .reticle::before { left: 1px; right: 1px; top: 14px; height: 1.5px; }
+    .reticle::after { top: 1px; bottom: 1px; left: 14px; width: 1.5px; }
     .reticle-dot {
       position: absolute;
       left: 50%;
       top: 50%;
       z-index: 1;
-      width: 8px;
-      height: 8px;
-      border: 2px solid #fff;
+      width: 6px;
+      height: 6px;
+      border: 1.5px solid #fff;
       border-radius: 50%;
-      background: #6558d9;
-      box-shadow: 0 0 0 1px rgba(15, 23, 42, .9), 0 2px 7px rgba(15, 23, 42, .45);
+      background: var(--pi-primary);
+      box-shadow: 0 0 0 1px rgba(15, 23, 42, .7);
       transform: translate(-50%, -50%);
     }
     .handle {
       position: absolute;
-      width: 18px;
-      height: 18px;
+      width: 11px;
+      height: 11px;
       border: 2px solid #fff;
       border-radius: 50%;
-      background: #6558d9;
-      box-shadow: 0 2px 7px rgba(15, 23, 42, .3);
+      background: var(--pi-primary);
+      box-shadow: 0 1px 5px rgba(15, 23, 42, .35);
+      transition: transform 100ms ease;
     }
-    .handle[data-handle="nw"] { top: -10px; left: -10px; cursor: nwse-resize; }
-    .handle[data-handle="ne"] { top: -10px; right: -10px; cursor: nesw-resize; }
-    .handle[data-handle="sw"] { bottom: -10px; left: -10px; cursor: nesw-resize; }
-    .handle[data-handle="se"] { right: -10px; bottom: -10px; cursor: nwse-resize; }
+    .handle:hover { transform: scale(1.25); }
+    .handle[data-handle="nw"] { top: -6px; left: -6px; cursor: nwse-resize; }
+    .handle[data-handle="ne"] { top: -6px; right: -6px; cursor: nesw-resize; }
+    .handle[data-handle="sw"] { bottom: -6px; left: -6px; cursor: nesw-resize; }
+    .handle[data-handle="se"] { right: -6px; bottom: -6px; cursor: nwse-resize; }
     .controls {
       position: fixed;
       display: none;
       width: min(${CONTROLS_WIDTH}px, calc(100vw - 24px));
-      padding: 11px;
-      border: 1px solid rgba(255, 255, 255, .16);
-      border-radius: 10px;
-      color: #e5e7eb;
-      background: rgba(17, 24, 39, .97);
-      box-shadow: 0 16px 40px rgba(15, 23, 42, .35);
+      padding: 12px 14px;
+      border: 1px solid var(--pi-line);
+      border-radius: 12px;
+      color: var(--pi-text);
+      background: color-mix(in srgb, var(--pi-surface) 95%, transparent);
+      backdrop-filter: blur(14px);
+      box-shadow: 0 16px 40px rgba(15, 23, 42, .22), 0 2px 6px rgba(15, 23, 42, .08);
       cursor: default;
     }
     .controls[data-visible="true"] { display: block; }
-    .status { margin: 0; color: #fff; font-weight: 650; }
-    .privacy { margin: 3px 0 10px; color: #aeb8c8; font-size: 11px; }
-    .actions { display: flex; align-items: center; justify-content: flex-end; gap: 7px; }
+    .status { margin: 0; color: var(--pi-text); font-size: 13px; font-weight: 600; }
+    .privacy { margin: 4px 0 11px; color: var(--pi-muted); font-size: 11.5px; line-height: 1.45; }
+    .actions { display: flex; align-items: center; justify-content: flex-end; gap: 8px; }
     button {
-      min-height: 34px;
-      border: 1px solid #4b5563;
-      border-radius: 7px;
-      padding: 6px 10px;
-      color: #e5e7eb;
-      background: #252f3f;
+      min-height: 32px;
+      border: 1px solid var(--pi-line);
+      border-radius: var(--pi-radius);
+      padding: 5px 12px;
+      color: var(--pi-text);
+      background: var(--pi-subtle);
       cursor: pointer;
       font: inherit;
-      font-weight: 650;
+      font-size: 12.5px;
+      font-weight: 500;
+      transition: background-color 120ms ease, border-color 120ms ease, transform 90ms ease;
     }
-    button:hover:not(:disabled) { border-color: #8179eb; background: #313a4b; }
-    button:focus-visible { outline: 3px solid rgba(167, 139, 250, .45); outline-offset: 2px; }
-    .confirm { border-color: #7668e8; color: #fff; background: #6558d9; }
-    .confirm:hover:not(:disabled) { background: #594acb; }
+    button:hover:not(:disabled) { background: var(--pi-hover); }
+    button:active:not(:disabled) { transform: scale(.985); }
+    button:focus-visible { outline: 2px solid var(--pi-focus); outline-offset: 2px; }
+    .confirm {
+      border-color: var(--pi-primary);
+      color: var(--pi-primary-text);
+      background: var(--pi-primary);
+    }
+    .confirm:hover:not(:disabled) {
+      border-color: var(--pi-primary-hover);
+      background: var(--pi-primary-hover);
+    }
     button:disabled { opacity: .48; cursor: not-allowed; }
-    .sensitive .status { color: #fecdd3; }
-    @media (prefers-reduced-motion: reduce) { * { scroll-behavior: auto !important; } }
+    .sensitive .status { color: var(--pi-danger); }
+    @media (prefers-reduced-motion: reduce) { * { scroll-behavior: auto !important; transition: none !important; } }
   `;
 }
 
@@ -248,6 +283,7 @@ export function createWebRegionSelection(
     <div class="intro">拖动框选网页文字、公式、图表或图像 · Esc 取消</div>
     <span class="reticle" aria-hidden="true"><span class="reticle-dot"></span></span>
     <div class="selection" data-visible="false">
+      <span class="size-badge" aria-hidden="true"></span>
       <span class="handle" data-handle="nw" aria-hidden="true"></span>
       <span class="handle" data-handle="ne" aria-hidden="true"></span>
       <span class="handle" data-handle="sw" aria-hidden="true"></span>
@@ -264,8 +300,10 @@ export function createWebRegionSelection(
   `;
   shadow.append(style, stage);
   document.documentElement.append(host);
+  const disposeTheme = bindTheme(shadow, true);
 
   const selection = shadow.querySelector<HTMLElement>('.selection')!;
+  const sizeBadge = shadow.querySelector<HTMLElement>('.size-badge')!;
   const reticle = shadow.querySelector<HTMLElement>('.reticle')!;
   const controls = shadow.querySelector<HTMLElement>('.controls')!;
   const status = shadow.querySelector<HTMLElement>('.status')!;
@@ -295,6 +333,7 @@ export function createWebRegionSelection(
     window.removeEventListener('keydown', onKeyDown, true);
     window.removeEventListener('resize', cancel, true);
     window.removeEventListener('scroll', cancel, true);
+    disposeTheme();
     host.remove();
     resolveResult(value);
   }
@@ -315,8 +354,13 @@ export function createWebRegionSelection(
     selection.dataset.visible = 'true';
     selection.style.left = `${rect.left}px`;
     selection.style.top = `${rect.top}px`;
-    selection.style.width = `${rectWidth(rect)}px`;
-    selection.style.height = `${rectHeight(rect)}px`;
+    const w = Math.round(rectWidth(rect));
+    const h = Math.round(rectHeight(rect));
+    selection.style.width = `${w}px`;
+    selection.style.height = `${h}px`;
+    sizeBadge.textContent = `${w} × ${h} px`;
+    sizeBadge.style.top = rect.top < 30 ? '6px' : '-26px';
+    sizeBadge.style.left = rect.top < 30 ? '6px' : '0';
     if (!analyzeContent) {
       controls.dataset.visible = 'false';
       return;

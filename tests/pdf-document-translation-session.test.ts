@@ -143,13 +143,25 @@ describe('PDF document translation session repository', () => {
     expect(await getPdfDocumentTranslationPlan(descriptor())).toEqual(plan);
     expect(JSON.stringify(localStorage)).not.toContain('private-paper.pdf');
   });
+  it('keeps explicit hybrid translation separate from legacy modes and restores its plan', async () => {
+    const active = {id:'local', model:'test'};
+    const key = pdfTranslationProfileKey('smart-hybrid', active, active, 'default');
+    for (const mode of ['unified-vision', 'hybrid-vision', 'text'] as const) {
+      expect(pdfTranslationProfileKey(mode, active, active, 'default', key)).not.toBe(key);
+    }
+    const plan = {mode:'all' as const, pages:[], skipReferences:false, skipAppendix:false,
+      multimodal:true, smartHybrid:true as const, requestLimit:3};
+    await savePdfDocumentTranslationSession({descriptor:descriptor(), documentSignatures:signatures, activity:'paused', plan}, key);
+    expect(await getPdfDocumentTranslationPlan(descriptor())).toEqual(plan);
+  });
   it('rejects malformed task choices without overwriting a saved translation', async () => {
     const behaviorKey = pdfDocumentTranslationSessionBehaviorKey('task-plan-validation');
     const plan = {mode: 'current' as const, pages: [2], skipReferences: false, skipAppendix: false, multimodal: true, requestLimit: 1};
     for (const save of [savePdfDocumentTranslationSession, saveRetainedPdfDocumentTranslationSession]) {
       const update = {descriptor: descriptor(), documentSignatures: signatures, activity: 'paused' as const, plan};
       await save(update, behaviorKey);
-      for (const invalid of [{...plan, pages: [2, 2]}, {...plan, pages: []}, {...plan, pages: [1, 2]}, {...plan, requestLimit: -1}, {...plan, pageUrl: 'https://example.com'}]) {
+      for (const invalid of [{...plan, smartHybrid:true as const, multimodal:false}, {...plan, smartHybrid:'true' as unknown as true},
+        {...plan, pages: [2, 2]}, {...plan, pages: []}, {...plan, pages: [1, 2]}, {...plan, requestLimit: -1}, {...plan, pageUrl: 'https://example.com'}]) {
         await expect(save({...update, plan: invalid}, behaviorKey)).rejects.toThrow();
       }
     }

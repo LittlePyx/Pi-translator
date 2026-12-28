@@ -112,13 +112,16 @@ export interface PdfDocumentTranslationPlan {
   skipReferences: boolean;
   skipAppendix: boolean;
   multimodal: boolean;
+  /** Older plans retain their original whole-document vision policy. */
+  smartHybrid?: true;
   requestLimit: number;
 }
 
 function validPlan(value: unknown): value is PdfDocumentTranslationPlan {
   if (!value || typeof value !== 'object') return false;
   const plan = value as Record<string, unknown>;
-  return Object.keys(plan).every(key => ['mode', 'pages', 'skipReferences', 'skipAppendix', 'multimodal', 'requestLimit'].includes(key)) &&
+  return Object.keys(plan).every(key => ['mode', 'pages', 'skipReferences', 'skipAppendix', 'multimodal', 'smartHybrid', 'requestLimit'].includes(key)) &&
+    (plan.smartHybrid === undefined || (plan.smartHybrid === true && plan.multimodal === true)) &&
     ['all', 'current', 'custom'].includes(String(plan.mode)) && Array.isArray(plan.pages) && plan.pages.length <= MAX_DOCUMENT_SIGNATURES &&
     plan.pages.every(page => Number.isSafeInteger(page) && page >= 1 && page <= 100_000) && new Set(plan.pages).size === plan.pages.length &&
     (plan.mode === 'all' ? plan.pages.length === 0 : plan.mode === 'current' ? plan.pages.length === 1 : plan.pages.length > 0) &&
@@ -197,7 +200,7 @@ export function pdfDocumentTranslationSessionBehaviorKey(value: string): string 
  * records the same active profile/model that the fallback was already using.
  * Never borrow a key for another API, mode, model or conflicting pair of stores. */
 export function pdfTranslationProfileKey(
-  mode: 'unified-vision' | 'hybrid-vision' | 'text',
+  mode: 'unified-vision' | 'smart-hybrid' | 'hybrid-vision' | 'text',
   active: {id:string; model:string},
   vision: {id:string; model:string},
   defaultVisionModel: string,

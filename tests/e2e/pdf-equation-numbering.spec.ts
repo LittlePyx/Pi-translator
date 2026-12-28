@@ -7,6 +7,121 @@ import { createNumberedPdf } from '../support/numbered-pdf';
 
 installEdgeExtensionHooks();
 const endpoint = 'https://www.overleaf.com/pi-translator-e2e-vision/**';
+for (const textOnly of [true, false]) {
+  test(`keeps printed math alongside the review warning and in bilingual export, text only=${textOnly}`, async ({}, info) => {
+    const reader = await context.newPage();
+    let requests = 0;
+    const handle = async (route: Route) => {
+      requests++;
+      const input = route.request().postDataJSON();
+      const prompt = input.messages[0].content.find((item: { type: string }) => item.type === 'text').text as string;
+      const line = prompt.split('\n').find(line => line.startsWith('sourceEquations='));
+      const rows: SourceEquation[] = line ? JSON.parse(line.slice('sourceEquations='.length)) : [];
+      const formulas = rows.map(row => ({ id: 'm' + row.number, latex: row.number === '1' ? 'x=y+z' : 'a=b+c',
+        display: true, sourceEquationId: row.id, uncertain: row.number === '1' }));
+      const refs = formulas.map(item => '{{' + item.id + '}}').join('\n');
+      await route.fulfill({ json: { choices: [{ message: { content: JSON.stringify({
+        formulaFormat: 'refs-v1', recognizedText: refs || 'The following equations define the updates.',
+        translation: refs || '下列公式定义了两步更新。', formulas, uncertainSpans: [],
+      }) } }] } });
+    };
+    await context.route(endpoint, handle);
+    try {
+      await reader.goto(`chrome-extension://${extensionId}/pdf.html`);
+      await reader.locator('#file-input').setInputFiles({name:`review-print-${textOnly}.pdf`, mimeType:'application/pdf', buffer:createNumberedPdf()});
+      await reader.locator('#translate-document').click();
+      await reader.locator('#pdf-document-translation-multimodal-toggle').setChecked(!textOnly);
+      await reader.locator('#pdf-document-translation-primary').click();
+      await expect(reader.locator('#pdf-document-translation')).toHaveAttribute('data-phase', /complete|warning/u);
+      const review = reader.locator('.pdf-formula-review-content').first();
+      await expect(review.locator('pi-formula-source img')).toBeVisible();
+      if (!textOnly) {
+        await expect(review.locator('.pdf-formula-reference-review img')).toHaveCount(1);
+        await expect(reader.locator('.pi-equation-tag')).toHaveText(['(2)']);
+        await expect(reader.locator('#pdf-document-translation-pages')).toContainText('下列公式定义了两步更新');
+      }
+      const translatedRequests = requests;
+      if (textOnly) expect(requests).toBe(0);
+      else expect(requests).toBeGreaterThan(0);
+      await reader.mouse.move(2,2);
+      await expect(reader.locator('.pdf-formula-review-content .pi-math-numbered')).toHaveCount(textOnly ? 0 : 1);
+      await reader.screenshot({path:info.outputPath('printed-review-' + textOnly + '.png')});
+      if (!textOnly) {
+        const block = review.locator('..');
+        const original = review.locator('.pdf-formula-reference-review');
+        const details = block.locator('.pdf-formula-review-details');
+        await block.screenshot({path:info.outputPath('equations.png')});
+        await expect(original.locator('.pdf-printed-badge')).toHaveText('待核对');
+        await expect(block.locator('.pdf-formula-review-notice')).toBeHidden();
+        await expect(block.locator('.pdf-formula-review-retry')).toBeHidden();
+        await expect(original.locator('.pdf-printed-number')).toHaveText('(1)');
+        await expect(original.locator('math')).toHaveCount(0);
+        const centers = await review.evaluate(root => {
+          const center = (selector:string) => {
+            const box = root.querySelector(selector)!.getBoundingClientRect();
+            return box.left + box.width/2;
+          };
+          return {body:center('.pdf-printed-body')-center('.pi-math-scroll'), number:center('.pdf-printed-number')-center('.pi-equation-tag')};
+        });
+        expect(Math.abs(centers.body)).toBeLessThan(2);
+        expect(Math.abs(centers.number)).toBeLessThan(2);
+        await original.press('Enter');
+        await expect(details).toHaveAttribute('open','');
+        await expect(details.locator('summary')).toBeHidden();
+        await expect(details.locator('img')).toHaveCount(0);
+        await expect(details.locator('.pdf-printed-actions p')).toHaveText('识别存疑，已用原式');
+        await expect(details.getByRole('button',{name:'重试本段'})).toBeVisible();
+        await reader.locator('.pdf-document-translation-title').click();
+        await block.screenshot({path:info.outputPath('equations-open.png')});
+        const view = details.getByRole('button',{name:'查看原文'});
+        const back = details.getByRole('button',{name:'返回译文'});
+        await view.click();
+        await expect(review).toBeHidden();
+        await expect(details.locator('img')).toBeVisible();
+        await expect(block.locator('img:visible')).toHaveCount(1);
+        await reader.mouse.move(2,2);
+        await block.screenshot({path:info.outputPath('equations-source.png')});
+        await back.click();
+        await expect(review).toBeVisible();
+        await expect(details.locator('img')).toBeHidden();
+        await view.press('Enter');
+        await back.press('Escape');
+        await expect(review).toBeVisible();
+        await expect(details.locator('img')).toBeHidden();
+        await original.click();
+        await expect(details).not.toHaveAttribute('open');
+        await reader.locator('.pdf-document-translation-title').click();
+        await reader.emulateMedia({colorScheme:'dark'});
+        await block.screenshot({path:info.outputPath('equations-dark.png')});
+        await reader.setViewportSize({width:360,height:740});
+        await reader.emulateMedia({colorScheme:'light'});
+        await block.screenshot({path:info.outputPath('equations-narrow.png')});
+        await original.click();
+        await expect(view).toBeVisible();
+        await reader.mouse.move(2,2);
+        await block.screenshot({path:info.outputPath('equations-narrow-open.png')});
+        const line = details.locator('.pdf-printed-actions');
+        expect(await line.evaluate(el => el.clientHeight)).toBeLessThanOrEqual(32);
+        expect(await block.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+        await view.press('Escape');
+        await expect(original).toBeFocused();
+        await expect(details).not.toHaveAttribute('open');
+        await reader.setViewportSize({width:1280,height:720});
+      }
+      await reader.locator('#pdf-document-translation-copy-menu > summary').click();
+      const downloading = reader.waitForEvent('download');
+      await reader.locator('#pdf-document-translation-download-bilingual').click();
+      const markdown = await readFile((await (await downloading).path())!, 'utf8');
+      expect(markdown).toContain('data:image/');
+      expect(markdown).toContain(textOnly ? '保留原文' : '公式待核对');
+      expect(requests).toBe(translatedRequests);
+    } finally {
+      await context.unroute(endpoint, handle);
+      await reader.close();
+    }
+  });
+}
+
 test('binds portable PDF equation labels without a local paper or model tags', async () => {
   const reader = await context.newPage();
   await reader.addInitScript(() => { Object.defineProperty(File.prototype, 'lastModified', { get: () => 1_700_000_000_000 }); });
@@ -105,6 +220,11 @@ test(`binds real HATNet source labels with tag-free simulated replies, conflict=
     await expect(formula16).toHaveAttribute('data-translation-mode', conflict ? 'review' : 'vision');
     if (conflict) {
       await expect(formula16).toContainText('原文公式行无法对应');
+      // A bogus page ID must never silently select a nearby printed formula.
+      await expect(formula16.locator('pi-formula-source')).toHaveCount(0);
+      const detail = formula16.locator('.pdf-formula-review-details');
+      await expect(detail).not.toHaveAttribute('open');
+      await detail.locator('summary').click();
       await expect(formula16.locator('details')).toHaveAttribute('open', '');
       await expect(formula16.locator('img')).toBeVisible();
       await expect(formula16.locator('.pi-equation-tag')).toHaveCount(0);

@@ -66,10 +66,26 @@ export function buildBilingualTranslationStyle(tokens: BilingualTranslationStyle
       pointer-events: none !important;
     }
     html[data-pi-bilingual-style="quote"] [${TRANSLATION_ATTRIBUTE}] {
-      border-left: 2.5px solid color-mix(in srgb, var(--pi-bilingual-color) 34%, transparent) !important;
-      border-radius: 0 7px 7px 0 !important;
-      padding: .32em .7em .36em .84em !important;
-      background: color-mix(in srgb, var(--pi-bilingual-color) 5.5%, transparent) !important;
+      border: 1px solid color-mix(in srgb, var(--pi-bilingual-color) 11%, transparent) !important;
+      border-left: 2.5px solid color-mix(in srgb, var(--pi-bilingual-color) 36%, transparent) !important;
+      border-radius: 0 8px 8px 0 !important;
+      padding: .36em .78em .4em .88em !important;
+      background: color-mix(in srgb, var(--pi-bilingual-color) 4.8%, transparent) !important;
+    }
+    html[data-pi-bilingual-style="accent"] [${TRANSLATION_ATTRIBUTE}] {
+      border-left: 3px solid var(--pi-primary, #2563eb) !important;
+      border-radius: 0 !important;
+      padding: .16em .55em .2em .86em !important;
+      background: transparent !important;
+      opacity: .96 !important;
+    }
+    html[data-pi-bilingual-style="underline"] [${TRANSLATION_ATTRIBUTE}] {
+      border-left: 0 !important;
+      border-bottom: 1.5px dashed color-mix(in srgb, var(--pi-bilingual-color) 28%, transparent) !important;
+      border-radius: 0 !important;
+      padding: .12em .1em .34em 0 !important;
+      background: transparent !important;
+      opacity: .92 !important;
     }
     html[data-pi-bilingual-style="blur"] [${TRANSLATION_ATTRIBUTE}] [${TRANSLATION_TEXT_ATTRIBUTE}] {
       transition: filter .16s ease, opacity .16s ease !important;
@@ -97,7 +113,7 @@ export function buildBilingualTranslationStyle(tokens: BilingualTranslationStyle
       box-sizing: border-box !important;
       width: auto !important;
       margin: .26em 0 .68em !important;
-      border-left: 2px solid color-mix(in srgb, var(--pi-bilingual-color) 16%, #6558d9 84%) !important;
+      border-left: 2px solid color-mix(in srgb, var(--pi-bilingual-color) 42%, transparent) !important;
       padding: .04em 0 .04em .72em !important;
       color: var(--pi-bilingual-color) !important;
       background: transparent !important;
@@ -201,20 +217,20 @@ export function buildBilingualTranslationStyle(tokens: BilingualTranslationStyle
       all: initial !important;
       min-height: 24px !important;
       box-sizing: border-box !important;
-      border: 1px solid color-mix(in srgb, #6558d9 28%, transparent) !important;
+      border: 1px solid color-mix(in srgb, var(--pi-bilingual-color) 28%, transparent) !important;
       border-radius: 999px !important;
       padding: 2px 8px !important;
-      color: #5548c8 !important;
-      background: color-mix(in srgb, #6558d9 7%, transparent) !important;
+      color: var(--pi-bilingual-color) !important;
+      background: color-mix(in srgb, var(--pi-bilingual-color) 8%, transparent) !important;
       cursor: pointer !important;
       font: 600 11px/1.2 var(--pi-bilingual-font) !important;
       white-space: nowrap !important;
     }
     [${TRANSLATION_FORMULA_NOTICE_ATTRIBUTE}] button:hover {
-      background: color-mix(in srgb, #6558d9 13%, transparent) !important;
+      background: color-mix(in srgb, var(--pi-bilingual-color) 15%, transparent) !important;
     }
     [${TRANSLATION_FORMULA_NOTICE_ATTRIBUTE}] button:focus-visible {
-      outline: 2px solid rgba(101, 88, 217, .42) !important;
+      outline: 2px solid color-mix(in srgb, var(--pi-bilingual-color) 45%, transparent) !important;
       outline-offset: 2px !important;
     }
     [${TRANSLATION_ACTIONS_ATTRIBUTE}] {
@@ -238,7 +254,7 @@ export function buildBilingualTranslationStyle(tokens: BilingualTranslationStyle
       opacity: 0 !important;
       pointer-events: none !important;
       transition: opacity 120ms ease, transform 120ms ease !important;
-      color: color-mix(in srgb, var(--pi-bilingual-color) 64%, #4f46e5 36%) !important;
+      color: color-mix(in srgb, var(--pi-bilingual-color) 78%, transparent) !important;
       background: transparent !important;
       box-shadow: none !important;
       font: 500 11px/1.2 var(--pi-bilingual-font) !important;
@@ -259,7 +275,7 @@ export function buildBilingualTranslationStyle(tokens: BilingualTranslationStyle
       min-height: 0 !important;
       margin-top: .26em !important;
       color: color-mix(in srgb, var(--pi-bilingual-color) 62%, #64748b 38%) !important;
-      font: 500 max(10px, calc(var(--pi-bilingual-size) * .66))/1.35 var(--pi-bilingual-font) !important;
+      font: 500 max(11.5px, calc(var(--pi-bilingual-size) * .72))/1.4 var(--pi-bilingual-font) !important;
       overflow: hidden !important;
       text-overflow: ellipsis !important;
       white-space: nowrap !important;
@@ -274,16 +290,16 @@ export function buildBilingualTranslationStyle(tokens: BilingualTranslationStyle
       padding: 4px 8px !important;
       color: inherit !important;
       background: transparent !important;
-      font: 600 10.5px/1.2 var(--pi-bilingual-font) !important;
+      font: 500 11.5px/1.2 var(--pi-bilingual-font) !important;
       cursor: pointer !important;
       white-space: nowrap !important;
     }
     [${TRANSLATION_ACTIONS_ATTRIBUTE}] > button:hover {
-      color: color-mix(in srgb, currentColor 76%, #4f46e5 24%) !important;
+      color: var(--pi-bilingual-color) !important;
       background: color-mix(in srgb, currentColor 9%, transparent) !important;
     }
     [${TRANSLATION_ACTIONS_ATTRIBUTE}] > button:focus-visible {
-      outline: 2px solid #6366f1 !important;
+      outline: 2px solid color-mix(in srgb, currentColor 55%, transparent) !important;
       outline-offset: 1px !important;
     }
     [${TRANSLATION_ACTIONS_ATTRIBUTE}] > button:disabled {
@@ -305,8 +321,9 @@ export function buildBilingualTranslationStyle(tokens: BilingualTranslationStyle
       place-items: center !important;
       border: 1px solid color-mix(in srgb, currentColor 14%, transparent) !important;
       border-radius: 999px !important;
-      background: color-mix(in srgb, var(--pi-bilingual-surface) 94%, #6558d9 6%) !important;
-      box-shadow: 0 2px 8px color-mix(in srgb, var(--pi-bilingual-color) 10%, transparent) !important;
+      background: color-mix(in srgb, var(--pi-bilingual-surface) 96%, transparent) !important;
+      backdrop-filter: blur(8px) !important;
+      box-shadow: 0 2px 8px color-mix(in srgb, var(--pi-bilingual-color) 8%, transparent) !important;
       font-size: 12px !important;
       letter-spacing: 1px !important;
     }

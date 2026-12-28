@@ -31,9 +31,19 @@ import {
   translationErrorMessage,
 } from '../messaging/user-facing-error';
 import { captureSelectionSnapshot } from '../selection/generic-selection';
+import { webTriggerAnchor } from '../selection/web-trigger-anchor';
 import { isPassiveSelectionInTargetLanguage, shouldSuppressPassiveSelectionTranslation } from '../selection/passive-selection-intent';
 import type { SelectionSnapshot, ViewportRect } from '../selection/types';
-import { isSupportedTargetLanguage } from '../language/supported-target-languages';
+import { isSupportedTargetLanguage, type SupportedTargetLanguage } from '../language/supported-target-languages';
+import { createCommandPalette, type CommandPaletteItem } from '../../ui/command-palette';
+import {
+  createBilingualStyleCommands,
+  createPaletteCommands,
+  createReadingPresetCommands,
+  createTargetLanguageCommands,
+  createThemeCommands,
+} from '../app/command-registry';
+import { detectActiveReadingPreset } from '../settings/reading-presets';
 import { normalizePdfSelectionText } from '../pdf/text-normalizer';
 import { isOverleafChineseDraftSelection } from '../translation/overleaf-academic-writing';
 import { shouldUseVisionForPdfFormula } from '../translation/formula-detection';
@@ -1793,7 +1803,11 @@ async function startSelectionTranslatorInstance(
         return;
       }
       if (overlay.isShowingCard()) cancelActiveTranslation();
-      overlay.showTrigger(snapshot.rect, options.selectionPreview?.(snapshot));
+      const anchor = surface !== 'pdf' && currentSelection &&
+        (snapshot.source === 'window-selection' || snapshot.source === 'contenteditable')
+        ? webTriggerAnchor(currentSelection) : undefined;
+      if (anchor === null) overlay.hideTrigger();
+      else overlay.showTrigger(snapshot.rect, options.selectionPreview?.(snapshot), anchor);
     } else {
       overlay.hideTrigger();
     }
@@ -3097,7 +3111,177 @@ async function startSelectionTranslatorInstance(
     if (!invalidated) refreshSelection();
   });
 
+  const commandPalette = surface === 'pdf'
+    ? undefined
+    : createCommandPalette({
+        followPageTheme: true,
+        contextLabel: surface === 'overleaf' ? 'Pi Overleaf' : t('Pi 网页阅读'),
+        getItems: (): CommandPaletteItem[] => {
+          const items: CommandPaletteItem[] = [];
+          if (bilingualPageTranslator) {
+            const bilingual = bilingualPageTranslator.state();
+            if (bilingual.phase === 'idle') {
+              items.push({
+                id: 'bilingual-start',
+                label: t('翻译网页正文'),
+                group: t('快捷操作'),
+                icon: 'translate',
+                hint: t('保留原文，在段落下方渐进显示双语译文'),
+                keywords: ['bilingual', 'page', 'translate', '双语', '全文'],
+                run: () => void bilingualPageTranslator.start(
+                  isSupportedTargetLanguage(temporaryTargetLanguage) ? temporaryTargetLanguage : 'zh-CN',
+                ),
+              });
+            } else {
+              items.push(
+                {
+                  id: 'bilingual-toggle-display',
+                  label: bilingual.translationsHidden ? t('显示双语译文') : t('仅看网页原文'),
+                  group: t('快捷操作'),
+                  icon: 'view',
+                  badge: 'Alt+Shift+B',
+                  keywords: ['bilingual', 'toggle', 'hide', 'show', '原文', '译文'],
+                  run: () => void bilingualPageTranslator.control(
+                    bilingual.translationsHidden ? 'display-bilingual' : 'display-source',
+                  ),
+                },
+                {
+                  id: 'bilingual-clear',
+                  label: t('清除网页双语译文'),
+                  group: t('快捷操作'),
+                  icon: 'translate',
+                  keywords: ['clear', 'reset', '清除', '退出'],
+                  run: () => void bilingualPageTranslator.control('clear'),
+                },
+                ...createBilingualStyleCommands(
+                  'web',
+                  bilingual.translationStyle ?? 'standard',
+                  (style) => void bilingualPageTranslator.control(`style-${style}`),
+                ),
+              );
+            }
+          }
+          items.push(
+            {
+              id: 'open-sidebar',
+              label: t('打开连续翻译侧栏'),
+              group: t('快捷操作'),
+              icon: 'sidebar',
+              hint: t('选中文字自动连续翻译'),
+              keywords: ['sidebar', 'side', 'panel', '侧栏'],
+              run: () => {
+                overlay.openSidebar();
+              },
+            },
+            {
+              id: 'web-region',
+              label: t('框选当前网页'),
+              group: t('快捷操作'),
+              icon: 'region',
+              hint: t('识别并翻译网页图像、图表与公式'),
+              keywords: ['region', 'box', 'ocr', 'image', 'formula', '框选', '截图', '公式'],
+              run: () => void startWebRegionSelectionWithPreflight(),
+            },
+            {
+              id: 'open-pdf',
+              label: t('打开 Pi PDF 阅读器'),
+              group: t('工具与设置'),
+              icon: 'file',
+              keywords: ['pdf', 'reader', 'paper', '论文'],
+              run: () => void browser.runtime.sendMessage({ type: 'OPEN_PDF_VIEWER', payload: {} } satisfies RuntimeMessage),
+            },
+            {
+              id: 'open-settings',
+              label: t('打开完整设置'),
+              group: t('工具与设置'),
+              icon: 'settings',
+              keywords: ['settings', 'options', 'api', 'config', '设置'],
+              run: () => void browser.runtime.sendMessage({ type: 'OPEN_OPTIONS_PAGE' } satisfies RuntimeMessage),
+            },
+            ...createReadingPresetCommands(
+              'web',
+              detectActiveReadingPreset({
+                style: temporaryStyle,
+                bilingualPageStyle: bilingualPageTranslator?.state().translationStyle ?? 'standard',
+              }),
+              (preset) => {
+                temporaryStyle = preset.style;
+                overlay.setPreferences({
+                  targetLanguage: temporaryTargetLanguage,
+                  style: temporaryStyle,
+                  sidebarMode: settings.sidebarMode,
+                  sidebarSide: settings.sidebarSide,
+                  sidebarWidth: settings.sidebarWidth,
+                  autoRenderLatex: preset.autoRenderLatex,
+                  ...(settings.quickTranslateKeyEnabled === false ? { quickTranslateKeyEnabled: false } : {}),
+                });
+                const currentBilingual = bilingualPageTranslator?.state();
+                if (currentBilingual && currentBilingual.phase !== 'idle') {
+                  void bilingualPageTranslator?.control(`style-${preset.bilingualPageStyle}`);
+                }
+              },
+            ),
+            ...createTargetLanguageCommands('web', temporaryTargetLanguage, (lang: SupportedTargetLanguage) => {
+              temporaryTargetLanguage = lang;
+              hasTemporaryTargetLanguage = true;
+              overlay.setPreferences({
+                targetLanguage: temporaryTargetLanguage,
+                style: temporaryStyle,
+                sidebarMode: settings.sidebarMode,
+                sidebarSide: settings.sidebarSide,
+                sidebarWidth: settings.sidebarWidth,
+                autoRenderLatex: settings.autoRenderLatex,
+                ...(settings.quickTranslateKeyEnabled === false ? { quickTranslateKeyEnabled: false } : {}),
+              });
+            }),
+            ...createPaletteCommands('web', (palette) => browser.storage.local.set({ piPalettePreference: palette })),
+            ...createThemeCommands('web', (theme) => browser.storage.local.set({ piThemePreference: theme })),
+          );
+          return items;
+        },
+        onQuickTranslate: (query) => {
+          const trimmed = query.trim();
+          if (!trimmed) return;
+          const requestId = crypto.randomUUID();
+          const rect: ViewportRect = {
+            top: Math.round(window.innerHeight * 0.24),
+            bottom: Math.round(window.innerHeight * 0.28),
+            left: Math.round(window.innerWidth * 0.5),
+            right: Math.round(window.innerWidth * 0.5),
+          };
+          void translate({
+            requestId,
+            sourceText: trimmed,
+            normalizedText: trimmed,
+            source: 'window-selection',
+            pageUrl: window.location.href,
+            capturedAt: Date.now(),
+            selectionHash: `${requestId}:${trimmed.length}`,
+            rect,
+          }, true);
+        },
+      });
+
+  const onBilingualQuickToggleKey = (event: KeyboardEvent) => {
+    if (surface === 'pdf' || !bilingualPageTranslator) return;
+    if (!event.altKey || !event.shiftKey || event.ctrlKey || event.metaKey) return;
+    if (event.key !== 'b' && event.key !== 'B') return;
+    const target = event.target instanceof Element ? event.target : null;
+    if (target?.closest('input, textarea, select, [contenteditable=""], [contenteditable="true"]')) return;
+    const state = bilingualPageTranslator.state();
+    if (state.phase === 'idle') return;
+    event.preventDefault();
+    void bilingualPageTranslator.control(
+      state.translationsHidden ? 'display-bilingual' : 'display-source',
+    );
+  };
+  if (surface !== 'pdf') {
+    window.addEventListener('keydown', onBilingualQuickToggleKey, true);
+  }
+
   ctx.onInvalidated(() => {
+    window.removeEventListener('keydown', onBilingualQuickToggleKey, true);
+    commandPalette?.dispose();
     invalidated = true;
     readingHints?.dispose();
     window.removeEventListener('popstate',webReadingRouteChanged);window.removeEventListener('hashchange',webReadingRouteChanged);clearWebReadingReturn();

@@ -355,6 +355,19 @@ export function resolveAcademicPdfInput(rawInput: string | undefined): URL | und
     return new URL(`https://arxiv.org/pdf/${legacyArxiv[1]}`);
   }
 
+  // Bare or prefixed PMC ID (e.g. PMC10012345)
+  const barePmc = /^(PMC\d{4,})$/iu.exec(cleaned);
+  if (barePmc) {
+    return new URL(`https://pmc.ncbi.nlm.nih.gov/articles/${barePmc[1]!.toUpperCase()}/pdf/`);
+  }
+
+  // Bare ACL Anthology paper ID (e.g. 2023.acl-long.1, P19-1001 / p19-1001)
+  const bareAcl = /^((?:19|20)\d{2}\.[a-z0-9-]+-[a-z0-9-]+\.\d+|[a-z]\d{2}-\d{4})$/iu.exec(cleaned);
+  if (bareAcl) {
+    const id = /^[a-z]\d{2}-\d{4}$/iu.test(bareAcl[1]!) ? bareAcl[1]!.toUpperCase() : bareAcl[1]!;
+    return new URL(`https://aclanthology.org/${id}.pdf`);
+  }
+
   // Scheme-less domain path (e.g. arxiv.org/abs/2312.00752)
   if (!/^[a-z][a-z0-9+.-]*:/iu.test(cleaned) && /^[a-z0-9.-]+\.[a-z]{2,}\/\S+$/iu.test(cleaned)) {
     cleaned = `https://${cleaned}`;
@@ -384,6 +397,46 @@ export function resolveAcademicPdfInput(rawInput: string | undefined): URL | und
     const hfPaper = /^\/papers\/(\d{4}\.\d{4,5}(?:v\d+)?)\/?$/iu.exec(parsed.pathname);
     if (hfPaper) {
       const next = new URL(`https://arxiv.org/pdf/${hfPaper[1]}`);
+      next.hash = parsed.hash;
+      return next;
+    }
+  }
+  if (host === 'aclanthology.org' || host === 'www.aclanthology.org') {
+    const aclPath = /^\/([A-Za-z0-9._-]+?)\/?$/u.exec(parsed.pathname);
+    if (aclPath && !/\.pdf$/iu.test(aclPath[1]!)) {
+      const next = new URL(`https://aclanthology.org/${aclPath[1]}.pdf`);
+      next.hash = parsed.hash;
+      return next;
+    }
+  }
+  if (host === 'pmc.ncbi.nlm.nih.gov' || host === 'ncbi.nlm.nih.gov' || host === 'www.ncbi.nlm.nih.gov') {
+    const pmcMatch = /^\/(?:pmc\/)?articles\/(PMC\d+)(?:\/.*)?$/iu.exec(parsed.pathname);
+    if (pmcMatch && !/\/pdf\/?$/iu.test(parsed.pathname)) {
+      const next = new URL(`https://pmc.ncbi.nlm.nih.gov/articles/${pmcMatch[1]!.toUpperCase()}/pdf/`);
+      next.hash = parsed.hash;
+      return next;
+    }
+  }
+  if (host === 'biorxiv.org' || host === 'www.biorxiv.org' || host === 'medrxiv.org' || host === 'www.medrxiv.org') {
+    const rxivMatch = /^\/content\/(10\.\d{4,9}\/[A-Za-z0-9._/-]+?)(?:\.(?:abstract|full(?:\.pdf(?:\+html)?)?))?\/?$/iu.exec(parsed.pathname);
+    if (rxivMatch && !/\.pdf$/iu.test(parsed.pathname)) {
+      const next = new URL(`https://${host}/content/${rxivMatch[1]}.full.pdf`);
+      next.hash = parsed.hash;
+      return next;
+    }
+  }
+  if (host === 'openaccess.thecvf.com') {
+    const cvfMatch = /^(\/content\/[^/]+)\/html\/([^/]+)_paper\.html$/iu.exec(parsed.pathname);
+    if (cvfMatch) {
+      const next = new URL(`https://openaccess.thecvf.com${cvfMatch[1]}/papers/${cvfMatch[2]}_paper.pdf`);
+      next.hash = parsed.hash;
+      return next;
+    }
+  }
+  if (host === 'proceedings.mlr.press') {
+    const pmlrMatch = /^\/(v\d+)\/([A-Za-z0-9_-]+)\.html$/iu.exec(parsed.pathname);
+    if (pmlrMatch) {
+      const next = new URL(`https://proceedings.mlr.press/${pmlrMatch[1]}/${pmlrMatch[2]}/${pmlrMatch[2]}.pdf`);
       next.hash = parsed.hash;
       return next;
     }

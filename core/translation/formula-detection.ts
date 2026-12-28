@@ -41,6 +41,14 @@ export function containsExplicitLatex(text: string): boolean {
   return EXPLICIT_LATEX.test(text) || TEX_COMMAND.test(text) || TEX_SCRIPT.test(text);
 }
 
+/** Without a page image, a flattened subscript such as Qθ or a short
+ * function call may look like ordinary prose. Avoid matching Greek words. */
+export function hasPdfInlineNotation(text: string): boolean {
+  const prose = text.replace(URL_LIKE, ' ').replace(EMAIL_LIKE, ' ');
+  return /[A-Za-z0-9][Α-Ωα-ωϑϕϖϵ]|(?<!\p{L})[Α-Ωα-ωϑϕϖϵ](?!\p{L})/u.test(prose) ||
+    /\b[A-Za-z]\([A-Za-z0-9]{1,4}(?:\s*[,|+−-]\s*[A-Za-z0-9]{1,4})*\)/u.test(prose);
+}
+
 /**
  * Detects rendered mathematics whose selectable text is likely to have lost
  * its original TeX structure. Explicit TeX source stays on the text path.

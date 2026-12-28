@@ -19,6 +19,65 @@ async function isolate(){
   return async()=>worker().evaluate(async before=>{const c=(globalThis as any).chrome;await c.storage.local.clear();await c.storage.session.clear();await c.storage.local.set(before.local);await c.storage.session.set(before.session)},before);
 }
 
+test('PDF home keeps local opening, links and recent papers reachable on short and narrow screens', async ({}, info) => {
+  const restore = await isolate(), reader = await context.newPage();
+  const home = `chrome-extension://${extensionId}/pdf.html`;
+  const calls = textRequests.length + visionRequests.length;
+  const papers = [
+    'arXiv-2018-Deep Learning for Classical Japanese Literature.pdf',
+    'Conditional Neural Processes.pdf',
+    'Variational Inference with Normalizing Flows.pdf',
+    'A'.repeat(110) + '.pdf',
+  ];
+  try {
+    await worker().evaluate(async ({ recentKey, stateKey, papers }) => {
+      const documents = {}, states = {};
+      for (const [i, title] of papers.entries()) {
+        const key = String(i + 1).repeat(32);
+        Object.assign(documents, { [key]: { title, pageCount: 18, updatedAt: 10 - i } });
+        Object.assign(states, { [key]: { pageNumber: i + 1, pageRatio: 0, zoomLevel: 1,
+          fitWidth: false, sidebarExpanded: false, updatedAt: 10 - i } });
+      }
+      await (globalThis as any).chrome.storage.local.set({
+        uiLanguagePreference: 'zh-CN', piThemePreference: 'light', [recentKey]: documents, [stateKey]: states,
+      });
+    }, { recentKey, stateKey, papers });
+    await reader.setViewportSize({ width: 1200, height: 900 });
+    await reader.goto(home);
+    const recent = reader.locator('.pdf-empty-recent-card');
+    await expect(recent).toHaveCount(4);
+    await expect(recent.first()).toContainText(papers[0]!);
+    await expect(recent.first()).toContainText('需选择原文件');
+    await reader.screenshot({ path: info.outputPath('home-recent.png') });
+    const library = reader.waitForEvent('popup');
+    await reader.locator('.pdf-recent-header a').click();
+    const options = await library;
+    await expect(options.locator('[data-recent-id]').first()).toBeVisible();
+    await options.close();
+
+    await reader.setViewportSize({ width: 320, height: 460 });
+    const stage = reader.locator('#document-stage');
+    expect(await stage.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+    await expect(reader.locator('#empty-open')).toBeInViewport();
+    const chooser = reader.waitForEvent('filechooser');
+    await reader.locator('#empty-open').click();
+    expect((await chooser).isMultiple()).toBe(false);
+    const input = reader.locator('#pdf-url-open-input');
+    await input.fill('not a valid PDF');
+    await input.press('Enter');
+    await expect(reader.locator('#notice')).toContainText('请输入有效的在线 PDF');
+    await expect(input).toBeFocused();
+    await recent.last().scrollIntoViewIfNeeded();
+    await expect(recent.last()).toBeInViewport({ ratio: .95 });
+    await recent.last().click();
+    await expect(reader.locator('#pdf-open-context')).toBeVisible();
+    await expect(reader.locator('.pdf-excerpt-source-preview')).toContainText(papers[3]!);
+    await expect(reader.locator('#pdf-url-open-form')).toBeHidden();
+    expect(await stage.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+    expect(textRequests.length + visionRequests.length).toBe(calls);
+  } finally { await reader.close(); await restore(); }
+});
+
 test('renames pure reading locally, cancels safely, keeps the name after reopening, and uses the narrow row menu',async({},info)=>{
   const restore=await isolate(),reader=await context.newPage(),options=await context.newPage(),calls=textRequests.length+visionRequests.length;
   try{

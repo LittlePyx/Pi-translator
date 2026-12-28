@@ -1,6 +1,6 @@
 import { hatnetEquations, hatnetHint, hatnetInline, selectHatnetCustomRange } from './support/hatnet-replay';
 import {clickPdfReaderAction} from './support/translation-controls';
-import type { Route } from '@playwright/test';
+import type { Locator, Route } from '@playwright/test';
 import { readFile, writeFile } from 'node:fs/promises';
 import { readLocalPdfLayout } from '../support/local-pdf-layout';
 import { pdfBlockTouchesScope, pdfDocumentTranslationSourceRegions } from '../../core/pdf/document-translation';
@@ -8,6 +8,39 @@ import { context, createTextPdf, createMultilineTextPdf, expect, extensionId, in
 
 installEdgeExtensionHooks();
 const endpoint = 'https://www.overleaf.com/pi-translator-e2e-vision/**';
+
+// Single-page highlights last 1.8s. Read all rectangles in the same frame,
+// before a slow browser round trip or a screenshot can outlive the highlight.
+async function followSource(link: Locator, position?: {x:number; y:number}) {
+  const snapshot = await link.page().evaluateHandle(() => {
+    const regions: Array<{pageNumber:number;leftRatio:number;topRatio:number;widthRatio:number;heightRatio:number}> = [];
+    const observer = new MutationObserver(records => {
+      if (!records.some(record => [...record.addedNodes].some(node =>
+        node instanceof HTMLElement && node.classList.contains('region-source-highlight')))) return;
+      observer.disconnect();
+      requestAnimationFrame(() => {
+        for (const highlight of document.querySelectorAll('.pdf-page .region-source-highlight')) {
+          const page = highlight.closest<HTMLElement>('.pdf-page')!;
+          const parent = page.getBoundingClientRect(), rect = highlight.getBoundingClientRect();
+          if (!rect.width || !rect.height || !parent.width || !parent.height) continue;
+          regions.push({pageNumber:Number(page.dataset.pageNumber),
+            leftRatio:(rect.left-parent.left)/parent.width, topRatio:(rect.top-parent.top)/parent.height,
+            widthRatio:rect.width/parent.width, heightRatio:rect.height/parent.height});
+        }
+      });
+    });
+    observer.observe(document.body, {childList:true,subtree:true});
+    return {regions, observer};
+  });
+  try {
+    await link.click(position ? {position} : {});
+    await expect.poll(() => snapshot.evaluate(s => s.regions.length)).toBeGreaterThan(0);
+    return await snapshot.evaluate(s => s.regions);
+  } finally {
+    await snapshot.evaluate(s => s.observer.disconnect());
+    await snapshot.dispose();
+  }
+}
 
 test('keeps HATNet page 7 figure references and illumination continuation in their own regions', async ({}, testInfo) => {
   test.skip(!process.env.PI_PDF_REGRESSION_SOURCE, 'Local paper required; simulated responses only.');
@@ -50,8 +83,13 @@ test('keeps HATNet page 7 figure references and illumination continuation in the
     expect(lightHint).not.toContain('Optical Resolution.');
     for (const [block, count, name] of [[original, 1, 'reference-paragraph'], [illumination, 2, 'illumination']] as const) {
       await reader.locator('#pdf-document-translation-view-reading').click();
-      await reader.locator(`[data-translation-block="${block.id}"]`).click({ position: { x: 15, y: 15 } });
-      await expect(reader.locator('.pdf-page[data-page-number="7"] .region-source-highlight')).toHaveCount(count);
+      const card = reader.locator(`[data-translation-block="${block.id}"]`);
+      const link = await card.locator('.pdf-formula-review-content').count() ? card.locator('.pdf-formula-review-content') : card;
+      const regions = await followSource(link, {x:15,y:15});
+      // The reference paragraph also starts on page 6. Check all its
+      // source pages, as well as the independent page 7 region counts.
+      expect(regions.filter(region => region.pageNumber === 7)).toHaveLength(count);
+      expect(regions.map(region => region.pageNumber)).toEqual(pdfDocumentTranslationSourceRegions(block).map(region => region.pageNumber));
       await reader.locator('.pdf-page[data-page-number="7"]').screenshot({ path: testInfo.outputPath(`${name}-source.png`) });
     }
     await writeFile(testInfo.outputPath('page7-blocks.json'), JSON.stringify(prepared.blocks.filter((block) => block.pageNumber === 7), null, 2));
@@ -100,6 +138,77 @@ test('retains a short equation 15 introduction and records completeness review',
     expect(repairRequests).toBe(1);
   } finally { await context.unroute(endpoint, handle); await reader.close(); }
 });
+
+for (const variant of ['reformatted', 'changed', 'repaired']) {
+test(`keeps sentence-initial registry references intact with a ${variant} citation`, async () => {
+  const reader = await context.newPage();
+  const changedCitation = variant !== 'reformatted';
+  const noun = variant === 'repaired' ? 'residual' : changedCitation ? 'error' : 'loss';
+  const citation = changedCitation ? '[1,3]' : '[1,2]';
+  let requests = 0;
+  let repairInput = '';
+  const handle = async (route: Route) => {
+    requests += 1;
+    if (variant === 'repaired' && requests === 2) {
+      repairInput = route.request().postDataJSON().messages[1].content;
+      const segments = [{id:'PDF_SENTENCE_2', translation:'⟦PDF_MATH_0002⟧ 定义了文献 ⟦PDF_CITE_0001⟧ 中的偏差。'}];
+      return route.fulfill({ json: { choices: [{message: {content: JSON.stringify({translation:'分句修复。',segments,warnings:[]})}}] } });
+    }
+    if (requests > 1) return route.fulfill({ status: 422, body: '{}' });
+    const content = JSON.stringify({ formulaFormat: 'refs-v1',
+      recognizedText: `The ${noun} is {{m1}}. {{m2}} defines the bias in [1, 2].`,
+      translation: `${variant === 'repaired' ? '残差' : changedCitation ? '误差' : '损失函数'}为 {{m1}}。{{m2}} 定义了文献 ${citation} 中的偏差。`,
+      formulas: [{ id: 'm1', latex: 'x=y', display: false }, { id: 'm2', latex: 'b', display: false }],
+      uncertainSpans: [] });
+    await route.fulfill({ contentType: 'application/json', body: JSON.stringify({ choices: [{ message: { content } }] }) });
+  };
+  await context.route(endpoint, handle);
+  try {
+    await reader.goto(`chrome-extension://${extensionId}/pdf.html`);
+    await reader.locator('#file-input').setInputFiles({ name: 'sentence-math.pdf', mimeType: 'application/pdf',
+      buffer: createTextPdf(`The ${noun} is x=y. b defines the bias in [1, 2].`) });
+    await reader.locator('#translate-document').click();
+    await reader.locator('#pdf-document-translation-primary').click();
+    const block = reader.locator('.pdf-document-translation-block[data-formula-document][data-status="done"]');
+    await expect(block.locator('math')).toHaveCount(2);
+    const notice = block.locator('.pdf-formula-review-notice');
+    if (variant === 'repaired') {
+      await expect(block).toContainText('定义了文献 [1, 2] 中的偏差');
+      await expect(block).toContainText('残差为');
+      await expect(notice).toHaveCount(0);
+      expect(requests).toBe(2);
+      expect(JSON.parse(repairInput).segments).toEqual([{id:'PDF_SENTENCE_2',text:'⟦PDF_MATH_0002⟧ defines the bias in ⟦PDF_CITE_0001⟧.'}]);
+      expect(repairInput).not.toMatch(/residual|PDF_MATH_0001|x=y/u);
+      return;
+    }
+    await expect(block).toContainText(`定义了文献 ${citation} 中的偏差`);
+    if (!changedCitation) {
+      await expect(notice).toHaveCount(0);
+      expect(requests).toBe(1);
+    } else {
+      await expect(notice).toHaveText('脚注或引文待核对');
+      await expect(block).toContainText('脚注或引文标记未对应：[1, 2]');
+      await expect(block).not.toContainText('公式跨越');
+      await reader.locator('#pdf-document-translation-copy-menu > summary').click();
+      const downloading = reader.waitForEvent('download');
+      await reader.locator('#pdf-document-translation-download-translation').click();
+      const content = await readFile((await (await downloading).path())!, 'utf8');
+      expect(content).toContain('脚注或引文待核对');
+      expect(content).not.toContain('公式待核对');
+    }
+  } finally { await context.unroute(endpoint, handle); await reader.close(); }
+});
+}
+
+async function expandSourceReview(block: Locator) {
+  const details = block.locator('.pdf-formula-review-details').filter({ hasText: '查看原因与原文截图' });
+  await expect(details).not.toHaveAttribute('open');
+  await expect(details.locator('img')).toHaveCount(0);
+  await details.locator('summary').click();
+  await expect(details).toHaveAttribute('open', '');
+  await expect(details.locator('img')).toBeVisible();
+  await expect.poll(() => details.locator('img').evaluate((img: HTMLImageElement) => img.naturalWidth)).toBeGreaterThan(0);
+}
 
 function formulaRegistryFixture(review: boolean) {
   // Local fixture only, not an actual model response. Preserve the source's
@@ -166,9 +275,7 @@ test(`retains ${draft ? 'draft' : 'prose'} with local formula review, exports it
     await expect(block.locator('.pi-math')).toHaveCount(draft ? 0 : 1);
     await expect(reader.locator('#pdf-document-translation-status')).toContainText('1 段译文待核对');
     const countBeforeLocalActions = requests;
-    await expect(block.locator('details')).toHaveAttribute('open', '');
-    await expect(block.locator('img')).toBeVisible();
-    await expect.poll(() => block.locator('img').evaluate((img: HTMLImageElement) => img.naturalWidth)).toBeGreaterThan(0);
+    await expandSourceReview(block);
     await reader.screenshot({ path: testInfo.outputPath('formula-review-expanded.png') });
     for (const format of ['translation', 'bilingual', 'html']) {
       await reader.locator('#pdf-document-translation-copy-menu > summary').click();
@@ -261,8 +368,9 @@ test(`renders ten registry formulas with review=${review}, survives restore and 
     await expect(block).not.toContainText('{{m');
     if (review) {
       await expect(block.locator('.pdf-formula-reference-review')).toHaveCount(1);
-      await expect(block.locator('img')).toBeVisible();
+      await expandSourceReview(block);
       await block.locator('summary').click();
+      await expect(block.locator('img')).toBeHidden();
       await block.locator('.pdf-formula-reference-review').click();
       await expect(block.locator('img')).toBeVisible();
     }
@@ -404,26 +512,17 @@ test('maps the local HATNet PDF regression blocks back to their exact source reg
       await reader.locator('#pdf-document-translation-view-reading').click();
       const card = reader.locator(`[data-translation-block="${entry.block.id}"]`);
       // Expanded source images are inside interactive details, not the link.
-      if (await card.locator('.pdf-formula-review-content').count()) {
-        await card.locator('.pdf-formula-review-content').click({ position: { x: 20, y: 10 } });
-      } else await card.click();
+      const review = card.locator('.pdf-formula-review-content');
+      const highlights = await review.count() ? await followSource(review,{x:20,y:10}) : await followSource(card);
       const regions = entry.block.sourceRegions ?? [{ pageNumber: entry.block.pageNumber, sourceAnchor: entry.block.sourceAnchor! }];
+      expect(highlights).toHaveLength(regions.length);
       for (const pageNumber of new Set(regions.map((r) => r.pageNumber))) {
-      const pageRegions = regions.filter((r) => r.pageNumber === pageNumber);
-      const sourcePage = reader.locator(`.pdf-page[data-page-number="${pageNumber}"]`);
-      const highlights = sourcePage.locator('.region-source-highlight');
-      await expect(highlights).toHaveCount(pageRegions.length);
-      const actual = await sourcePage.evaluate((element) => {
-        const parent = element.getBoundingClientRect();
-        return Array.from(element.querySelectorAll('.region-source-highlight')).map((highlight) => {
-          const rect = highlight.getBoundingClientRect();
-          return { leftRatio: (rect.left - parent.left) / parent.width, topRatio: (rect.top - parent.top) / parent.height,
-            widthRatio: rect.width / parent.width, heightRatio: rect.height / parent.height };
-        });
-      });
-      for (const [index, expected] of pageRegions.entries()) for (const key of ['leftRatio', 'topRatio', 'widthRatio', 'heightRatio'] as const) {
-        expect(Math.abs(actual[index]![key] - expected.sourceAnchor[key]), `${entry.name}: ${key}`).toBeLessThan(.008);
-      }
+        const pageRegions = regions.filter((r) => r.pageNumber === pageNumber);
+        const actual = highlights.filter(region => region.pageNumber === pageNumber);
+        expect(actual).toHaveLength(pageRegions.length);
+        for (const [index, expected] of pageRegions.entries()) for (const key of ['leftRatio', 'topRatio', 'widthRatio', 'heightRatio'] as const) {
+          expect(Math.abs(actual[index]![key] - expected.sourceAnchor[key]), `${entry.name}: ${key}`).toBeLessThan(.008);
+        }
       }
       if (['prose-after-equation9', 'p4-implementation'].includes(entry.name)) {
         await reader.screenshot({ path: testInfo.outputPath(`${entry.name}-source-link.png`) });
@@ -432,9 +531,7 @@ test('maps the local HATNet PDF regression blocks back to their exact source reg
     await reader.locator('#pdf-document-translation-view-reading').click();
     const reviews = reader.locator('.pdf-document-translation-block[data-translation-mode="review"]');
     for (const review of await reviews.all()) {
-      await expect(review.locator('details')).toHaveAttribute('open', '');
-      await expect(review.locator('img')).toBeVisible();
-      await expect.poll(() => review.locator('img').evaluate((img: HTMLImageElement) => img.naturalWidth)).toBeGreaterThan(0);
+      await expandSourceReview(review);
     }
     await reader.locator('[data-translation-block="P5B9"]').screenshot({
       path: testInfo.outputPath('hatnet-equation16-registry.png'),
@@ -572,7 +669,7 @@ test('keeps dense HATNet math continuous across pages, resumes units, renders re
     await reader.locator('#pdf-document-translation-view-compare').click();
     await clickPdfReaderAction(reader,'fit-width');
     await reader.locator('#pdf-document-translation-view-reading').click();
-    await card.click({ position: { x: 15, y: 15 } });
+    const observed = await followSource(card, {x:15,y:15});
     await writeFile(testInfo.outputPath('navigation-state.json'), JSON.stringify(await reader.evaluate(() => ({
       view: document.querySelector('#pdf-document-translation')?.getAttribute('data-view-mode'),
       selection: window.getSelection()?.toString(),
@@ -581,9 +678,7 @@ test('keeps dense HATNet math continuous across pages, resumes units, renders re
       pages: [...document.querySelectorAll('.pdf-page')].map((node) => ({ page: node.getAttribute('data-page-number'), ready: node.getAttribute('data-rendered'), highlights: node.querySelectorAll('.region-source-highlight').length })),
     })), null, 2));
     await expect(reader.locator('#pdf-document-translation')).toHaveAttribute('data-view-mode', 'compare');
-    for (const region of pdfDocumentTranslationSourceRegions(dense)) {
-      await expect(reader.locator(`.pdf-page[data-page-number="${region.pageNumber}"] .region-source-highlight`)).toHaveCount(1);
-    }
+    expect(observed.map(region => region.pageNumber)).toEqual(pdfDocumentTranslationSourceRegions(dense).map(region => region.pageNumber));
     const beforeExport = requested.length;
     await reader.locator('#pdf-document-translation-copy-menu > summary').click();
     const downloading = reader.waitForEvent('download');
@@ -651,16 +746,10 @@ test('keeps the local HATNet conclusion outside three independent tables', async
       // has independent controls. Follow the actual source link on the text.
       await expect(card).toHaveAttribute('data-translation-mode', 'review');
       await expect(card.locator('.pdf-formula-review-details')).toContainText('未返回完整 Markdown 表格');
-      await card.locator('.pdf-formula-review-content').click({ position: { x: 20, y: 10 } });
+      const areas = await followSource(card.locator('.pdf-formula-review-content'), {x:20,y:10});
       await expect(reader.locator('#pdf-document-translation')).toHaveAttribute('data-view-mode', 'compare');
-      const highlight = sourcePage.locator('.region-source-highlight');
-      await expect(highlight).toHaveCount(1);
-      const box = await highlight.evaluate((element) => {
-        const parent = element.closest('.pdf-page')!.getBoundingClientRect();
-        const rect = element.getBoundingClientRect();
-        return { top: (rect.top - parent.top) / parent.height, bottom: (rect.bottom - parent.top) / parent.height };
-      });
-      boxes.push(box);
+      expect(areas.map(area => area.pageNumber)).toEqual([8]);
+      boxes.push({top:areas[0]!.topRatio, bottom:areas[0]!.topRatio+areas[0]!.heightRatio});
     }
     expect(boxes[0]!.bottom).toBeLessThanOrEqual(boxes[1]!.top + .002);
     expect(boxes[1]!.bottom).toBeLessThanOrEqual(boxes[2]!.top + .002);
@@ -678,14 +767,10 @@ test('keeps the local HATNet conclusion outside three independent tables', async
     })).toBe('5. 结论');
     await expect(conclusion).not.toHaveAttribute('data-object-role', 'table');
     await reader.locator('#pdf-document-translation-view-reading').click();
-    await conclusion.click();
-    const conclusionBox = await sourcePage.locator('.region-source-highlight').evaluate((element) => {
-      const parent = element.closest('.pdf-page')!.getBoundingClientRect();
-      const rect = element.getBoundingClientRect();
-      return { top: (rect.top - parent.top) / parent.height, bottom: (rect.bottom - parent.top) / parent.height };
-    });
-    expect(conclusionBox.top).toBeGreaterThan(boxes[2]!.bottom);
-    expect(conclusionBox.bottom - conclusionBox.top).toBeLessThan(.035);
+    const located = await followSource(conclusion);
+    expect(located.map(area => area.pageNumber)).toEqual([8]);
+    expect(located[0]!.topRatio).toBeGreaterThan(boxes[2]!.bottom);
+    expect(located[0]!.heightRatio).toBeLessThan(.035);
     await reader.screenshot({ path: testInfo.outputPath('hatnet-conclusion-source.png') });
     expect(hints).toHaveLength(10);
   } finally { await reader.close(); await context.unroute(endpoint, handle); }

@@ -4,10 +4,24 @@ import {withDocumentStorageLock} from '../translation/document-storage-lock';
 import {pdfReadingStateId} from './reading-state';
 
 export const PDF_READING_ANNOTATIONS_KEY = 'piPdfReadingAnnotationsV1';
+export type PdfHighlightColor = 'yellow' | 'blue' | 'green' | 'rose';
+export const PDF_HIGHLIGHT_COLORS: ReadonlyArray<{
+  value: PdfHighlightColor;
+  label: string;
+}> = [
+  { value: 'yellow', label: '要点' },
+  { value: 'blue', label: '方法公式' },
+  { value: 'green', label: '实验数据' },
+  { value: 'rose', label: '存疑核对' },
+];
+export function isPdfHighlightColor(value: unknown): value is PdfHighlightColor {
+  return value === 'yellow' || value === 'blue' || value === 'green' || value === 'rose';
+}
 export type PdfReadingAnnotationAnchor = Extract<PersistedPdfTranslationMarkerAnchor, {kind: 'text-quote'}>;
 export interface PdfReadingAnnotation extends ExcerptCitation {
   id: string;
   kind: 'highlight';
+  color?: PdfHighlightColor;
   anchor: PdfReadingAnnotationAnchor;
   continuations?: PdfReadingAnnotationAnchor[];
   createdAt: number;
@@ -44,7 +58,8 @@ export function normalizePdfReadingAnnotation(value: unknown): PdfReadingAnnotat
     if(continuations.some((part,index)=>part.pageNumber!==anchor.pageNumber+index+1)||
       [anchor,...continuations].map(a=>a.sourceText).join('\n\n').length>4000)throw invalid();
   }
-  return {id:item.id,kind:'highlight',anchor,...(continuations?{continuations}:{}),...citation,createdAt:item.createdAt,updatedAt:item.updatedAt};
+  const color = item.color === undefined ? undefined : isPdfHighlightColor(item.color) ? item.color : undefined;
+  return {id:item.id,kind:'highlight',...(color&&color!=='yellow'?{color}:{}),anchor,...(continuations?{continuations}:{}),...citation,createdAt:item.createdAt,updatedAt:item.updatedAt};
 }
 /** Strict validation: no eviction, truncation, or silently discarded annotations. */
 export function validatePdfReadingAnnotationMap(value: unknown): PdfReadingAnnotationMap {

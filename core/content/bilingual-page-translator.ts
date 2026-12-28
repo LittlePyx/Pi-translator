@@ -74,6 +74,10 @@ import {
 import { renderTranslationContent } from '../../ui/translation-content';
 import { applySourceTypography, createBilingualLayout, translationInsideSource } from './bilingual-page-layout';
 import { createParagraphInspection, type ParagraphReport } from './bilingual-page-inspection';
+import {
+  readCachedPageParagraphs,
+  writeCachedPageParagraphs,
+} from './bilingual-page-cache';
 import { createParagraphMemory, pairParagraphs, paragraphKey as blockSignature } from './bilingual-page-reconciliation';
 
 const TRANSLATION_ATTRIBUTE = 'data-pi-bilingual-translation';
@@ -2483,7 +2487,7 @@ export function createBilingualPageTranslator(
           <details class="more">
             <summary aria-label="更多正文操作" title="更多正文操作">•••</summary>
             <div class="menu">
-              <label class="menu-style"><span>译文样式</span><select data-action="style" aria-label="双语译文样式"><option value="standard">标准线条</option><option value="quote">柔和底色</option><option value="blur">悬停显形</option></select></label>
+              <label class="menu-style"><span>译文样式</span><select data-action="style" aria-label="双语译文样式"><option value="standard">标准线条</option><option value="quote">柔和卡片</option><option value="accent">强调彩线</option><option value="underline">虚线下划</option><option value="blur">悬停显形</option></select></label>
               <button type="button" data-action="inspect">检查段落</button>
               <span role="separator"></span>
               <button type="button" data-action="copy-translation">复制纯译文</button>
@@ -3895,10 +3899,22 @@ export function createBilingualPageTranslator(
     ) void revealTranslationActionsHint(block);
     if (options.replacingTranslation && restorePageStateAfterRetranslation(block)) {
       void persistSessionBlock(block);
+      if (activeSessionDescriptor && block.sessionSignature && block.translatedText) {
+        void writeCachedPageParagraphs(activeSessionDescriptor, [{
+          signature: block.sessionSignature,
+          translatedText: block.translatedText,
+        }]);
+      }
       return;
     }
     if (!settleCompletedState()) publish();
     void persistSessionBlock(block);
+    if (activeSessionDescriptor && block.sessionSignature && block.translatedText) {
+      void writeCachedPageParagraphs(activeSessionDescriptor, [{
+        signature: block.sessionSignature,
+        translatedText: block.translatedText,
+      }]);
+    }
   };
 
   const translateBlock = async (block: BilingualBlock, revision: number): Promise<void> => {
@@ -4415,12 +4431,22 @@ export function createBilingualPageTranslator(
     };
     controlCollapsed = presentation?.controlCollapsed ?? false;
     controlCollapseUserSet = Boolean(presentation);
+    const cachedParagraphs = (!requireStoredSession && !singleElement)
+      ? await readCachedPageParagraphs(descriptor)
+      : new Map<string, string>();
+    if (disposed || discoveryRevision !== taskRevision || startingPage !== pageIdentity(options.pageUrl())) return snapshot();
     if (blocks.length) layout.start(singleParagraphMode ? document.body : selection.root);
-    if (stored || retainedForRestore) {
+    if (stored || retainedForRestore || cachedParagraphs.size > 0) {
       const storedBlocks = new Map<
         string,
         { block: BilingualPageSessionBlock; source: 'session' | 'local' }
       >();
+      for (const [signature, translatedText] of cachedParagraphs) {
+        storedBlocks.set(signature, {
+          block: { signature, translatedText, hidden: false },
+          source: 'local',
+        });
+      }
       for (const block of retainedForRestore?.blocks ?? []) {
         storedBlocks.set(block.signature, { block, source: 'local' });
       }
@@ -4593,6 +4619,8 @@ export function createBilingualPageTranslator(
     if (
       action === 'style-standard' ||
       action === 'style-quote' ||
+      action === 'style-accent' ||
+      action === 'style-underline' ||
       action === 'style-blur'
     ) {
       const nextStyle = normalizeBilingualPageStyle(action.replace('style-', ''));

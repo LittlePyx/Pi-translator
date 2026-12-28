@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   expandBidirectionalGlossaryForEnglishTarget,
   isOverleafChineseDraftSelection,
+  OVERLEAF_WRITING_ACTIONS,
 } from '../core/translation/overleaf-academic-writing';
 
 describe('Overleaf academic writing and LaTeX-locked Chinese-to-English detection', () => {
@@ -86,5 +87,13 @@ describe('Overleaf academic writing and LaTeX-locked Chinese-to-English detectio
       { source: '自适应感知', target: 'adaptive sensing', scope: 'document' },
       { source: '收敛速度', target: 'convergence rate', scope: 'global' },
     ]);
+  });
+
+  it('defines three LaTeX-locked Overleaf academic writing presets', () => {
+    expect(OVERLEAF_WRITING_ACTIONS.map((a) => a.id)).toEqual(['polish', 'tighten', 'clarity']);
+    for (const preset of OVERLEAF_WRITING_ACTIONS) {
+      expect(preset.instruction).toMatch(/LaTeX/u);
+      expect(preset.shortLabel.trim().length).toBeGreaterThan(0);
+    }
   });
 });

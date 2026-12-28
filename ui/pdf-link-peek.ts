@@ -13,6 +13,7 @@ export interface PdfLinkPeekOptions {
   getViewRotation: () => number;
   isBusyInteracting?: () => boolean;
   onJump: (target: ResolvedPdfLinkDestination, keyboard: boolean, origin: HTMLElement, focus?: PdfLinkPreviewFocus) => void;
+  onPin?: (portal: { label: string; pageNumber: number; ratio?: number | undefined; dataUrl: string }) => void;
   translationContainer?: HTMLElement;
   scrollContainer: HTMLElement;
 }
@@ -339,7 +340,32 @@ export function createPdfLinkPeekController(options: PdfLinkPeekOptions): PdfLin
         options.onJump(target, event.detail === 0, anchor, focus);
       }
     });
-    head.append(label, expand, jump);
+    const pinBtn = options.onPin ? document.createElement('button') : undefined;
+    if (pinBtn) {
+      pinBtn.type = 'button';
+      pinBtn.className = 'pdf-link-peek-pin';
+      pinBtn.textContent = t('钉住');
+      pinBtn.title = t('钉住到角落画中画，翻页时持续对照');
+      pinBtn.addEventListener('click', (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        const canvas = body.querySelector('canvas');
+        if (!canvas || !canvas.width || !canvas.height) return;
+        try {
+          const dataUrl = canvas.toDataURL('image/png');
+          options.onPin?.({
+            label: target.destinationLabel,
+            pageNumber: target.pageNumber,
+            ratio: target.ratio,
+            dataUrl,
+          });
+          dismiss();
+        } catch {
+          // Ignore tainted canvas errors
+        }
+      });
+    }
+    head.append(label, ...(pinBtn ? [pinBtn] : []), expand, jump);
     card.append(head, body);
     card.addEventListener('pointerenter', clearTimers);
     card.addEventListener('pointerleave', scheduleDismiss);

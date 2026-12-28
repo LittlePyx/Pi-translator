@@ -141,8 +141,15 @@ export function bindTheme(root: Document | ShadowRoot, followPage = false): () =
     observer.observe(document.documentElement, options);
     if (document.body) observer.observe(document.body, options);
   }
+  host.dataset.piThemeHydrating = 'true';
   refresh();
-  void initialize().catch(() => refresh());
+  void initialize()
+    .catch(() => refresh())
+    .finally(() => {
+      requestAnimationFrame(() => {
+        delete host.dataset.piThemeHydrating;
+      });
+    });
   return () => {
     revision++;
     listeners.delete(refresh);

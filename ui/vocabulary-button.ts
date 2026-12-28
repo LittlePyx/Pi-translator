@@ -26,6 +26,19 @@ export function dismissVocabularyChoices(root: Document | ShadowRoot): boolean {
   return true;
 }
 
+const STAR_ICON_PATH = 'M12 2.8l2.85 5.77 6.37.93-4.61 4.49 1.09 6.35L12 17.34l-5.7 3 1.09-6.35-4.61-4.49 6.37-.93L12 2.8Z';
+function renderStarIcon(button: HTMLButtonElement, filled: boolean): void {
+  const svg = button.ownerDocument.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('aria-hidden', 'true');
+  svg.setAttribute('class', 'pi-vocab-star-icon');
+  const path = button.ownerDocument.createElementNS('http://www.w3.org/2000/svg', 'path');
+  path.setAttribute('d', STAR_ICON_PATH);
+  if (filled) path.setAttribute('fill', 'currentColor');
+  svg.append(path);
+  button.replaceChildren(svg);
+}
+
 /** One click saves a new word. A saved star can only reveal or add a source.
  * The first read contains no quote. Only an intentional click obtains one. */
 export function bindVocabularyButton(
@@ -46,9 +59,14 @@ export function bindVocabularyButton(
   bindings.set(button, dismiss);
   const current = () => bindings.get(button) === dismiss && button.isConnected;
   let status: VocabularyStatus | undefined;
+  const iconOnly = button.dataset.iconOnly === 'true';
   const display = (next: VocabularyStatus) => {
     status = next;
-    button.textContent = next.saved ? t('★ 已收藏') : next.full ? t('生词本已满') : t('☆ 生词本');
+    if (iconOnly && !next.full) {
+      renderStarIcon(button, next.saved);
+    } else {
+      button.textContent = next.saved ? t('★ 已收藏') : next.full ? t('生词本已满') : t('☆ 生词本');
+    }
     button.classList.toggle('active',next.saved);
     button.setAttribute('aria-pressed',String(next.saved));
     button.title = next.saved
@@ -170,7 +188,8 @@ export function bindVocabularyButton(
   button.hidden = !input.word.trim() || input.word.trim().length>120 || !input.meaning.trim();
   button.onclick=null;
   if (button.hidden) return;
-  button.textContent=t('☆ 生词本');
+  if (iconOnly) renderStarIcon(button, false);
+  else button.textContent=t('☆ 生词本');
   button.removeAttribute('aria-pressed');
   button.classList.remove('active');
   button.disabled=true;

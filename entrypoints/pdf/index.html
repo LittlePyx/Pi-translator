@@ -4,9 +4,12 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Pi PDF - Pi Translator</title>
+    <link rel="icon" type="image/png" href="/brand/pi_logo.png">
     <link rel="stylesheet" href="./style.css">
     <link rel="stylesheet" href="../../ui/product-theme.css">
     <link rel="stylesheet" href="./design.css">
+    <link rel="stylesheet" href="./launchpad.css">
+    <link rel="stylesheet" href="./reading-chat.css">
   </head>
   <body>
     <header id="pdf-toolbar" class="toolbar">
@@ -35,6 +38,9 @@
         <button data-i18n-title="查看框选翻译队列" data-i18n-parts="[[0,&quot;队列&quot;]]" id="region-queue" class="queue-action" type="button" aria-controls="region-queue-panel" aria-expanded="false" title="查看框选翻译队列" hidden>
           队列 <span id="region-queue-count">0</span>
         </button>
+        <button id="pdf-ask" type="button" aria-label="提问" data-i18n-aria-label="提问" title="提问" data-i18n-title="提问" aria-controls="pdf-chat" aria-expanded="false">
+          <svg viewBox="0 0 24 24" aria-hidden="true" class="pdf-launch-icon"><path d="M6 4h12a3 3 0 0 1 3 3v8a3 3 0 0 1-3 3h-8l-5 3v-3a3 3 0 0 1-2-3V7a3 3 0 0 1 3-3ZM8 9h8M8 13h5"/></svg>
+        </button>
         <section data-i18n-aria-label="框选翻译队列" id="region-queue-panel" class="queue-panel" aria-label="框选翻译队列" hidden>
           <header><strong data-i18n-parts="[[0,&quot;翻译队列&quot;]]">翻译队列</strong><small data-i18n-parts="[[0,&quot;最多 3 项&quot;]]">最多 3 项</small></header>
           <div id="region-queue-list" class="queue-list"></div>
@@ -62,6 +68,15 @@
         <button id="rotate-page" data-i18n-parts="[[0,&quot;顺时针旋转&quot;]]" type="button" disabled>顺时针旋转</button>
         <button id="reader-fullscreen" data-i18n-parts="[[0,&quot;全屏阅读&quot;]]" type="button" aria-pressed="false" disabled>全屏阅读</button>
         <button id="pdf-night-page-filter" data-i18n-parts='[[0,"页面夜间护眼色"]]' type="button" aria-pressed="false">页面夜间护眼色</button>
+        <button id="pdf-focus-reading-toggle" data-i18n-parts='[[0,"聚光灯专注模式"]]' type="button" aria-pressed="false" title="淡化非当前段落，专注阅读（快捷键 F）" data-i18n-title="淡化非当前段落，专注阅读（快捷键 F）">聚光灯专注模式</button>
+        <div class="pdf-menu-theme-row pdf-font-scale-row" role="group" aria-label="译文字号" data-i18n-aria-label="译文字号">
+          <span data-i18n-parts='[[0,"译文字号"]]'>译文字号</span>
+          <span class="pdf-font-scale-controls">
+            <button id="pdf-font-smaller" type="button" title="缩小译文字号" aria-label="缩小译文字号" data-i18n-title="缩小译文字号" data-i18n-aria-label="缩小译文字号">A−</button>
+            <output id="pdf-font-scale-value">100%</output>
+            <button id="pdf-font-larger" type="button" title="放大译文字号" aria-label="放大译文字号" data-i18n-title="放大译文字号" data-i18n-aria-label="放大译文字号">A+</button>
+          </span>
+        </div>
         <label class="pdf-menu-theme-row">
           <span data-i18n-parts='[[0,"显示模式"]]'>显示模式</span>
           <select data-theme-choice aria-label="显示模式" data-i18n-aria-label="显示模式">
@@ -70,6 +85,17 @@
             <option value="dark" data-i18n-parts='[[0,"深色"]]'>深色</option>
           </select>
         </label>
+        <div class="pdf-menu-palette-row" role="group" aria-label="阅读色板" data-i18n-aria-label="阅读色板">
+          <span data-i18n-parts='[[0,"色板"]]'>色板</span>
+          <div class="pdf-palette-swatches">
+            <button type="button" class="pdf-palette-dot" data-palette-choice="neutral" aria-label="默认中性" title="默认中性" data-i18n-aria-label="默认中性" data-i18n-title="默认中性"></button>
+            <button type="button" class="pdf-palette-dot" data-palette-choice="paper" aria-label="暖纸护眼" title="暖纸护眼" data-i18n-aria-label="暖纸护眼" data-i18n-title="暖纸护眼"></button>
+            <button type="button" class="pdf-palette-dot" data-palette-choice="sage" aria-label="鼠尾草绿" title="鼠尾草绿" data-i18n-aria-label="鼠尾草绿" data-i18n-title="鼠尾草绿"></button>
+            <button type="button" class="pdf-palette-dot" data-palette-choice="blue" aria-label="清澈靛蓝" title="清澈靛蓝" data-i18n-aria-label="清澈靛蓝" data-i18n-title="清澈靛蓝"></button>
+            <button type="button" class="pdf-palette-dot" data-palette-choice="graphite" aria-label="石墨冷灰" title="石墨冷灰" data-i18n-aria-label="石墨冷灰" data-i18n-title="石墨冷灰"></button>
+            <button type="button" class="pdf-palette-dot" data-palette-choice="violet" aria-label="淡雅暮紫" title="淡雅暮紫" data-i18n-aria-label="淡雅暮紫" data-i18n-title="淡雅暮紫"></button>
+          </div>
+        </div>
           </div>
           <div class="pdf-reader-menu-group" id="pdf-reader-recognition-tools"><span data-i18n-parts="[[0,&quot;识别&quot;]]">识别</span>
         <button data-i18n-title="用 Qwen OCR 识别当前页并生成临时文字层" data-i18n-parts="[[0,&quot;识别本页&quot;]]" id="recognize-page" class="region-action" type="button" title="用 Qwen OCR 识别当前页并生成临时文字层" disabled hidden>识别本页</button>
@@ -79,6 +105,8 @@
           </div>
         </div>
       </details>
+      <div id="pdf-reading-progress" class="pdf-reading-progress" aria-hidden="true"><i></i></div>
+      <nav id="pdf-page-minimap" class="pdf-page-minimap" aria-label="按页译文与批注进度条" data-i18n-aria-label="按页译文与批注进度条" hidden></nav>
     </header>
 
     <aside data-i18n-aria-label="PDF 全文翻译" id="pdf-document-translation" class="pdf-document-translation" aria-label="PDF 全文翻译" data-view-mode="compare" hidden>
@@ -95,6 +123,9 @@
         <div data-i18n-aria-label="PDF 阅读视图" class="pdf-document-translation-view-switch" role="group" aria-label="PDF 阅读视图">
           <button data-i18n-aria-label="阅读译文" data-i18n-parts="[[0,&quot;阅读&quot;]]" id="pdf-document-translation-view-reading" type="button" aria-label="阅读译文" aria-pressed="false" data-pi-icon="reading" title="阅读译文" data-i18n-title="阅读译文">阅读</button>
           <button data-i18n-aria-label="对照原文与译文" data-i18n-parts="[[0,&quot;对照&quot;]]" id="pdf-document-translation-view-compare" type="button" aria-label="对照原文与译文" aria-pressed="true" data-pi-icon="compare" title="对照原文与译文" data-i18n-title="对照原文与译文">对照</button>
+          <button id="pdf-ask-reading" type="button" title="提问" aria-label="提问" data-i18n-title="提问" data-i18n-aria-label="提问" aria-controls="pdf-chat" aria-expanded="false">
+            <svg class="pdf-launch-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 4h12a3 3 0 0 1 3 3v8a3 3 0 0 1-3 3h-8l-5 3v-3a3 3 0 0 1-2-3V7a3 3 0 0 1 3-3ZM8 9h8M8 13h5"/></svg>
+          </button>
         </div>
         <button data-i18n-aria-label="返回 PDF 原页" data-i18n-title="返回 PDF 原页" data-i18n-parts="[[0,&quot;返回原页&quot;]]" id="pdf-document-translation-close" type="button" title="返回 PDF 原页" aria-label="返回 PDF 原页" data-pi-icon="back">返回原页</button>
       </header>
@@ -105,6 +136,7 @@
         <div class="pdf-document-translation-actions">
           <button data-i18n-parts="[[0,&quot;开始翻译&quot;]]" id="pdf-document-translation-primary" class="primary" type="button">开始翻译</button>
           <button data-i18n-parts="[[0,&quot;停止&quot;]]" id="pdf-document-translation-stop" type="button" hidden>停止</button>
+          <button data-i18n-parts="[[0,&quot;导出&quot;]]" id="pdf-document-translation-export-open" type="button" title="复制或导出译文文件" data-i18n-title="复制或导出译文文件" hidden>导出</button>
           <details id="pdf-document-translation-copy-menu" class="pdf-document-translation-copy-menu" hidden>
             <summary data-pi-icon="more" data-i18n-aria-label="更多" data-i18n-title="更多" aria-label="更多" title="更多" data-i18n-parts="[[0,&quot;更多&quot;]]">更多</summary>
             <div>
@@ -115,16 +147,6 @@
               <button data-i18n-parts="[[0,&quot;翻译设置&quot;]]" id="pdf-document-translation-show-settings" type="button">翻译设置</button>
               <button data-i18n-parts="[[0,&quot;撤销上次段落修正&quot;]]" id="pdf-document-undo-correction" type="button" hidden>撤销上次段落修正</button>
               <span id="pdf-document-translation-settings-separator" role="separator" hidden></span>
-              <div id="pdf-document-translation-export-actions" class="pdf-document-translation-export-actions">
-                <button data-i18n-parts="[[0,&quot;复制纯译文&quot;]]" id="pdf-document-translation-copy-translation" type="button">复制纯译文</button>
-                <button data-i18n-parts="[[0,&quot;复制双语 Markdown&quot;]]" id="pdf-document-translation-copy-bilingual" type="button">复制双语 Markdown</button>
-                <span role="separator"></span>
-                <button data-i18n-parts="[[0,&quot;下载旧分段译文 .md&quot;]]" id="pdf-document-translation-download-archive" type="button" hidden>下载旧分段译文 .md</button>
-                <button data-i18n-parts="[[0,&quot;下载纯译文 .md&quot;]]" id="pdf-document-translation-download-translation" type="button">下载纯译文 .md</button>
-                <button data-i18n-title="将已检测到的图表和表格截图内嵌到对应双语段落" data-i18n-parts="[[0,&quot;下载图文双语 .md&quot;]]" id="pdf-document-translation-download-bilingual" type="button" title="将已检测到的图表和表格截图内嵌到对应双语段落">下载图文双语 .md</button>
-                <button data-i18n-parts="[[0,&quot;下载带原页图的 HTML&quot;]]" id="pdf-document-translation-download-html" type="button">下载带原页图的 HTML</button>
-                <button data-i18n-title="完整保留每张原页，并在其后生成对应译文页" data-i18n-parts="[[0,&quot;生成原页对照 PDF…&quot;]]" id="pdf-document-translation-print-layout" type="button" title="完整保留每张原页，并在其后生成对应译文页">生成原页对照 PDF…</button>
-              </div>
               <span id="pdf-document-translation-restart-separator" role="separator" hidden></span>
               <button data-i18n-parts="[[0,&quot;校订历史&quot;]]" id="pdf-document-history" type="button" hidden>校订历史</button>
               <button data-i18n-parts="[[0,&quot;检查术语&quot;]]" id="pdf-document-terms" type="button" hidden>检查术语</button>
@@ -185,6 +207,10 @@
                 </small>
               </span>
             </label>
+            <select hidden id="pdf-document-translation-strategy" aria-label="含公式文档翻译方式" data-i18n-aria-label="含公式文档翻译方式" aria-describedby="pdf-document-translation-multimodal-status">
+              <option value="unified" data-i18n-parts="[[0,&quot;统一视觉&quot;]]">统一视觉</option>
+              <option value="hybrid" data-i18n-parts="[[0,&quot;智能混合&quot;]]">智能混合</option>
+            </select>
           </section>
           <section data-i18n-aria-label="扫描页文字识别" id="pdf-document-translation-ocr" class="pdf-document-translation-ocr" aria-label="扫描页文字识别" hidden>
             <span class="pdf-document-translation-ocr-badge" aria-hidden="true">OCR</span>
@@ -244,16 +270,27 @@
       </details>
       <details id="pdf-document-review" class="pdf-document-review" hidden>
         <summary data-i18n-parts="[[0,&quot;核对清单&quot;]]" id="pdf-document-review-summary">核对清单</summary>
-        <label data-i18n-parts="[[0,&quot;筛选&quot;]]">筛选 <select data-i18n-aria-label="核对清单筛选" id="pdf-document-review-filter" aria-label="核对清单筛选">
+        <div class="pdf-review-controls">
+        <select data-i18n-aria-label="核对清单筛选" id="pdf-document-review-filter" aria-label="核对清单筛选">
           <option data-i18n-parts="[[0,&quot;全部待处理&quot;]]" value="all">全部待处理</option><option data-i18n-parts="[[0,&quot;尚未翻译&quot;]]" value="untranslated">尚未翻译</option>
           <option data-i18n-parts="[[0,&quot;翻译失败&quot;]]" value="failed">翻译失败</option><option data-i18n-parts="[[0,&quot;译文待核对&quot;]]" value="formula">译文待核对</option>
           <option data-i18n-parts="[[0,&quot;保留原文&quot;]]" value="original">保留原文</option>
-        </select></label>
+          <option data-i18n-parts="[[0,&quot;已人工核对&quot;]]" value="confirmed">已人工核对</option>
+        </select>
+        <div id="pdf-review-pages" hidden>
+          <button type="button" id="pdf-review-prev" aria-label="上一页核对项" data-i18n-aria-label="上一页核对项">‹</button>
+          <span id="pdf-review-page" aria-live="polite"></span>
+          <button type="button" id="pdf-review-next" aria-label="下一页核对项" data-i18n-aria-label="下一页核对项">›</button>
+        </div>
+        <button id="pdf-review-jump" type="button" data-i18n-parts="[[0,&quot;下一处&quot;]]">下一处</button>
+        </div>
         <div id="pdf-document-review-list" class="pdf-document-review-list"></div>
       </details>
       <section data-i18n-aria-label="PDF 译文阅读" id="pdf-document-translation-reader" class="pdf-document-translation-reader" aria-label="PDF 译文阅读">
         <header>
           <span data-i18n-parts="[[0,&quot;当前页译文&quot;]]" class="pdf-document-translation-reader-label">当前页译文</span>
+          <small id="pdf-reading-time-hint" class="pdf-reading-time-hint" hidden></small>
+          <button id="pdf-document-sync-scroll" class="pdf-sync-scroll-toggle" type="button" aria-pressed="true" title="对照阅读时随左侧原页同步滚动译文" data-i18n-title="对照阅读时随左侧原页同步滚动译文" data-i18n-parts="[[0,&quot;同步滚动&quot;]]">同步滚动</button>
           <nav data-i18n-aria-label="译文页码导航" class="pdf-document-translation-page-navigation" aria-label="译文页码导航">
             <button data-i18n-aria-label="上一页译文" id="pdf-document-translation-page-previous" type="button" aria-label="上一页译文">‹</button>
             <output id="pdf-document-translation-page-status" aria-live="polite">1 / 1</output>
@@ -299,21 +336,93 @@
       <div data-i18n-aria-label="PDF 搜索结果" id="pdf-search-results" class="pdf-search-results" aria-label="PDF 搜索结果" hidden></div>
     </section>
 
+    <aside id="pdf-chat" hidden aria-labelledby="pdf-chat-title">
+      <header>
+        <button id="pdf-chat-back" type="button" hidden>
+          <svg class="pdf-launch-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M19 12H5m6-6-6 6 6 6"/></svg>
+        </button>
+        <h2 id="pdf-chat-title" data-i18n-parts='[[0,"问答"]]'>问答</h2>
+        <button id="pdf-chat-export" type="button" hidden aria-label="复制全部对话为 Markdown" data-i18n-aria-label="复制全部对话为 Markdown">
+          <svg class="pdf-launch-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+        </button>
+        <button id="pdf-chat-new" type="button">
+          <svg class="pdf-launch-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+        </button>
+        <button type="button" id="pdf-chat-history" aria-expanded="false" aria-controls="pdf-chat-drawer">
+          <svg class="pdf-launch-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11a9 9 0 1 1 2 7M3 5v6h6m3-4v5l3 2"/></svg>
+        </button>
+        <button id="pdf-chat-close" type="button" aria-label="关闭对话" data-i18n-aria-label="关闭对话">
+          <svg class="pdf-launch-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>
+        </button>
+      </header>
+      <div id="pdf-chat-notice" role="status" hidden></div>
+      <div id="pdf-chat-scopes" role="group" aria-label="提问范围" data-i18n-aria-label="提问范围" hidden>
+        <button type="button" data-scope="passage" data-i18n-parts='[[0,"本段"]]' hidden>本段</button>
+        <button type="button" data-scope="page" data-i18n-parts='[[0,"本页"]]'>本页</button>
+        <button type="button" data-scope="paper" data-i18n-parts='[[0,"全文"]]'>全文</button>
+      </div>
+      <div id="pdf-chat-drawer" hidden></div>
+    </aside>
     <main id="document-stage" class="document-stage" tabindex="-1">
-      <section id="empty-state" class="empty-state">
-        <img src="/brand/pi_logo.png" alt="">
-        <h1 data-i18n-parts="[[0,&quot;打开一份 PDF 开始阅读&quot;]]">打开一份 PDF 开始阅读</h1>
-        <p id="pdf-open-context" hidden></p>
-        <button data-i18n-parts="[[0,&quot;选择本地 PDF&quot;]]" id="empty-open" class="primary" type="button" aria-describedby="pdf-open-context" disabled>选择本地 PDF</button>
-        <small data-i18n-parts="[[0,&quot;或将 PDF 拖到此处。&quot;]]">或将 PDF 拖到此处。</small>
-        <form id="pdf-url-open-form" class="pdf-url-open-form" hidden>
-          <input id="pdf-url-open-input" type="text" inputmode="url" maxlength="2000" autocomplete="off" spellcheck="false" aria-label="在线 PDF 链接或 arXiv 编号" data-i18n-aria-label="在线 PDF 链接或 arXiv 编号" placeholder="粘贴在线 PDF 链接或 arXiv 编号（如 2312.00752）" data-i18n-placeholder="粘贴在线 PDF 链接或 arXiv 编号（如 2312.00752）">
-          <button id="pdf-url-open-submit" type="submit" data-i18n-parts='[[0,"打开链接"]]'>打开链接</button>
-        </form>
-        <section id="pdf-empty-recent" class="pdf-empty-recent" aria-label="最近阅读" data-i18n-aria-label="最近阅读" hidden>
-          <h2 data-i18n-parts='[[0,"最近阅读"]]'>最近阅读</h2>
-          <div id="pdf-empty-recent-list" class="pdf-empty-recent-list"></div>
-        </section>
+      <section id="empty-state" class="empty-state" aria-labelledby="pdf-open-heading">
+        <div class="pdf-launchpad">
+          <div class="pdf-open-panel">
+            <div class="pdf-open-local">
+              <svg class="pdf-open-paper" viewBox="0 0 140 100" aria-hidden="true" fill="none" stroke-linejoin="round" stroke-linecap="round">
+                <g transform="rotate(-14 59 51)">
+                  <rect x="32" y="15" width="56" height="72" rx="6" fill="var(--paper-back)" stroke="var(--paper-line)" stroke-width="1.4"/>
+                  <path d="M42 29h32M42 36h20M42 48h33M42 54h33M42 60h26M42 66h32" stroke="var(--paper-line)" stroke-width="2"/>
+                </g>
+                <g transform="rotate(9 80 51)">
+                  <rect x="51" y="12" width="59" height="77" rx="6" fill="var(--paper-front)" stroke="var(--paper-line)" stroke-width="1.5"/>
+                  <path d="M93 12h8v23l-4-3-4 3z" fill="var(--paper-accent)" stroke="var(--paper-accent)" stroke-width="1.5"/>
+                  <image class="pdf-open-paper-logo" href="/brand/pi_logo.png" x="61" y="21" width="23" height="22" preserveAspectRatio="xMidYMid meet"/>
+                  <path d="M63 55h35M63 62h35M63 69h23" stroke="var(--paper-line)" stroke-width="2.5"/>
+                  <path d="M63 77h12" stroke="var(--paper-accent)" stroke-width="2.5"/>
+                </g>
+              </svg>
+              <h1 id="pdf-open-heading" data-i18n-parts='[[0,"打开 PDF，开始阅读"]]'>打开 PDF，开始阅读</h1>
+              <p id="pdf-open-context" hidden></p>
+              <button id="empty-open" class="primary" type="button" aria-describedby="pdf-open-context pdf-drop-hint" disabled>
+                <svg class="pdf-launch-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 18V6a2 2 0 0 1 2-2h5l2 3h7a2 2 0 0 1 2 2v1"/><path d="M3 18l2.5-7h17L20 18a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/></svg>
+                <span data-i18n-parts='[[0,"选择本地 PDF"]]'>选择本地 PDF</span>
+              </button>
+              <small id="pdf-drop-hint" data-i18n-parts='[[0,"或将文件拖到此处"]]'>或将文件拖到此处</small>
+            </div>
+            <form id="pdf-url-open-form" class="pdf-url-open-form" hidden>
+              <svg class="pdf-launch-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 15 6-6M10.5 6.5 13 4a5 5 0 0 1 7 7l-2.5 2.5m-7 4L8 20a5 5 0 0 1-7-7l2.5-2.5" transform="translate(1 0)"/></svg>
+              <input id="pdf-url-open-input" type="text" inputmode="url" maxlength="2000" autocomplete="off" spellcheck="false" aria-label="在线 PDF 链接、论文页或文献编号" data-i18n-aria-label="在线 PDF 链接、论文页或文献编号" placeholder="粘贴 PDF 链接、论文页或文献编号" data-i18n-placeholder="粘贴 PDF 链接、论文页或文献编号" title="支持任意在线 PDF 链接，以及 arXiv / PMC / ACL 编号或 OpenReview / bioRxiv / CVF / PMLR 论文页" data-i18n-title="支持任意在线 PDF 链接，以及 arXiv / PMC / ACL 编号或 OpenReview / bioRxiv / CVF / PMLR 论文页">
+              <button id="pdf-url-open-submit" type="submit" aria-label="打开链接" data-i18n-aria-label="打开链接" title="打开链接" data-i18n-title="打开链接">
+                <span data-i18n-parts='[[0,"打开链接"]]'>打开链接</span>
+                <svg class="pdf-launch-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg>
+              </button>
+            </form>
+            <div class="pdf-launchpad-hints" aria-label="快捷提示">
+              <button id="pdf-launchpad-palette-hint" class="pdf-launchpad-hint-btn" type="button">
+                <kbd>Alt</kbd><span aria-hidden="true">+</span><kbd>K</kbd>
+                <span data-i18n-parts='[[0,"命令面板"]]'>命令面板</span>
+              </button>
+              <span class="pdf-launchpad-hint-dot" aria-hidden="true">·</span>
+              <button id="pdf-launchpad-shortcuts-hint" class="pdf-launchpad-hint-btn" type="button">
+                <kbd>?</kbd>
+                <span data-i18n-parts='[[0,"快捷键速查"]]'>快捷键速查</span>
+              </button>
+            </div>
+          </div>
+          <section id="pdf-empty-recent" class="pdf-empty-recent" aria-labelledby="pdf-recent-heading" hidden>
+            <div class="pdf-recent-header">
+              <h2 id="pdf-recent-heading">
+                <svg class="pdf-launch-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 1 0 2.5-6.2L3 8m0-5v5h5m4-1v5l3 2"/></svg>
+                <span data-i18n-parts='[[0,"最近阅读"]]'>最近阅读</span>
+              </h2>
+              <a href="./options.html#storage" target="_blank" rel="noopener">
+                <span data-i18n-parts='[[0,"资料库"]]'>资料库</span>
+                <svg class="pdf-launch-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 18 18 6M7 6h11v11"/></svg>
+              </a>
+            </div>
+            <div id="pdf-empty-recent-list" class="pdf-empty-recent-list"></div>
+          </section>
+        </div>
       </section>
       <div id="loading" class="loading" hidden role="status" aria-live="polite">
         <span class="spinner" aria-hidden="true"></span>
@@ -368,6 +477,52 @@
         <section id="pdf-terms-preview" hidden><h3 data-i18n-parts="[[0,&quot;修改预览&quot;]]">修改预览</h3><div></div></section>
       </div>
       <footer><p id="pdf-terms-status" role="status" aria-live="polite"></p><button data-i18n-parts="[[0,&quot;预览修改&quot;]]" id="pdf-terms-apply" class="primary" type="button">预览修改</button></footer>
+    </dialog>
+    <dialog id="pdf-export-dialog" class="pdf-paragraph-editor pdf-export-dialog" aria-labelledby="pdf-export-dialog-title">
+      <header>
+        <div>
+          <h2 id="pdf-export-dialog-title" data-i18n-parts="[[0,&quot;复制与导出译文&quot;]]">复制与导出译文</h2>
+          <p class="pdf-paragraph-editor-context" data-i18n-parts="[[0,&quot;选择所需格式，公式、图表与人工修正均会完整保留。&quot;]]">选择所需格式，公式、图表与人工修正均会完整保留。</p>
+        </div>
+        <button id="pdf-export-dialog-close" type="button" aria-label="关闭导出弹窗" data-i18n-aria-label="关闭导出弹窗">×</button>
+      </header>
+      <div id="pdf-document-translation-export-actions" class="pdf-document-translation-export-actions pdf-export-grid">
+        <button id="pdf-document-translation-copy-translation" type="button">
+          <strong data-i18n-parts="[[0,&quot;复制纯译文&quot;]]">复制纯译文</strong>
+          <small data-i18n-parts="[[0,&quot;纯中文译文，便于直接粘贴整理&quot;]]">纯中文译文，便于直接粘贴整理</small>
+        </button>
+        <button id="pdf-document-translation-copy-bilingual" type="button">
+          <strong data-i18n-parts="[[0,&quot;复制双语 Markdown&quot;]]">复制双语 Markdown</strong>
+          <small data-i18n-parts="[[0,&quot;原文与译文逐段对照，保留公式&quot;]]">原文与译文逐段对照，保留公式</small>
+        </button>
+        <span role="separator"></span>
+        <button id="pdf-document-translation-download-archive" type="button" hidden>
+          <strong data-i18n-parts="[[0,&quot;下载旧分段译文 .md&quot;]]">下载旧分段译文 .md</strong>
+          <small data-i18n-parts="[[0,&quot;保留上次旧分段版本以供归档&quot;]]">保留上次旧分段版本以供归档</small>
+        </button>
+        <button id="pdf-document-translation-download-translation" type="button">
+          <strong data-i18n-parts="[[0,&quot;下载纯译文 .md&quot;]]">下载纯译文 .md</strong>
+          <small data-i18n-parts="[[0,&quot;轻量 Markdown，适合笔记软件&quot;]]">轻量 Markdown，适合笔记软件</small>
+        </button>
+        <button data-i18n-title="将已检测到的图表和表格截图内嵌到对应双语段落" id="pdf-document-translation-download-bilingual" type="button" title="将已检测到的图表和表格截图内嵌到对应双语段落">
+          <strong data-i18n-parts="[[0,&quot;下载图文双语 .md&quot;]]">下载图文双语 .md</strong>
+          <small data-i18n-parts="[[0,&quot;内嵌图表截图，适合 Obsidian / Typora&quot;]]">内嵌图表截图，适合 Obsidian / Typora</small>
+        </button>
+        <button id="pdf-document-translation-download-html" type="button">
+          <strong data-i18n-parts="[[0,&quot;下载带原页图的 HTML&quot;]]">下载带原页图的 HTML</strong>
+          <small data-i18n-parts="[[0,&quot;单文件离线可读，附原页对照图&quot;]]">单文件离线可读，附原页对照图</small>
+        </button>
+        <button data-i18n-title="完整保留每张原页，并在其后生成对应译文页" id="pdf-document-translation-print-layout" type="button" title="完整保留每张原页，并在其后生成对应译文页">
+          <strong data-i18n-parts="[[0,&quot;生成原页对照 PDF…&quot;]]">生成原页对照 PDF…</strong>
+          <small data-i18n-parts="[[0,&quot;保留完整原页版式，适合打印存档&quot;]]">保留完整原页版式，适合打印存档</small>
+        </button>
+        <footer class="pdf-export-advanced-row" aria-label="跨设备与 AI Agent 知识包" data-i18n-aria-label="跨设备与 AI Agent 知识包">
+          <span class="pdf-export-advanced-label" data-i18n-parts='[[0,"跨设备与 AI Agent："]]'>跨设备与 AI Agent：</span>
+          <button class="pdf-export-inline-link" data-i18n-title="导出含页码、双语段落、公式列表与本文术语表的结构化 JSON，可直接接入知识库或 AI Agent" id="pdf-document-translation-download-json" type="button" title="导出含页码、双语段落、公式列表与本文术语表的结构化 JSON，可直接接入知识库或 AI Agent" data-i18n-parts='[[0,"导出结构化 JSON"]]'>导出结构化 JSON</button>
+          <span class="pdf-export-advanced-sep" aria-hidden="true">·</span>
+          <button class="pdf-export-inline-link" data-i18n-title="从另一台设备导出的知识包 .json 按段落指纹秒速恢复译文缓存，无需重复消耗 Token" id="pdf-document-translation-import-json" type="button" title="从另一台设备导出的知识包 .json 按段落指纹秒速恢复译文缓存，无需重复消耗 Token" data-i18n-parts='[[0,"导入 JSON 复用译文"]]'>导入 JSON 复用译文</button>
+        </footer>
+      </div>
     </dialog>
     <script type="module" src="./main.ts"></script>
   </body>

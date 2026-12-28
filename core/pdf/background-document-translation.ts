@@ -94,6 +94,18 @@ interface PdfVisualStructureResult {
   uncertainSpans?: readonly string[];
 }
 
+/** Only the in-memory, single-region result contains the full source needed
+ * to continue a blocked text repair. Never reconstruct it from a compact copy. */
+export function recordPdfProseRepairInterruption(
+  outcome:PdfBackgroundTranslationOutcome, result:PdfVisualStructureResult, note:string,
+):void {
+  if (result.formulaDocument && outcome.formulaDocument && !outcome.formulaReviewDraft &&
+      !outcome.visualFallbackMessage && !result.uncertainSpans?.some(issue=>!issue.startsWith('公式 LaTeX 未通过自动校验：'))) {
+    outcome.pendingFormulaRepair=result.formulaDocument;
+  }
+  outcome.formulaReviewMessage=[outcome.formulaReviewMessage,note].filter(Boolean).join('；').slice(0,1800);
+}
+
 const URL_LIKE = /(?:\b(?:https?|ftp):\/\/|\/\/(?:www\.)?|www\.)[^\s<>"']+/giu;
 const SIMPLE_PLAIN_EQUATION = /(?:^|[^\p{L}\p{N}])([\p{L}][\p{L}\p{N}]*(?:\s*\([^\n)]{1,24}\))?\s*(?:=|≈|≠|≤|≥|<|>)\s*[\p{L}\p{N}]+(?:\s*[+\-−*/×÷^]\s*[\p{L}\p{N}]+)*)(?=$|[^\p{L}\p{N}])/gu;
 
@@ -169,8 +181,11 @@ export function pdfBackgroundVisualFallbackMessage(
 /** Text batches, legacy restores and visual prose share the same evidence.
  * A returned candidate is retained for review; a source echo is never success. */
 export function pdfBackgroundTextOutcome(block: { id: string; text: string }, translatedText: string,
-  targetLanguage: string): PdfBackgroundTranslationOutcome {
+  targetLanguage: string, source: 'text' | 'restored-visual' = 'text'): PdfBackgroundTranslationOutcome {
   const issues = pdfTranslationProseIssues(block.text, translatedText, targetLanguage);
+  // Only the text route sent this exact source. Visual results already use
+  // recognized text, where a superscript may be a power rather than a note.
+  if (source === 'text') issues.push(...pdfCitationIssues(block.text, translatedText));
   if (!issues.length) return { blockId: block.id, translatedText: translatedText.trim(), visualProcessed: false };
   if (pdfHasTargetProse(translatedText, targetLanguage) &&
       !issues.some(issue => issue.includes('与原文相同'))) {

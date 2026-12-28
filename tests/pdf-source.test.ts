@@ -207,6 +207,17 @@ describe('Edge native PDF context', () => {
     expect(resolveAcademicPdfInput('https://arxiv.org/abs/2312.00752#page=3')?.href).toBe('https://arxiv.org/pdf/2312.00752#page=3');
     expect(resolveAcademicPdfInput('arxiv.org/abs/2312.00752')?.href).toBe('https://arxiv.org/pdf/2312.00752');
     expect(resolveAcademicPdfInput('https://openreview.net/forum?id=abc123XYZ')?.href).toBe('https://openreview.net/pdf?id=abc123XYZ');
+    expect(resolveAcademicPdfInput('PMC10012345')?.href).toBe('https://pmc.ncbi.nlm.nih.gov/articles/PMC10012345/pdf/');
+    expect(resolveAcademicPdfInput('https://pmc.ncbi.nlm.nih.gov/articles/PMC10012345/')?.href).toBe('https://pmc.ncbi.nlm.nih.gov/articles/PMC10012345/pdf/');
+    expect(resolveAcademicPdfInput('https://pmc.ncbi.nlm.nih.gov/articles/PMC10012345/figure/F1/')?.href).toBe('https://pmc.ncbi.nlm.nih.gov/articles/PMC10012345/pdf/');
+    expect(resolveAcademicPdfInput('2023.acl-long.1')?.href).toBe('https://aclanthology.org/2023.acl-long.1.pdf');
+    expect(resolveAcademicPdfInput('p19-1001')?.href).toBe('https://aclanthology.org/P19-1001.pdf');
+    expect(resolveAcademicPdfInput('https://aclanthology.org/2023.acl-long.1/')?.href).toBe('https://aclanthology.org/2023.acl-long.1.pdf');
+    expect(resolveAcademicPdfInput('https://www.biorxiv.org/content/10.1101/2023.01.01.522429v1')?.href).toBe('https://www.biorxiv.org/content/10.1101/2023.01.01.522429v1.full.pdf');
+    expect(resolveAcademicPdfInput('https://www.biorxiv.org/content/10.1101/2023.01.01.522429v1.abstract')?.href).toBe('https://www.biorxiv.org/content/10.1101/2023.01.01.522429v1.full.pdf');
+    expect(resolveAcademicPdfInput('https://www.medrxiv.org/content/10.1101/2024.02.02.24302100v2.full.pdf+html')?.href).toBe('https://www.medrxiv.org/content/10.1101/2024.02.02.24302100v2.full.pdf');
+    expect(resolveAcademicPdfInput('https://openaccess.thecvf.com/content/CVPR2024/html/Foo_CVPR_2024_paper.html')?.href).toBe('https://openaccess.thecvf.com/content/CVPR2024/papers/Foo_CVPR_2024_paper.pdf');
+    expect(resolveAcademicPdfInput('https://proceedings.mlr.press/v202/foo23a.html')?.href).toBe('https://proceedings.mlr.press/v202/foo23a/foo23a.pdf');
     expect(resolveAcademicPdfInput('https://example.org/papers/sample.pdf')?.href).toBe('https://example.org/papers/sample.pdf');
     expect(resolveAcademicPdfInput('javascript:alert(1)')).toBeUndefined();
     expect(resolveAcademicPdfInput('file:///C:/secret.pdf')).toBeUndefined();

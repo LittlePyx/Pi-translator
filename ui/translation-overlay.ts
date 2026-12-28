@@ -1,4 +1,5 @@
 import {bindMenuNavigation} from './menu-navigation';
+import type { WebTriggerAnchor } from '../core/selection/web-trigger-anchor';
 import {setCopyStateLabel} from './copy-feedback';
 import {bindTheme} from './theme';
 import type {ReadingSummaryReturn} from '../core/content/reading-navigation';
@@ -22,6 +23,7 @@ import productOverlay from './product-overlay.css?inline';
 import overlayStyles from './translation-overlay.css?inline';
 import {
   computeOverlayPlacement,
+  webTriggerPlacement,
   constrainOverlayPosition,
   createMarkerIcon,
   createSpeakerIcon,
@@ -57,8 +59,18 @@ import {
   type DocumentMemoryTranslation,
 } from '../core/document/document-memory-repository';
 import { containsRenderableLatex } from '../core/translation/latex-display';
-import { ACADEMIC_ENGLISH_LATEX_POLISH_INSTRUCTION } from '../core/translation/overleaf-academic-writing';
-import { validateImageFormulaResult } from '../core/translation/formula-output-validation';
+import {
+  OVERLEAF_WRITING_ACTIONS,
+} from '../core/translation/overleaf-academic-writing';
+import {
+  buildAppliedGlossaryTermsPanel,
+  buildGlossaryTermsReviewPanel,
+  buildModelAdjustmentPanel,
+  buildOverleafWritingBar,
+  buildRecognizedSourceDetails,
+  buildSidebarObstructionHint,
+  normalizeResultForPresentation,
+} from './translation-overlay-subpanels';
 import type { TextApiState } from '../core/settings/text-api-state';
 import { readTextApiState } from './text-api-state';
 import type { SettingsFocus } from '../core/messaging/user-facing-error';
@@ -80,7 +92,6 @@ import type {
 import { buildTranslationMarkerMarkdown } from '../core/content/session-translation-markers';
 import type { ExcerptCitation } from '../core/content/excerpt-citation';
 import {
-  normalizeFormulaLatexForClipboard,
   normalizeLatexForClipboard,
 } from './latex-copy';
 import {
@@ -105,45 +116,6 @@ import {
 } from './document-review-summary';
 import { lookupSpeechLanguage, selectLocalSpeechVoice } from './local-speech';
 import { SUPPORTED_TARGET_LANGUAGES } from '../core/language/supported-target-languages';
-
-function normalizeResultForPresentation(
-  result: TranslateResult,
-  normalizeFormulaPresentation: boolean,
-): TranslateResult {
-  if (result.sourceKind !== 'image-region' && !normalizeFormulaPresentation) return result;
-  const normalized: TranslateResult = {
-    ...result,
-    originalText: normalizeLatexForClipboard(result.originalText),
-    translatedText: normalizeLatexForClipboard(result.translatedText),
-    ...(result.formulaLatex
-      ? { formulaLatex: result.formulaLatex.map(normalizeFormulaLatexForClipboard) }
-      : {}),
-    ...(result.alignedSegments
-      ? {
-          alignedSegments: result.alignedSegments.map((segment) => ({
-            ...segment,
-            originalText: normalizeLatexForClipboard(segment.originalText),
-            translatedText: normalizeLatexForClipboard(segment.translatedText),
-          })),
-        }
-      : {}),
-  };
-  if (result.sourceKind !== 'image-region' || !normalized.formulaNeedsReview) return normalized;
-  const validation = validateImageFormulaResult({
-    recognizedText: normalized.originalText,
-    translatedText: normalized.translatedText,
-    formulaLatex: normalized.formulaLatex ?? [],
-    uncertainSpans: normalized.uncertainSpans ?? [],
-  });
-  if (!validation.valid) return normalized;
-  return {
-    ...normalized,
-    formulaNeedsReview: false,
-    uncertainSpans: normalized.uncertainSpans?.filter(
-      (span) => !span.startsWith('公式 LaTeX 未通过自动校验'),
-    ) ?? [],
-  };
-}
 
 
 export interface OverlayPreferences {
@@ -343,6 +315,7 @@ export class TranslationOverlay {
   private preferences: OverlayPreferences = { targetLanguage:'zh-CN', style:'academic', sidebarMode:'floating', sidebarSide:'right', sidebarWidth:390, autoRenderLatex:true };
   private lastRect?: ViewportRect;
   private cardPosition: Position | undefined;
+  private webTriggerAnchor: WebTriggerAnchor | undefined;
   private currentResult?: TranslateResult;
   private latestRequestId?: string;
   private history: TranslationHistoryEntry[] = [];
@@ -384,6 +357,8 @@ export class TranslationOverlay {
   private continuousTranslationPaused = false;
   private readingReturn:HTMLElement|undefined;
   private readingHints:ReturnType<typeof bindReadingHints>|undefined;
+  private toastElement:HTMLElement|undefined;
+  private toastTimer:ReturnType<typeof setTimeout>|undefined;
   bindReadingHints(options:Omit<Parameters<typeof bindReadingHints>[0],'host'>):ReturnType<typeof bindReadingHints>{
     this.readingHints?.dispose();return this.readingHints=bindReadingHints({...options,host:this.root});
   }
@@ -445,7 +420,8 @@ export class TranslationOverlay {
     if(this.progressState)this.renderProgress();else if(this.currentResult)this.renderResult(this.currentResult);else this.renderSidebarIdle();
   }
 
-  showTrigger(rect:ViewportRect,preview?:SelectionTriggerPreview):void {
+  showTrigger(rect:ViewportRect,preview?:SelectionTriggerPreview,anchor?:WebTriggerAnchor):void {
+    this.webTriggerAnchor = anchor;
     if(this.sidebarActive)return;const entering=this.view!=='trigger';if(!this.progressState)this.finishActiveProgressFeedback();this.resultFeedback.textContent='';this.lastRect=rect;this.cardPosition=undefined;const active=document.activeElement;this.cardReturnFocus=active instanceof HTMLElement&&active!==this.host&&active!==document.body&&active!==document.documentElement?active:undefined;this.clear();
     const button=this.button('', 'trigger',t('翻译选中的文本'));
     if (this.preferences.quickTranslateKeyEnabled !== false) {
@@ -840,7 +816,7 @@ export class TranslationOverlay {
     this.renderAfterMarkToggle(this.currentResult,true);
   }
 
-  destroy():void { this.readingHints?.dispose();this.root.querySelectorAll<HTMLDialogElement>('dialog.pi-note-summary[open]').forEach(dialog=>dialog.close());this.progressFeedbackController.dispose();this.activeFeedbackIdentity=undefined;this.progressFeedback=undefined;if(this.sidebarActive){this.sidebarActive=false;this.sidebarCollapsed=false;this.actions.onSidebarChange(false)}this.disposeTheme?.();this.disposeMenuNavigation?.();this.clear();window.removeEventListener('keydown',this.onKeyDown,true);document.removeEventListener('pointerdown',this.onDocumentPointerDown,true);window.removeEventListener('resize',this.onViewportChange);window.removeEventListener('scroll',this.onViewportChange,true);window.visualViewport?.removeEventListener('resize',this.onViewportChange);window.visualViewport?.removeEventListener('scroll',this.onViewportChange);this.host.remove(); }
+  destroy():void { if(this.toastTimer)clearTimeout(this.toastTimer);this.toastTimer=undefined;this.toastElement?.remove();this.toastElement=undefined;this.readingHints?.dispose();this.root.querySelectorAll<HTMLDialogElement>('dialog.pi-note-summary[open]').forEach(dialog=>dialog.close());this.progressFeedbackController.dispose();this.activeFeedbackIdentity=undefined;this.progressFeedback=undefined;if(this.sidebarActive){this.sidebarActive=false;this.sidebarCollapsed=false;this.actions.onSidebarChange(false)}this.disposeTheme?.();this.disposeMenuNavigation?.();this.clear();window.removeEventListener('keydown',this.onKeyDown,true);document.removeEventListener('pointerdown',this.onDocumentPointerDown,true);window.removeEventListener('resize',this.onViewportChange);window.removeEventListener('scroll',this.onViewportChange,true);window.visualViewport?.removeEventListener('resize',this.onViewportChange);window.visualViewport?.removeEventListener('scroll',this.onViewportChange);this.host.remove(); }
 
   private renderSidebarIdle():void {
     const surface=this.surface(t('连续翻译'));const idle=document.createElement('div');idle.className='idle';const logo=this.logo('logo');
@@ -1474,7 +1450,7 @@ export class TranslationOverlay {
   ):HTMLElement {
     const lookup=result.lexicalLookup!;const section=document.createElement('section');section.className='lexical-lookup';section.setAttribute('aria-label',t('短词和短语释义'));
     const head=document.createElement('div');head.className='lexical-head';const sourceWrap=document.createElement('div');const source=document.createElement('div');source.className='lexical-source';source.textContent=result.originalText;sourceWrap.append(source);
-    const meta=document.createElement('div');meta.className='lexical-meta';if(lookup.pronunciation){const pronunciation=document.createElement('span');pronunciation.textContent=lookup.pronunciation;meta.append(pronunciation)}if(lookup.partOfSpeech){const part=document.createElement('span');part.textContent=lookup.partOfSpeech;meta.append(part)}if(meta.childElementCount)sourceWrap.append(meta);head.append(sourceWrap);
+    const meta=document.createElement('div');meta.className='lexical-meta';if(lookup.pronunciation){const pronunciation=document.createElement('span');pronunciation.className='lexical-phonetic';pronunciation.textContent=lookup.pronunciation;meta.append(pronunciation)}if(lookup.partOfSpeech){const part=document.createElement('span');part.className='lexical-pos-badge';part.textContent=lookup.partOfSpeech;meta.append(part)}if(meta.childElementCount)sourceWrap.append(meta);head.append(sourceWrap);
     const headActions=document.createElement('div');headActions.className='lexical-head-actions';
     if(typeof window.speechSynthesis!=='undefined'&&typeof SpeechSynthesisUtterance!=='undefined'){const speak=this.button(t('朗读'),'lexical-speak',t('朗读原文'));speak.prepend(this.speakerIcon());speak.setAttribute('aria-pressed','false');speak.addEventListener('click',()=>this.speakLookupSource(result,speak));headActions.append(speak)}
     const vocab=this.button(t('生词本'),'lexical-vocab',t('收藏到生词本'));vocab.setAttribute('aria-pressed','false');
@@ -1490,6 +1466,7 @@ export class TranslationOverlay {
       vocabularyNotice.hidden=!error;
       vocabularyNotice.textContent=error ? message : '';
       this.resultFeedback.textContent=error ? '' : message;
+      if(!error&&message.trim())this.showToast(message,'success');
     },()=>this.actions.onVocabularySource?.(result)??Promise.resolve({}));
     headActions.append(vocab);head.append(headActions);section.append(head,vocabularyNotice);
     const normalizedPrimary=result.translatedText.trim().replace(/\s+/gu,' ').toLocaleLowerCase();
@@ -1499,7 +1476,7 @@ export class TranslationOverlay {
     primary.className = 'lexical-primary';
     primary.hidden = retainedSource && senses.length > 0;
     const meaning = this.translatedTextElement(result.translatedText, 'lexical-meaning', renderLatex, onPerformance);
-    primary.append(this.lookupHeading(result), meaning);
+    primary.append(meaning, this.lookupHeading(result));
     section.append(primary);
     if(senses.length){const details=document.createElement('details');details.className='lexical-details';details.open=retainedSource;details.dataset.reference=String(retainedSource);const summary=document.createElement('summary');summary.textContent=retainedSource?t('参考释义'):msg`补充释义（${senses.length}）`;const list=document.createElement('div');list.className='lexical-senses';for(const sense of senses){const row=document.createElement('div');row.className='lexical-sense';const part=document.createElement('span');part.className='lexical-sense-pos';part.textContent=sense.partOfSpeech??lookup.partOfSpeech??t('释义');const senseMeaning=document.createElement('span');senseMeaning.className='lexical-sense-meaning';senseMeaning.textContent=sense.meaning;row.append(part,senseMeaning);list.append(row)}details.append(summary,list);section.append(details)}return section;
   }
@@ -1539,37 +1516,52 @@ export class TranslationOverlay {
     return element;
   }
 
-  private appliedGlossaryTerms(result:TranslateResult):HTMLDetailsElement|undefined {
-    const terms=result.appliedGlossaryTerms;if(!terms?.length)return undefined;
-    const details=document.createElement('details');details.className='applied-terms';
-    const summary=document.createElement('summary');summary.ariaLabel=msg`查看本次采用的 ${terms.length} 个术语`;
-    const count=document.createElement('span');count.className='applied-term-count';count.textContent=msg`已采用术语 ${terms.length}`;
-    const documentCount=terms.filter(term=>term.scope==='document').length;const globalCount=terms.length-documentCount;
-    const scopes=document.createElement('span');scopes.className='applied-term-scope-summary';scopes.textContent=[documentCount?msg`本文 ${documentCount}`:'',globalCount?msg`全局 ${globalCount}`:''].filter(Boolean).join(' · ');
-    summary.append(count,scopes);details.append(summary);
-    const list=document.createElement('div');list.className='applied-term-list';
-    for(const term of terms){const row=document.createElement('div');row.className='applied-term-row';const pair=document.createElement('div');pair.className='applied-term-pair';pair.title=`${term.source} → ${term.target}`;const source=document.createElement('span');source.className='applied-term-source';source.textContent=term.source;const arrow=document.createElement('span');arrow.className='applied-term-arrow';arrow.textContent='→';const target=document.createElement('span');target.className='applied-term-target';target.textContent=term.target;pair.append(source,arrow,target);const actions=document.createElement('div');actions.className='applied-term-actions';const scope=document.createElement('span');scope.className='applied-term-scope';scope.textContent=term.scope==='document'?t('本文'):t('全局');const edit=this.button(t('调整'),'applied-term-edit',term.scope==='document'?msg`调整本文术语 ${term.source}`:msg`在设置中调整全局术语 ${term.source}`);if(term.scope==='document'){edit.addEventListener('click',()=>this.openDocumentMemory(term.source))}else this.bindSettingsButton(edit,'glossary');actions.append(scope,edit);row.append(pair,actions);list.append(row)}
-    details.append(list);return details;
+  private appliedGlossaryTerms(result: TranslateResult): HTMLDetailsElement | undefined {
+    return buildAppliedGlossaryTermsPanel({
+      result,
+      createButton: (text, className, title) => this.button(text, className, title),
+      onOpenDocumentTerm: (source) => this.openDocumentMemory(source),
+      bindSettingsButton: (button, focus) => this.bindSettingsButton(button, focus),
+    });
   }
 
-  private glossaryTermsNeedingReview(result:TranslateResult):HTMLDetailsElement|undefined {
-    const terms=result.glossaryTermsNeedingReview;if(!terms?.length)return undefined;
-    const details=document.createElement('details');details.className='glossary-review';
-    const summary=document.createElement('summary');summary.ariaLabel=msg`查看 ${terms.length} 个待核对术语`;
-    const count=document.createElement('span');count.className='glossary-review-count';count.textContent=msg`术语待核对 ${terms.length}`;
-    const documentCount=terms.filter(term=>term.scope==='document').length;const globalCount=terms.length-documentCount;
-    const scopes=document.createElement('span');scopes.className='applied-term-scope-summary';scopes.textContent=[documentCount?msg`本文 ${documentCount}`:'',globalCount?msg`全局 ${globalCount}`:''].filter(Boolean).join(' · ');
-    summary.append(count,scopes);details.append(summary);
-    const intro=document.createElement('div');intro.className='glossary-review-intro';intro.textContent=t('原文出现了固定术语，但当前译文中未找到对应目标译法；同义表达也可能触发，请按需核对。');details.append(intro);
-    const list=document.createElement('div');list.className='applied-term-list';
-    for(const term of terms){const row=document.createElement('div');row.className='applied-term-row glossary-review-row';const pair=document.createElement('div');pair.className='applied-term-pair';pair.title=`${term.source} → ${term.target}`;const source=document.createElement('span');source.className='applied-term-source';source.textContent=term.source;const arrow=document.createElement('span');arrow.className='applied-term-arrow';arrow.textContent='→';const target=document.createElement('span');target.className='applied-term-target';target.textContent=term.target;pair.append(source,arrow,target);const actions=document.createElement('div');actions.className='applied-term-actions';const scope=document.createElement('span');scope.className='applied-term-scope';scope.textContent=term.scope==='document'?t('本文'):t('全局');actions.append(scope);if(this.actions.onSaveTranslationEdit&&result.requestId===this.latestRequestId){const correct=this.button(t('修正'),'applied-term-edit',msg`本地修正术语 ${term.source}`);correct.addEventListener('click',()=>this.openTranslationCorrection(result,correct,term));actions.append(correct)}const manage=this.button(t('管理'),'applied-term-edit',term.scope==='document'?msg`管理本文术语 ${term.source}`:msg`在设置中管理全局术语 ${term.source}`);if(term.scope==='document')manage.addEventListener('click',()=>this.openDocumentMemory(term.source));else this.bindSettingsButton(manage,'glossary');actions.append(manage);row.append(pair,actions);list.append(row)}
-    details.append(list);return details;
+  private glossaryTermsNeedingReview(result: TranslateResult): HTMLDetailsElement | undefined {
+    return buildGlossaryTermsReviewPanel({
+      result,
+      canCorrect: Boolean(
+        this.actions.onSaveTranslationEdit && result.requestId === this.latestRequestId,
+      ),
+      createButton: (text, className, title) => this.button(text, className, title),
+      onCorrectTerm: (trigger, term) => this.openTranslationCorrection(result, trigger, term),
+      onOpenDocumentTerm: (source) => this.openDocumentMemory(source),
+      bindSettingsButton: (button, focus) => this.bindSettingsButton(button, focus),
+    });
   }
 
   private renderResult(result:TranslateResult,announceCompletion=false):void {
     this.rememberVisibleResultReadingPosition();this.finishActiveProgressFeedback();const renderRevision=++this.resultRenderRevision;result=normalizeResultForPresentation(result,this.normalizeFormulaPresentation);this.currentResult=result;this.rememberResultViewMode(result,this.alignedView);const lexicalView=this.shouldRenderLexicalLookup(result);if(announceCompletion){this.resultFeedback.textContent='';window.requestAnimationFrame(()=>{if(this.isShowingCard()&&this.currentResult?.requestId===result.requestId)this.resultFeedback.textContent=lexicalView?t('查词完成，语境释义已显示'):t('翻译完成，译文已显示')})}const surface=this.surface(lexicalView?t('简明释义'):t('翻译结果'),{showWebRegionAction:false});surface.dataset.state='complete';surface.classList.add('result-surface');const scroll=document.createElement('div');scroll.className='result-scroll';scroll.tabIndex=0;scroll.setAttribute('role','region');scroll.ariaLabel=lexicalView?t('短词和短语释义'):t('译文内容');scroll.setAttribute('aria-keyshortcuts','Home End PageUp PageDown');scroll.dataset.readingKey=this.resultReadingPositionKey(result);scroll.addEventListener('scroll',()=>{if(!scroll.isConnected||this.root.querySelector('.result-scroll')!==scroll)return;this.rememberResultReadingPosition(scroll.dataset.readingKey!,scroll);this.updateResultReadingControls(scroll)},{passive:true});scroll.addEventListener('keydown',event=>{if(event.target!==scroll||event.altKey||event.ctrlKey||event.metaKey||event.shiftKey||!['Home','End'].includes(event.key))return;event.preventDefault();this.scrollResultToEdge(event.key==='Home'?'top':'bottom')});const tools=surface.querySelector<HTMLElement>('.header-tools');
     const versions=this.versionsFor(result);const versionIndex=versions.findIndex(version=>version.requestId===result.requestId);const comparisonDirection: 'older'|'newer'=versionIndex<versions.length-1?'older':'newer';const comparisonVersion=versions.length>1&&versionIndex>=0?versions[comparisonDirection==='older'?versionIndex+1:versionIndex-1]:undefined;const versionChange=comparisonVersion?summarizeTranslationVersionChange(result,comparisonVersion):undefined;const changedVersionSegments=new Set(versionChange?.changedSegmentIds??[]);const versionContextElement=versionChange?this.versionContext(result,versionChange,comparisonDirection):undefined;if(tools&&versions.length>1&&versionIndex>=0){const navigation=document.createElement('div');navigation.className='navigation-group version-navigation';navigation.setAttribute('role','group');navigation.ariaLabel=t('译文版本导航');const older=this.button('‹','icon',t('查看上一版译文'));older.dataset.piFocusKey='older-version';older.disabled=versionIndex>=versions.length-1;older.addEventListener('click',()=>this.navigateVersion(result,1));const counter=document.createElement('span');counter.className='counter version-counter';counter.textContent=`v${versionIndex+1}/${versions.length}`;counter.setAttribute('role','status');counter.ariaLabel=msg`第 ${versionIndex+1} 版，共 ${versions.length} 版`;const newer=this.button('›','icon',t('查看下一版译文'));newer.dataset.piFocusKey='newer-version';newer.disabled=versionIndex<=0;newer.addEventListener('click',()=>this.navigateVersion(result,-1));navigation.append(older,counter,newer);tools.prepend(navigation);tools.classList.add('has-version-navigation')}
     if(tools){
+      const quickLang=document.createElement('select');
+      quickLang.className='header-language-select';
+      quickLang.ariaLabel=t('快速切换目标语言');
+      quickLang.title=t('快速切换目标语言并重新翻译');
+      const currentTarget=result.targetLanguage??this.preferences.targetLanguage;
+      for(const {value,shortLabel} of SUPPORTED_TARGET_LANGUAGES){
+        const option=document.createElement('option');
+        option.value=value;
+        option.textContent=t(shortLabel);
+        option.selected=value===currentTarget;
+        quickLang.append(option);
+      }
+      quickLang.addEventListener('pointerdown',event=>event.stopPropagation());
+      quickLang.addEventListener('mousedown',event=>event.stopPropagation());
+      quickLang.addEventListener('change',()=>{
+        this.preferences={...this.preferences,targetLanguage:quickLang.value};
+        this.actions.onPreferencesChange({targetLanguage:quickLang.value,style:this.preferences.style});
+        this.actions.onRetry({kind:'result',result,intent:'language-change'});
+      });
+      tools.prepend(quickLang);
       const navigation=document.createElement('nav');
       for(const group of tools.querySelectorAll<HTMLElement>('.navigation-group')){
         const label=document.createElement('span');label.className='navigation-label';label.textContent=t('版本');group.prepend(label);navigation.append(group);
@@ -1581,9 +1573,12 @@ export class TranslationOverlay {
     const topLine=document.createElement('div');topLine.className='result-topline';const meta=document.createElement('div');meta.className='meta';if(result.sourceKind==='image-region'||result.sourceKind==='pdf-region-text'){const sourceKind=document.createElement('span');sourceKind.className='source-badge';sourceKind.textContent=result.sourceKind==='image-region'?t('图像识别'):t('文字提取');meta.append(sourceKind)}if(result.sourceHost){const host=document.createElement('span');host.className='source-host';host.textContent=result.sourceHost;host.title=result.sourceHost;meta.append(host)}if(result.sourceLocation&&this.actions.onNavigateToPdfRegion){const location=this.button(msg`第 ${result.sourceLocation.pageNumber} 页`,'source-location',t('返回 PDF 原选区'));location.addEventListener('click',()=>this.actions.onNavigateToPdfRegion?.(result.sourceLocation!));meta.append(location)}if(result.completedAt){const time=document.createElement('span');time.className='meta-dot';time.textContent=formatTranslationClockTime(result.completedAt);meta.append(time)}const duration=(result.cached||result.offlineFallback)?undefined:formatTranslationDuration(result.latencyMs);if(duration){const latency=document.createElement('span');latency.className='meta-dot';latency.textContent=duration;meta.append(latency)}if(result.offlineEngine||result.offlineFallback){const offline=document.createElement('span');offline.className='cache-badge';offline.textContent=lookupSourceLabel(result);meta.append(offline)}if(result.cached){const cache=document.createElement('span');cache.className='cache-badge';cache.textContent=t('会话缓存');meta.append(cache)}if(result.contextUsed){const context=document.createElement('span');context.className='cache-badge';context.textContent=t('含上下文');meta.append(context)}if((result.chunkCount??1)>1){const chunks=document.createElement('span');chunks.className='meta-dot';chunks.textContent=msg`${result.chunkCount} 段`;meta.append(chunks)}if(meta.childElementCount)topLine.append(meta);
     const viewControls=document.createElement('div');viewControls.className='result-view-controls';
     if(result.lexicalLookup){
+      surface.classList.add('is-lexical-card');
       topLine.classList.add('has-lookup-view');
       const switcher=document.createElement('div');switcher.className='lookup-view-switch';
       switcher.setAttribute('role','group');switcher.setAttribute('aria-label',t('释义与译文'));
+      switcher.addEventListener('pointerdown',event=>event.stopPropagation());
+      switcher.addEventListener('mousedown',event=>event.stopPropagation());
       for(const [text,showLookup] of [[t('释义'),true],[t('译文'),false]] as const){
         const selected=lexicalView===showLookup;
         const button=this.button(text,`view-button lexical-view${selected?' active':''}`,msg`查看${text}`);
@@ -1592,7 +1587,13 @@ export class TranslationOverlay {
         button.addEventListener('click',()=>{if(selected)return;this.setLexicalView(result,showLookup);this.renderResult(result)});
         switcher.append(button);
       }
-      viewControls.append(switcher);
+      const titleWrap=surface.querySelector<HTMLElement>('.header .title-wrap');
+      if(titleWrap){
+        titleWrap.querySelector<HTMLElement>('.title')?.classList.add('sr-only');
+        titleWrap.prepend(switcher);
+      }else{
+        viewControls.append(switcher);
+      }
     }
     if(!lexicalView&&!result.lexicalLookup&&result.alignedSegments?.length){const switcher=document.createElement('div');switcher.className='view-switch';switcher.setAttribute('role','group');switcher.setAttribute('aria-label',t('译文显示方式'));const full=this.button(t('全文'),`view-button${this.alignedView?'':' active'}`,t('显示完整译文'));full.dataset.piFocusKey='full-view';const aligned=this.button(t('逐句'),`view-button${this.alignedView?' active':''}`,t('显示逐句对照'));aligned.dataset.piFocusKey='aligned-view';full.setAttribute('aria-pressed',String(!this.alignedView));aligned.setAttribute('aria-pressed',String(this.alignedView));full.addEventListener('click',()=>{this.alignedView=false;this.rememberResultViewMode(result,false);this.renderResult(result)});aligned.addEventListener('click',()=>{this.alignedView=true;this.rememberResultViewMode(result,true);this.renderResult(result)});switcher.append(full,aligned);viewControls.append(switcher)}if(this.resultContainsLatex(result)){const rendered=this.shouldRenderLatex(result);const formulaView=this.button(rendered?t('源码'):t('公式'),`view-button formula-view${rendered?' active':''}`,rendered?t('显示可编辑的 LaTeX 源码'):t('渲染译文中的 LaTeX 公式'));formulaView.dataset.piFocusKey='formula-view';formulaView.setAttribute('aria-pressed',String(rendered));formulaView.addEventListener('click',()=>{this.latexViewOverrides.set(result.requestId,!rendered);this.renderResultPreservingScroll(result)});viewControls.append(formulaView)}if(viewControls.childElementCount)topLine.append(viewControls);if(topLine.childElementCount)scroll.append(topLine);
     // Exact lookups already name the term and its source. Keep the
@@ -1658,6 +1659,21 @@ export class TranslationOverlay {
       scroll.append(notice);
     }
     if(result.warnings.length){const warning=document.createElement('div');warning.className='warning';warning.textContent=t('部分 LaTeX 使用了保守保护策略，请复制后检查。');scroll.append(warning)}
+    if (
+      !lexicalView &&
+      result.requestId === this.latestRequestId &&
+      this.actions.onAdjustTranslation &&
+      (result.sourceHost === 'www.overleaf.com' ||
+        (result.targetLanguage === 'en' && this.resultContainsLatex(result)))
+    ) {
+      scroll.append(
+        buildOverleafWritingBar({
+          result,
+          createButton: (text, className, title) => this.button(text, className, title),
+          onAdjust: (adjustment) => this.actions.onAdjustTranslation?.(result, adjustment),
+        }),
+      );
+    }
     const footer=document.createElement('div');footer.className='footer result-footer';const copiedSource=Boolean(result.lexicalLookup&&result.originalText.trim()===result.translatedText.trim());const copy=this.button(copiedSource?t('复制原文'):t('复制译文'),'action copy-action',copiedSource?t('复制原文'):t('复制译文（保留标准 LaTeX）'));copy.dataset.piFocusTarget='true';copy.addEventListener('click',()=>this.copyWithFeedback(copy,normalizeLatexForClipboard(result.translatedText),t('已复制'),copiedSource?t('已复制'):t('译文已复制到剪贴板')));footer.append(copy);if(this.correctionUndo?.correctedRequestId===result.requestId&&this.actions.onUndoTranslationEdit){const notice=document.createElement('span');notice.className='correction-undo';notice.setAttribute('role','status');const message=document.createElement('span');message.className='correction-undo-message';message.textContent=t('已修正 ·');const undo=this.button(t('撤销'),'',t('撤销上次译文修正'));undo.addEventListener('click',()=>this.undoTranslationCorrection(result,notice));notice.append(message,undo);footer.append(notice)}if(this.actions.onToggleSourceMark){const markable=Boolean(this.actions.canMarkSource?.(result));const marked=Boolean(this.actions.isSourceMarked?.(result));const mark=this.button(marked?t('已标记'):t('标记'),'mark-action');mark.dataset.piIcon='glyph';mark.dataset.piFocusKey='source-mark';mark.prepend(this.markerIcon());mark.classList.toggle('active',marked);mark.classList.toggle('needs-anchor',!markable&&!marked);mark.setAttribute('aria-pressed',String(marked));mark.title=marked?t('取消原文标记'):markable?t('标记原文，悬停查看译文'):t('保持或重新选中对应原文，然后点击标记');mark.ariaLabel=mark.title;mark.addEventListener('pointerdown',event=>event.preventDefault());mark.addEventListener('click',()=>this.toggleSourceMark(result));footer.append(mark)}const readingNavigation=document.createElement('div');readingNavigation.className='result-reading-nav';readingNavigation.hidden=true;readingNavigation.setAttribute('role','group');readingNavigation.ariaLabel=t('长译文阅读导航');const readingProgress=document.createElement('span');readingProgress.className='reading-progress';readingProgress.textContent=t('顶部');const readingTop=this.button('↑','reading-jump reading-top',t('回到译文顶部（Home）'));readingTop.setAttribute('aria-keyshortcuts','Home');readingTop.addEventListener('click',()=>this.scrollResultToEdge('top'));const readingBottom=this.button('↓','reading-jump reading-bottom',t('前往译文底部（End）'));readingBottom.setAttribute('aria-keyshortcuts','End');readingBottom.addEventListener('click',()=>this.scrollResultToEdge('bottom'));readingNavigation.append(readingProgress,readingTop,readingBottom);const navigation=surface.querySelector<HTMLElement>(':scope > .result-navigation');footer.append(readingNavigation,this.moreMenu(result,viewControls,meta));const undoNotice=footer.querySelector('.correction-undo');if(undoNotice)footer.append(undoNotice);if(navigation)footer.append(navigation);if(!meta.childElementCount)meta.remove();if(!viewControls.childElementCount)viewControls.remove();if(!topLine.childElementCount)topLine.remove();if(versionContextElement)surface.append(versionContextElement);surface.append(scroll,footer);this.showSurface(surface);this.restoreResultReadingPosition(result);this.updateResultReadingControls(scroll);requestAnimationFrame(()=>this.updateResultReadingControls(scroll));
   }
 
@@ -1672,7 +1688,7 @@ export class TranslationOverlay {
     assistance.append(this.menuButton(t('解释本段'),()=>{const input=resultPassageInput(result);openPassageExplanation(input,{host:this.root,isCurrent:()=>this.currentResult===result&&JSON.stringify(resultPassageInput(result))===JSON.stringify(input)})}));
     const versions=this.versionsFor(result);const versionIndex=versions.findIndex(version=>version.requestId===result.requestId);
     const regionActions:HTMLButtonElement[]=[];
-    if(result.requestId===this.latestRequestId){if(this.actions.onAdjustTranslation){if(result.sourceHost==='www.overleaf.com'||this.resultContainsLatex(result))menu.append(this.menuButton(t('英文润色（保留 LaTeX）'),()=>this.actions.onAdjustTranslation?.(result,{kind:'academic-polish',label:t('学术润色'),instruction:ACADEMIC_ENGLISH_LATEX_POLISH_INSTRUCTION,scope:'current',targetLanguage:'en',style:'academic',contentMode:'latex',omitPreviousTranslation:result.targetLanguage!=='en'})));menu.append(this.menuButton(t('让模型调整…'),()=>this.openModelAdjustment(result)))}if(this.actions.canAdjustWebRegion?.(result)&&this.actions.onAdjustWebRegion&&this.actions.onReselectWebRegion){regionActions.push(this.menuButton(t('调整区域'),()=>this.actions.onAdjustWebRegion?.(result)),this.menuButton(t('重新框选'),()=>this.actions.onReselectWebRegion?.(result)))}const repeatLabel=result.sourceKind==='image-region'?t('重新识别此区域'):t('重新翻译');menu.append(this.menuButton(repeatLabel,()=>this.actions.onRetry({kind:'result',result,intent:'repeat'})));if(result.sourceLocation&&this.actions.onAdjustPdfRegion)regionActions.push(this.menuButton(t('调整原选区'),()=>this.beginPdfRegionAdjustment()))}else if(versionIndex>0&&this.actions.onSaveTranslationEdit){if(!menu.contains(editing))menu.prepend(editing);editing.append(this.menuButton(t('采用当前版本'),()=>this.adoptTranslationVersion(result)))}
+    if(result.requestId===this.latestRequestId){if(this.actions.onAdjustTranslation){if(result.sourceHost==='www.overleaf.com'||this.resultContainsLatex(result)){for(const preset of OVERLEAF_WRITING_ACTIONS){menu.append(this.menuButton(t(preset.menuLabel),()=>this.actions.onAdjustTranslation?.(result,{kind:'academic-polish',label:t(preset.revisionLabel),instruction:preset.instruction,scope:'current',targetLanguage:'en',style:'academic',contentMode:'latex',omitPreviousTranslation:result.targetLanguage!=='en'})))}}menu.append(this.menuButton(t('让模型调整…'),()=>this.openModelAdjustment(result)))}if(this.actions.canAdjustWebRegion?.(result)&&this.actions.onAdjustWebRegion&&this.actions.onReselectWebRegion){regionActions.push(this.menuButton(t('调整区域'),()=>this.actions.onAdjustWebRegion?.(result)),this.menuButton(t('重新框选'),()=>this.actions.onReselectWebRegion?.(result)))}const repeatLabel=result.sourceKind==='image-region'?t('重新识别此区域'):t('重新翻译');menu.append(this.menuButton(repeatLabel,()=>this.actions.onRetry({kind:'result',result,intent:'repeat'})));if(result.sourceLocation&&this.actions.onAdjustPdfRegion)regionActions.push(this.menuButton(t('调整原选区'),()=>this.beginPdfRegionAdjustment()))}else if(versionIndex>0&&this.actions.onSaveTranslationEdit){if(!menu.contains(editing))menu.prepend(editing);editing.append(this.menuButton(t('采用当前版本'),()=>this.adoptTranslationVersion(result)))}
     assistance.append(...[...menu.children].filter(child=>child instanceof HTMLButtonElement));
     const notes=group(t('标记与摘录'));
     if (this.actions.paragraphInspection) {
@@ -1719,7 +1735,7 @@ export class TranslationOverlay {
     if(this.actions.onOpenBrowserSidebar){if(this.sidebarActive||this.preferences.sidebarMode==='floating'){const browserSidebar=this.menuButton(t('在浏览器侧栏中显示'),()=>this.openBrowserSidebarFromControl(result,browserSidebar));menu.append(browserSidebar)}else{menu.append(this.menuButton(t('在页面侧栏中显示'),()=>this.openSidebar()))}}
     if(this.sidebarActive&&this.actions.onPauseSite)menu.append(this.menuButton(t('暂停本网站连续翻译'),()=>void this.actions.onPauseSite?.().then(()=>this.closeSurface()).catch(()=>{this.resultFeedback.textContent=t('暂停失败，请在扩展面板重试')})));const settings=this.menuButton(t('设置'),()=>{details.open=false});this.bindSettingsButton(settings);menu.append(settings);tools.append(...[...menu.children].filter(child=>child instanceof HTMLButtonElement));
     menu.append(actionGuideButton(this.root,[{label:t('复制译文'),selector:'.copy-action'},{label:t('标记'),selector:'.mark-action'},{label:t('修正'),selector:'.correction-action'},{label:t('术语'),selector:'.document-action'}]));
-    const info=document.createElement('div');info.className='menu-result-info';info.append(...meta.querySelectorAll('.meta-dot,.cache-badge'));if(info.childElementCount)menu.append(info);
+    const info=document.createElement('div');info.className='menu-result-info';info.append(...meta.querySelectorAll(result.lexicalLookup?'.source-host,.meta-dot,.cache-badge':'.meta-dot,.cache-badge'));if(info.childElementCount)menu.append(info);
     editing.addEventListener('click',event=>{if(event.target instanceof Element&&event.target.closest('.correction-action,.formula-view'))details.open=false});
     details.append(summary,menu);details.addEventListener('toggle',()=>{const surface=details.closest<HTMLElement>('.surface');surface?.classList.toggle('menu-open',details.open);if(details.open){this.placeMoreMenu(details,menu);requestAnimationFrame(()=>this.placeMoreMenu(details,menu))}});return details;
   }
@@ -1806,22 +1822,21 @@ export class TranslationOverlay {
     const receipt=this.correctionUndo;if(!receipt||!this.actions.onUndoTranslationEdit)return;const epoch=this.translationEpoch;const message=notice.querySelector<HTMLElement>('.correction-undo-message');notice.classList.remove('is-error');notice.setAttribute('role','status');notice.setAttribute('aria-busy','true');if(message)message.textContent=t('正在撤销…');const button=notice.querySelector<HTMLButtonElement>('button');if(button){button.textContent=t('撤销');button.disabled=true}void this.actions.onUndoTranslationEdit(result,receipt).then((response)=>{if(epoch!==this.translationEpoch||this.currentResult?.requestId!==result.requestId)return;this.correctionUndo=undefined;this.showResult(response.result,undefined,response.history,Boolean(receipt.segmentChange));if(response.termRollbackSkipped){const status=document.createElement('span');status.className='correction-undo';status.setAttribute('role','status');const statusMessage=document.createElement('span');statusMessage.className='correction-undo-message';statusMessage.textContent=t('译文已撤销；术语后来被修改，未自动覆盖');status.append(statusMessage);this.root.querySelector('.footer')?.prepend(status)}const segmentId=receipt.segmentChange?.segmentId;if(segmentId)this.restoreSegmentReadingPosition(response.result,segmentId);else queueMicrotask(()=>this.root.querySelector<HTMLElement>('details.more > summary')?.focus())}).catch((error:unknown)=>{notice.removeAttribute('aria-busy');notice.classList.add('is-error');notice.setAttribute('role','alert');if(message)message.textContent=error instanceof Error?`${error.message} ·`:t('撤销失败 ·');if(button){button.textContent=t('重试');button.disabled=false;queueMicrotask(()=>{notice.scrollIntoView({block:'nearest'});button.focus({preventScroll:true})})}})
   }
 
-  private openModelAdjustment(result:TranslateResult):void {
-    if(!this.actions.onAdjustTranslation)return;
-    const surface=this.surface(t('模型调整'));surface.querySelector('.pin-action')?.remove();const panel=document.createElement('div');panel.className='revision-panel';
-    const note=document.createElement('p');note.className='revision-note';note.textContent=t('模型调整会发送原文和当前译稿，并产生一次新的 API 请求。');panel.append(note);
-    const scopeLabel=document.createElement('label');scopeLabel.className='revision-scope';const scopeText=document.createElement('span');scopeText.textContent=t('作用范围');const scope=document.createElement('select');scope.ariaLabel=t('译文调整作用范围');for(const [value,label] of [['current',t('仅本次')],['document',t('用于本文')]] as const){const option=document.createElement('option');option.value=value;option.textContent=label;scope.append(option)}scopeLabel.append(scopeText,scope);panel.append(scopeLabel);const selectedScope=()=>scope.value as TranslationRevisionScope;
-    const divider=document.createElement('div');divider.className='revision-divider';divider.textContent=t('选择调整方式');panel.append(divider);
-    const choices=document.createElement('div');choices.className='revision-choices';const run=(adjustment:Omit<TranslationAdjustmentRequest,'scope'>)=>{this.actions.onAdjustTranslation?.(result,{...adjustment,scope:selectedScope()})};
-    const faithful=this.button(t('更忠实原文'),'revision-choice');faithful.addEventListener('click',()=>run({kind:'faithful',label:t('更忠实'),instruction:'Keep the translation especially faithful to the source meaning, logical relations, qualifiers, and technical detail. Avoid paraphrasing or adding information.'}));
-    const natural=this.button(t('更自然简洁'),'revision-choice');natural.addEventListener('click',()=>run({kind:'natural',label:t('更自然'),instruction:'Use natural, concise target-language phrasing while preserving every technical claim and qualification in the source.'}));
-    const terminology=this.button(t('修正术语与公式'),'revision-choice');terminology.addEventListener('click',()=>run({kind:'terminology-formula',label:t('术语与公式'),instruction:'Prioritize consistent academic terminology and exact preservation of every protected formula, symbol, variable, equation number, and LaTeX structure.'}));
-    const academicPolish=this.button(t('英文润色（保留 LaTeX）'),'revision-choice');academicPolish.addEventListener('click',()=>run({kind:'academic-polish',label:t('学术润色'),instruction:ACADEMIC_ENGLISH_LATEX_POLISH_INSTRUCTION,targetLanguage:'en',style:'academic',contentMode:'latex',omitPreviousTranslation:result.targetLanguage!=='en'}));
-    const customToggle=this.button(t('自定义调整要求…'),'revision-choice');choices.append(faithful,natural,terminology,academicPolish,customToggle);panel.append(choices);
-    const custom=document.createElement('div');custom.className='revision-custom';custom.hidden=true;const customInput=document.createElement('textarea');customInput.maxLength=500;customInput.placeholder=t('例如：将 sensing 统一译为“感知”，语气更正式');customInput.setAttribute('aria-label',t('自定义调整要求'));const customCount=document.createElement('span');customCount.textContent='0/500';const customApply=this.button(t('按要求重译'),'action primary');custom.append(customInput,customCount,customApply);panel.append(custom);
-    customToggle.addEventListener('click',()=>{custom.hidden=!custom.hidden;if(!custom.hidden)queueMicrotask(()=>customInput.focus())});customInput.addEventListener('input',()=>{customCount.textContent=`${customInput.value.length}/500`});customApply.addEventListener('click',()=>{const instruction=customInput.value.trim();if(!instruction){customInput.focus();return}run({kind:'custom',label:t('自定义调整'),instruction})});
-    const actions=document.createElement('div');actions.className='revision-actions';const restore=()=>{this.renderResult(result);queueMicrotask(()=>this.root.querySelector<HTMLElement>('details.more > summary')?.focus())};const cancel=this.button(t('返回'),'action correction-cancel');cancel.addEventListener('click',restore);actions.append(cancel);panel.append(actions);
-    surface.append(panel);this.showSurface(surface);
+  private openModelAdjustment(result: TranslateResult): void {
+    if (!this.actions.onAdjustTranslation) return;
+    const surface = this.surface(t('模型调整'));
+    surface.querySelector('.pin-action')?.remove();
+    const panel = buildModelAdjustmentPanel({
+      result,
+      createButton: (text, className, title) => this.button(text, className, title),
+      onAdjust: (adjustment) => this.actions.onAdjustTranslation?.(result, adjustment),
+      onCancel: () => {
+        this.renderResult(result);
+        queueMicrotask(() => this.root.querySelector<HTMLElement>('details.more > summary')?.focus());
+      },
+    });
+    surface.append(panel);
+    this.showSurface(surface);
   }
 
   private adoptTranslationVersion(result:TranslateResult):void {
@@ -1830,12 +1845,24 @@ export class TranslationOverlay {
     void this.actions.onSaveTranslationEdit(latest,result.translatedText,'current').then((response)=>{this.correctionUndo=response.correctionReceipt;this.showResult(response.result,undefined,response.history,false)}).catch((error:unknown)=>{this.showError({message:error instanceof Error?error.message:t('无法采用此版本'),showSettings:false,retryable:false})});
   }
 
-  private recognizedSource(result:TranslateResult,label:string):HTMLElement {
-    const recognizedText=normalizeLatexForClipboard(result.originalText);const recognized=document.createElement('details');recognized.className='recognized-source';const summary=document.createElement('summary');summary.textContent=label;const content=document.createElement('div');content.className='recognized-content';const source=document.createElement('div');source.className='recognized-text';source.textContent=recognizedText;const actions=document.createElement('div');actions.className='recognized-actions';const copy=this.button(t('复制原文'),'');const edit=this.button(t('编辑后重译'),'');actions.append(copy,edit);content.append(source,actions);recognized.append(summary,content);
-    if(result.formulaLatex?.length){const formulaSource=result.formulaLatex.map(normalizeFormulaLatexForClipboard).join('\n\n');const formulas=document.createElement('pre');formulas.className='formula-latex';formulas.textContent=formulaSource;content.insertBefore(formulas,actions);const copyFormula=this.button(t('复制公式 LaTeX'),'');copyFormula.title=t('复制标准单反斜杠 LaTeX');copyFormula.addEventListener('click',()=>this.copyWithFeedback(copyFormula,formulaSource,t('已复制 LaTeX'),t('公式 LaTeX 已复制到剪贴板')));actions.prepend(copyFormula)}
-    copy.addEventListener('click',()=>this.copyWithFeedback(copy,recognizedText,t('已复制'),t('识别原文已复制到剪贴板')));
-    edit.addEventListener('click',()=>{const editor=document.createElement('textarea');editor.className='recognized-editor';editor.value=recognizedText;editor.setAttribute('aria-label',t('编辑识别原文'));source.replaceWith(editor);actions.replaceChildren();this.root.querySelector('.pin-action')?.remove();const commit=this.button(t('用修正文本重译'),'commit');const cancel=this.button(t('取消编辑'),'correction-cancel');actions.append(commit,cancel);commit.addEventListener('click',()=>{const text=editor.value.trim();if(!text){editor.focus();return}this.actions.onTranslateText(text)});cancel.addEventListener('click',()=>{this.renderResult(result);queueMicrotask(()=>this.root.querySelector<HTMLButtonElement>('.recognized-source summary')?.focus())});queueMicrotask(()=>{editor.focus();editor.setSelectionRange(editor.value.length,editor.value.length)})});
-    return recognized;
+  private recognizedSource(result: TranslateResult, label: string): HTMLElement {
+    return buildRecognizedSourceDetails({
+      result,
+      label,
+      createButton: (text, className, title) => this.button(text, className, title),
+      onCopy: (button, text, shortLabel, liveMessage) =>
+        this.copyWithFeedback(button, text, shortLabel, liveMessage),
+      onBeginEdit: () => {
+        this.root.querySelector('.pin-action')?.remove();
+      },
+      onCommitEdit: (text) => this.actions.onTranslateText(text),
+      onCancelEdit: () => {
+        this.renderResult(result);
+        queueMicrotask(() =>
+          this.root.querySelector<HTMLButtonElement>('.recognized-source summary')?.focus(),
+        );
+      },
+    });
   }
 
   private beginPdfRegionAdjustment():void { if(this.sidebarActive)this.collapseSidebar();else{this.clear();this.setView('hidden')}this.actions.onAdjustPdfRegion?.() }
@@ -1883,11 +1910,39 @@ export class TranslationOverlay {
     if(hint&&!this.sidebarObstructionLikely())hint.remove();
   }
 
-  private showSidebarObstructionHint():void {
-    if(this.sidebarObstructionHintPresented||!this.sidebarActive||this.view!=='sidebar'||!this.sidebarObstructionLikely()||!this.actions.onOpenBrowserSidebar||!this.actions.onDismissSidebarObstructionHint)return;
-    const surface=this.root.querySelector<HTMLElement>('.surface.sidebar');if(!surface)return;const hint=document.createElement('aside');hint.className='sidebar-obstruction-hint';hint.setAttribute('role','status');hint.setAttribute('aria-label',t('页面侧栏遮挡提示'));const icon=document.createElement('span');icon.className='sidebar-obstruction-icon';icon.ariaHidden='true';icon.textContent='↔';const copy=document.createElement('div');copy.className='sidebar-obstruction-copy';const title=document.createElement('strong');title.textContent=t('网页内容可能被侧栏遮住');const detail=document.createElement('span');detail.textContent=t('浏览器侧栏不会覆盖页面，可以按需切换。');copy.append(title,detail);const actions=document.createElement('div');actions.className='sidebar-obstruction-actions';const switchButton=this.button(t('改用浏览器侧栏'),'sidebar-obstruction-switch');const keepButton=this.button(t('继续使用'),'sidebar-obstruction-keep',t('继续使用页面侧栏，本网站不再提示'));const status=document.createElement('span');status.className='sidebar-obstruction-status';status.setAttribute('role','alert');
-    switchButton.addEventListener('click',()=>{switchButton.disabled=true;keepButton.disabled=true;switchButton.textContent=t('正在切换…');void this.actions.onOpenBrowserSidebar?.(this.currentResult,{persistPreference:false}).then(()=>{this.sidebarObstructionHintDismissed=true;void this.actions.onDismissSidebarObstructionHint?.().catch(()=>undefined)}).catch(()=>{if(!switchButton.isConnected)return;switchButton.disabled=false;keepButton.disabled=false;switchButton.textContent=t('改用浏览器侧栏');status.textContent=t('暂时无法打开，请稍后重试。')})});
-    keepButton.addEventListener('click',()=>{this.sidebarObstructionHintDismissed=true;hint.remove();this.resultFeedback.textContent=t('已继续使用页面侧栏，本网站不再提示');void this.actions.onDismissSidebarObstructionHint?.().catch(()=>undefined)});actions.append(switchButton,keepButton);hint.append(icon,copy,actions,status);const anchor=surface.querySelector(':scope > .sidebar-region-action')??surface.querySelector(':scope > .header');anchor?.after(hint);this.sidebarObstructionHintPresented=true;
+  private showSidebarObstructionHint(): void {
+    if (
+      this.sidebarObstructionHintPresented ||
+      !this.sidebarActive ||
+      this.view !== 'sidebar' ||
+      !this.sidebarObstructionLikely() ||
+      !this.actions.onOpenBrowserSidebar ||
+      !this.actions.onDismissSidebarObstructionHint
+    ) {
+      return;
+    }
+    const surface = this.root.querySelector<HTMLElement>('.surface.sidebar');
+    if (!surface) return;
+    const hint = buildSidebarObstructionHint({
+      createButton: (text, className, title) => this.button(text, className, title),
+      onSwitchToBrowserSidebar: async () => {
+        await this.actions.onOpenBrowserSidebar?.(this.currentResult, {
+          persistPreference: false,
+        });
+        this.sidebarObstructionHintDismissed = true;
+        void this.actions.onDismissSidebarObstructionHint?.().catch(() => undefined);
+      },
+      onKeepPageSidebar: () => {
+        this.sidebarObstructionHintDismissed = true;
+        this.resultFeedback.textContent = t('已继续使用页面侧栏，本网站不再提示');
+        void this.actions.onDismissSidebarObstructionHint?.().catch(() => undefined);
+      },
+    });
+    const anchor =
+      surface.querySelector(':scope > .sidebar-region-action') ??
+      surface.querySelector(':scope > .header');
+    anchor?.after(hint);
+    this.sidebarObstructionHintPresented = true;
   }
 
   private syncContinuousTranslationPauseUi():void {
@@ -1994,8 +2049,27 @@ export class TranslationOverlay {
     if(feedback)feedback.textContent='';
     button.disabled=true;button.dataset.state='pending';setCopyStateLabel(button,t('正在复制'));
     void navigator.clipboard.writeText(text)
-      .then(()=>{button.disabled=false;if(restoreFocus)queueMicrotask(()=>button.focus({preventScroll:true}));this.flashButtonFeedback(button,success,1800,'success',()=>{if(feedback)feedback.textContent=''});window.requestAnimationFrame(()=>{if(feedback)feedback.textContent=announcement})})
-      .catch(()=>{button.disabled=false;if(restoreFocus)queueMicrotask(()=>button.focus({preventScroll:true}));this.flashButtonFeedback(button,t('复制失败'),3200,'error',()=>{if(feedback)feedback.textContent=''});window.requestAnimationFrame(()=>{if(feedback)feedback.textContent=t('复制失败，请检查剪贴板权限')})});
+      .then(()=>{button.disabled=false;if(restoreFocus)queueMicrotask(()=>button.focus({preventScroll:true}));this.flashButtonFeedback(button,success,1800,'success',()=>{if(feedback)feedback.textContent=''});this.showToast(success,'success');window.requestAnimationFrame(()=>{if(feedback)feedback.textContent=announcement})})
+      .catch(()=>{button.disabled=false;if(restoreFocus)queueMicrotask(()=>button.focus({preventScroll:true}));this.flashButtonFeedback(button,t('复制失败'),3200,'error',()=>{if(feedback)feedback.textContent=''});this.showToast(t('复制失败，请检查剪贴板权限'),'error');window.requestAnimationFrame(()=>{if(feedback)feedback.textContent=t('复制失败，请检查剪贴板权限')})});
+  }
+
+  private showToast(message:string,tone:'success'|'error'='success',duration=1800):void {
+    if(this.toastTimer)clearTimeout(this.toastTimer);
+    this.toastTimer=undefined;
+    this.toastElement?.remove();
+    const toast=document.createElement('div');
+    toast.className='pi-toast';
+    toast.dataset.tone=tone;
+    toast.textContent=message;
+    this.toastElement=toast;
+    this.root.append(toast);
+    this.toastTimer=setTimeout(()=>{
+      if(this.toastElement===toast){
+        toast.remove();
+        this.toastElement=undefined;
+      }
+      this.toastTimer=undefined;
+    },duration);
   }
 
   private flashButtonFeedback(button:HTMLButtonElement,message:string,duration=1600,state?:'success'|'error',onReset?:()=>void):void {
@@ -2062,6 +2136,26 @@ export class TranslationOverlay {
   }
 
   private place(element:HTMLElement,rect:ViewportRect):Position {
+    if (this.webTriggerAnchor && element.classList.contains('trigger-shell')) {
+      // Page CSS zoom and transformed ancestors can change the scale and
+      // origin for fixed positioning. Hit-test in viewport coordinates.
+      element.style.visibility = 'hidden';
+      try {
+        this.applyPosition(element, {left:0, top:0});
+        const origin = element.getBoundingClientRect();
+        if (!origin.width || !origin.height) return {left:0, top:0};
+        // The dismiss button protrudes above and to the right only.
+        const bounds = this.viewportBounds(12);
+        bounds.left = this.viewportInsets.left + 4;
+        const next = webTriggerPlacement(this.webTriggerAnchor, origin.width, origin.height, bounds);
+        return this.applyPosition(element, {
+          left: (next.left - origin.left) * element.offsetWidth / origin.width,
+          top: (next.top - origin.top) * element.offsetHeight / origin.height,
+        });
+      } finally {
+        element.style.visibility = '';
+      }
+    }
     const next=computeOverlayPlacement(rect,element.offsetWidth,element.offsetHeight,this.viewportBounds(12));
     return this.applyPosition(element,next);
   }
@@ -2151,7 +2245,7 @@ export class TranslationOverlay {
   }
   private button(text:string,className:string,title?:string):HTMLButtonElement{const button=document.createElement('button');button.type='button';button.className=className;button.textContent=text;if(className.split(' ').some(name=>name==='icon'||name==='reading-jump')){const icons:Record<string,string>={'\u2039':'previous','\u203a':'next','\u2190':'arrow-left','\u2191':'arrow-up','\u2193':'arrow-down','\u00d7':'clear'};if(icons[text])button.dataset.piIcon=icons[text]}if(title){button.title=title;button.ariaLabel=title}if(className.split(' ').includes('copy-action')||(className==='mini'&&text===t('复制'))||title===t('复制这条标记')){button.dataset.piIcon='copy';button.title=title??text;button.ariaLabel=title??text}return button}
   private logo(className:string):HTMLImageElement{const image=document.createElement('img');image.className=className;image.src=this.logoUrl;image.alt='';return image}
-  private clear():void{this.correctionTermsController?.abort();this.correctionTermsController=undefined;this.documentGlossaryController?.abort();this.documentGlossaryController=undefined;this.documentGlossary=undefined;this.surfaceResizeObserver?.disconnect();this.surfaceResizeObserver=undefined;if(this.reflowFrame!==undefined)cancelAnimationFrame(this.reflowFrame);this.reflowFrame=undefined;if(this.triggerNoticeTimer)clearTimeout(this.triggerNoticeTimer);this.triggerNoticeTimer=undefined;if(this.sidebarObstructionHintTimer)clearTimeout(this.sidebarObstructionHintTimer);this.sidebarObstructionHintTimer=undefined;for(const child of [...this.root.children])if(!(child instanceof HTMLStyleElement)&&child!==this.resultFeedback&&child!==this.readingReturn&&!child.hasAttribute('data-pi-reading-hint')&&!child.matches('dialog.pi-note-summary[open]'))child.remove()}
+  private clear():void{this.correctionTermsController?.abort();this.correctionTermsController=undefined;this.documentGlossaryController?.abort();this.documentGlossaryController=undefined;this.documentGlossary=undefined;this.surfaceResizeObserver?.disconnect();this.surfaceResizeObserver=undefined;if(this.reflowFrame!==undefined)cancelAnimationFrame(this.reflowFrame);this.reflowFrame=undefined;if(this.triggerNoticeTimer)clearTimeout(this.triggerNoticeTimer);this.triggerNoticeTimer=undefined;if(this.sidebarObstructionHintTimer)clearTimeout(this.sidebarObstructionHintTimer);this.sidebarObstructionHintTimer=undefined;for(const child of [...this.root.children])if(!(child instanceof HTMLStyleElement)&&child!==this.resultFeedback&&child!==this.readingReturn&&child!==this.toastElement&&!child.hasAttribute('data-pi-reading-hint')&&!child.matches('dialog.pi-note-summary[open]'))child.remove()}
   private publishSidebarLayout():void{this.actions.onSidebarLayoutChange(this.view==='sidebar',this.preferences.sidebarSide,this.sidebarWidth)}
   private setView(view:OverlayView):void{this.view=view;this.host.dataset.piView=view;this.publishSidebarLayout()}
   private static isEditableKeyTarget(node:EventTarget|null|undefined):boolean {

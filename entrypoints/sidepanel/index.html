@@ -4,6 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title data-i18n-parts="[[0,&quot;Pi Translator - 翻译侧栏&quot;]]">Pi Translator - 翻译侧栏</title>
+    <link rel="icon" type="image/png" href="/brand/pi_logo.png">
     <link rel="stylesheet" href="./style.css">
     <link rel="stylesheet" href="../../ui/product-theme.css">
     <link rel="stylesheet" href="./design.css">
@@ -26,7 +27,19 @@
             <div class="panel-menu">
               <div class="panel-menu-group"><span data-i18n-parts="[[0,&quot;译文&quot;]]">译文</span><button data-i18n-parts="[[0,&quot;修正译文&quot;]]" id="correct" class="correction-action" type="button" hidden>修正译文</button><button data-i18n-parts="[[0,&quot;源码&quot;]]" id="formula-view" type="button" hidden>源码</button></div>
               <div id="panel-assistance-actions" class="panel-menu-group"><span data-i18n-parts='[[0,"AI 辅助"]]'>AI 辅助</span></div>
-              <div class="panel-menu-group"><span data-i18n-parts="[[0,&quot;阅读与工具&quot;]]">阅读与工具</span><button data-i18n-title="在当前网页拖动框选文字、公式、图表或图像" id="start-web-region" class="web-region-action" type="button" title="在当前网页拖动框选文字、公式、图表或图像" hidden><span class="web-region-icon" aria-hidden="true"></span><span data-i18n-parts="[[0,&quot;框选网页&quot;]]" id="start-web-region-label" data-i18n-data-short-label="框选" data-short-label="框选">框选网页</span></button><button data-i18n-parts="[[0,&quot;用 Pi 打开&quot;]]" id="open-pi-reader" type="button" hidden>用 Pi 打开</button><button data-i18n-parts="[[0,&quot;设置&quot;]]" id="open-settings" class="text-action" type="button">设置</button></div>
+              <div class="panel-menu-group"><span data-i18n-parts="[[0,&quot;阅读与工具&quot;]]">阅读与工具</span><button data-i18n-title="在当前网页拖动框选文字、公式、图表或图像" id="start-web-region" class="web-region-action" type="button" title="在当前网页拖动框选文字、公式、图表或图像" hidden><span class="web-region-icon" aria-hidden="true"></span><span data-i18n-parts="[[0,&quot;框选网页&quot;]]" id="start-web-region-label" data-i18n-data-short-label="框选" data-short-label="框选">框选网页</span></button><button data-i18n-parts="[[0,&quot;用 Pi 打开&quot;]]" id="open-pi-reader" type="button" hidden>用 Pi 打开</button>
+              <div class="panel-menu-palette-row" role="group" aria-label="阅读色板" data-i18n-aria-label="阅读色板">
+                <span data-i18n-parts='[[0,"色板"]]'>色板</span>
+                <div class="panel-palette-swatches">
+                  <button type="button" class="panel-palette-dot" data-palette-choice="neutral" aria-label="默认中性" title="默认中性" data-i18n-aria-label="默认中性" data-i18n-title="默认中性"></button>
+                  <button type="button" class="panel-palette-dot" data-palette-choice="paper" aria-label="暖纸护眼" title="暖纸护眼" data-i18n-aria-label="暖纸护眼" data-i18n-title="暖纸护眼"></button>
+                  <button type="button" class="panel-palette-dot" data-palette-choice="sage" aria-label="鼠尾草绿" title="鼠尾草绿" data-i18n-aria-label="鼠尾草绿" data-i18n-title="鼠尾草绿"></button>
+                  <button type="button" class="panel-palette-dot" data-palette-choice="blue" aria-label="清澈靛蓝" title="清澈靛蓝" data-i18n-aria-label="清澈靛蓝" data-i18n-title="清澈靛蓝"></button>
+                  <button type="button" class="panel-palette-dot" data-palette-choice="graphite" aria-label="石墨冷灰" title="石墨冷灰" data-i18n-aria-label="石墨冷灰" data-i18n-title="石墨冷灰"></button>
+                  <button type="button" class="panel-palette-dot" data-palette-choice="violet" aria-label="淡雅暮紫" title="淡雅暮紫" data-i18n-aria-label="淡雅暮紫" data-i18n-title="淡雅暮紫"></button>
+                </div>
+              </div>
+              <button data-i18n-parts="[[0,&quot;设置&quot;]]" id="open-settings" class="text-action" type="button">设置</button></div>
             </div>
           </details>
         </div>
@@ -80,7 +93,9 @@
                 <span data-i18n-parts="[[0,&quot;译文样式&quot;]]">译文样式</span>
                 <select id="bilingual-page-style" aria-label="双语译文样式" data-i18n-aria-label="双语译文样式">
                   <option value="standard" data-i18n-parts="[[0,&quot;标准线条&quot;]]">标准线条</option>
-                  <option value="quote" data-i18n-parts="[[0,&quot;柔和底色&quot;]]">柔和底色</option>
+                  <option value="quote" data-i18n-parts="[[0,&quot;柔和卡片&quot;]]">柔和卡片</option>
+                  <option value="accent" data-i18n-parts="[[0,&quot;强调彩线&quot;]]">强调彩线</option>
+                  <option value="underline" data-i18n-parts="[[0,&quot;虚线下划&quot;]]">虚线下划</option>
                   <option value="blur" data-i18n-parts="[[0,&quot;悬停显形&quot;]]">悬停显形</option>
                 </select>
               </label>
@@ -121,7 +136,7 @@
       </section>
 
       <section id="empty-state" class="empty-state" data-context="loading" aria-busy="true" aria-labelledby="empty-title">
-        <div class="empty-mark">π</div>
+        <div class="empty-mark"><img src="/brand/pi_logo.png" alt=""></div>
         <h1 data-i18n-parts="[[0,&quot;正在检查当前页面…&quot;]]" id="empty-title">正在检查当前页面…</h1>
         <p data-i18n-parts="[[0,&quot;确认当前标签页可以使用哪种翻译方式。&quot;]]" id="empty-description">确认当前标签页可以使用哪种翻译方式。</p>
         <button data-i18n-parts="[[0,&quot;打开 Pi PDF 阅读器&quot;]]" id="empty-action" class="empty-action" type="button" hidden>打开 Pi PDF 阅读器</button>

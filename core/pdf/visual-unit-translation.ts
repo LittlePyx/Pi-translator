@@ -2,6 +2,7 @@ import { compactFormulaDocument, formulaDocumentText, recoverLegacyFormulaDocume
   type FormulaDocument } from '../translation/formula-document';
 import type { PdfBackgroundTranslationOutcome } from './background-document-translation';
 import type { PdfDocumentVisualUnit } from './document-translation';
+import { PDF_EQUATION_TAG } from './source-equations';
 
 export function pdfVisualUnitContext(units: readonly PdfDocumentVisualUnit[], index: number, context = ''): string {
   return [context, '以下相邻内容仅供理解上下文，不得重复翻译；只输出本次图像内的内容。',
@@ -51,8 +52,8 @@ export function combinePdfVisualOutcomes(blockId: string, outcomes: readonly Pdf
 
 export function pdfEquationCoverageIssues(expected: readonly string[] | undefined, text: string): string[] {
   if (!expected) return [];
-  const numbers = [...text.matchAll(/\\tag\*?\s*\{(\d{1,4}[a-z]?)\}|(?:^|\n)\s*\((\d{1,4}[a-z]?)\)\s*(?=$|\n)/gimu)]
-    .map((match) => match[1] ?? match[2]!);
+  const numbers = [...text.matchAll(PDF_EQUATION_TAG), ...text.matchAll(/^\s*\((\d{1,4}[a-z]?)\)\s*$/gimu)]
+    .map((match) => match[1]!);
   const missing = expected.filter((number) => !numbers.includes(number));
   const duplicate = [...new Set(numbers.filter((number, i) => numbers.indexOf(number) !== i))];
   const extra = numbers.filter((number) => !expected.includes(number));

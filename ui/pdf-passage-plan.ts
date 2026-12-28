@@ -111,6 +111,19 @@ export function pdfPassagePlan<T extends Block>(blocks: readonly T[], focus: T, 
     return {
       key: options.key, choices: items.map(item => item.choice), resolve: resolver(orderedTerms),
       refresh: async () => resolver(await options.readTerms()),
+      references(selected,input) {
+        return input.sources.map((source,index)=>{
+          const item=items.find(row=>row.choice.id===selected[index-1]);
+          const block=item?.block??focus;
+          const labels=item && item.choice.references.length>1
+            ? item.choice.references.map(r=>r.label) : [source.label];
+          return labels.map((label,i)=>{
+            const region=item?.regions[i]??pdfPassageRegion(block);
+            return {label,page:region?.pageNumber??block.pageNumber,
+              ...(region?{anchor:region.emphasis??region.sourceAnchor}:{})};
+          });
+        });
+      },
       locate(id, reference, back) {
         const item = items.find(item => item.choice.id === id);
         const block = item?.block ?? focus;

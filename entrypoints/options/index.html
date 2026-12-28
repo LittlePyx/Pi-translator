@@ -5,6 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta name="manifest.open_in_tab" content="true">
     <title data-i18n-parts="[[0,&quot;Pi Translator 设置&quot;]]">Pi Translator 设置</title>
+    <link rel="icon" type="image/png" href="/brand/pi_logo.png">
     <link rel="stylesheet" href="./style.css">
     <link rel="stylesheet" href="../../ui/product-theme.css">
     <link rel="stylesheet" href="./design.css">
@@ -240,6 +241,7 @@
                 <div class="connection-step-body">
                   <label><span data-i18n-parts="[[0,&quot;服务商&quot;]]">服务商</span><select id="api-preset"></select></label>
                   <small data-i18n-parts="[[0,&quot;选择预设后会自动填写官方兼容接口地址。&quot;]]" id="api-provider-hint" class="connection-step-help">选择预设后会自动填写官方兼容接口地址。</small>
+                  <div class="local-model-detect-row"><button id="detect-local-models" class="text-button" type="button" data-i18n-parts="[[0,&quot;探测本机模型（Ollama / LM Studio）&quot;]]">探测本机模型（Ollama / LM Studio）</button><small id="local-model-detect-status" class="connection-step-help" aria-live="polite" hidden></small></div>
                   <details id="api-address-details" class="api-address-details"><summary data-i18n-parts="[[0,&quot;接口地址&quot;]]">接口地址</summary><label><span>API Base URL</span><input id="api-base-url" type="text" inputmode="url" spellcheck="false" placeholder="https://example.com/v1"><small data-pi-help-for="#api-base-url" data-i18n-parts="[[0,&quot;调用&quot;],[2,&quot;和&quot;]]">调用 <code>/chat/completions</code> 和 <code>/models</code>。</small></label></details>
                 </div>
               </div>
@@ -343,6 +345,13 @@
           <section id="settings-translation" class="card settings-section" role="tabpanel" data-settings-section="translation" hidden>
             <div class="section-heading"><div><span data-i18n-parts="[[0,&quot;翻译&quot;]]" class="section-kicker">翻译</span><h2 data-i18n-parts="[[0,&quot;翻译偏好&quot;]]">翻译偏好</h2></div></div>
             <div id="purpose-preferences-host"></div>
+            <div id="reading-scene-presets" class="reading-scene-presets" role="group" aria-label="阅读场景预设" data-i18n-aria-label="阅读场景预设">
+              <div class="reading-scene-presets-head">
+                <span class="reading-scene-presets-label" data-i18n-parts='[[0,"快捷场景"]]'>快捷场景</span>
+                <div id="reading-scene-presets-tabs" class="reading-scene-presets-tabs"></div>
+              </div>
+              <p id="reading-scene-preset-hint" class="reading-scene-preset-hint"></p>
+            </div>
             <div class="grid">
               <label><span data-i18n-parts="[[0,&quot;源语言&quot;]]">源语言</span><select id="source-language"><option data-i18n-parts="[[0,&quot;自动识别&quot;]]" value="auto">自动识别</option><option value="en">English</option><option data-i18n-parts="[[0,&quot;简体中文&quot;]]" value="zh-CN">简体中文</option><option data-i18n-parts="[[0,&quot;繁體中文&quot;]]" value="zh-TW">繁體中文</option><option data-i18n-parts="[[0,&quot;日本語&quot;]]" value="ja">日本語</option><option data-i18n-parts="[[0,&quot;한국어&quot;]]" value="ko">한국어</option><option value="de">Deutsch</option><option value="fr">Français</option><option value="es">Español</option></select></label>
               <label><span data-i18n-parts="[[0,&quot;目标语言&quot;]]">目标语言</span><select id="target-language"><option data-i18n-parts="[[0,&quot;简体中文&quot;]]" value="zh-CN">简体中文</option><option data-i18n-parts="[[0,&quot;繁體中文&quot;]]" value="zh-TW">繁體中文</option><option value="en">English</option><option data-i18n-parts="[[0,&quot;日本語&quot;]]" value="ja">日本語</option><option data-i18n-parts="[[0,&quot;한국어&quot;]]" value="ko">한국어</option><option value="de">Deutsch</option><option value="fr">Français</option><option value="es">Español</option></select></label>
@@ -504,7 +513,8 @@ wikipedia.org"></textarea><small data-i18n-parts="[[0,&quot;保存时浏览器�
               <p id="web-excerpts-status" role="status" aria-live="polite" hidden></p><div id="web-excerpts-list"></div>
             </div></details>
             <details id="vocabulary-book-library"><summary><strong data-i18n-parts="[[0,&quot;生词本&quot;]]">生词本</strong><span id="vocabulary-book-count" hidden></span><svg class="vocabulary-book-chevron" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="m6 9 6 6 6-6" /></svg></summary><div class="vocabulary-book-content">
-              <div class="vocabulary-book-toolbar"><label id="vocabulary-book-search-field"><span data-i18n-parts="[[0,&quot;搜索已收藏生词&quot;]]" class="visually-hidden">搜索已收藏生词</span><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5" /><path d="m16 16 4.5 4.5" /></svg><input data-i18n-placeholder="搜索生词或释义" id="vocabulary-book-search" type="search" placeholder="搜索生词或释义"></label><div class="vocabulary-book-export-actions"><button data-i18n-parts="[[0,&quot;导出 Anki (.tsv)&quot;]]" id="export-vocabulary-anki" type="button" disabled>导出 Anki (.tsv)</button><button data-i18n-parts="[[0,&quot;导出 Markdown&quot;]]" id="export-vocabulary-markdown" type="button" disabled>导出 Markdown</button></div></div>
+              <div class="vocabulary-book-toolbar"><label id="vocabulary-book-search-field"><span data-i18n-parts="[[0,&quot;搜索已收藏生词&quot;]]" class="visually-hidden">搜索已收藏生词</span><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5" /><path d="m16 16 4.5 4.5" /></svg><input data-i18n-placeholder="搜索生词或释义" id="vocabulary-book-search" type="search" placeholder="搜索生词或释义"></label><div class="vocabulary-book-export-actions"><button data-i18n-title="开启 SM-2 间隔重复背词：遮挡释义并在回忆后按遗忘曲线安排下次复习" data-i18n-parts="[[0,&quot;背词模式&quot;]]" id="vocabulary-review-toggle" type="button" aria-pressed="false" title="开启 SM-2 间隔重复背词：遮挡释义并在回忆后按遗忘曲线安排下次复习" disabled>背词模式</button><button data-i18n-parts="[[0,&quot;导出 Anki (.tsv)&quot;]]" id="export-vocabulary-anki" type="button" disabled>导出 Anki (.tsv)</button><button data-i18n-parts="[[0,&quot;Obsidian 闪卡&quot;]]" id="export-vocabulary-obsidian" type="button" disabled>Obsidian 闪卡</button><button data-i18n-parts="[[0,&quot;导出 Markdown&quot;]]" id="export-vocabulary-markdown" type="button" disabled>导出 Markdown</button></div></div>
+              <div id="vocabulary-review-summary" class="vocabulary-review-summary" hidden><span id="vocabulary-review-due-text"></span><button id="vocabulary-review-due-only" type="button" aria-pressed="false" data-i18n-parts="[[0,&quot;仅看待复习&quot;]]">仅看待复习</button></div>
               <p id="vocabulary-book-status" role="status" aria-live="polite" hidden></p><div id="vocabulary-book-list"></div>
             </div></details>
 

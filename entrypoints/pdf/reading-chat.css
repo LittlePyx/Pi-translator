@@ -1,0 +1,174 @@
+#pdf-ask { display: inline-grid; place-items: center; width: 34px; padding: 0; color: var(--pi-muted); }
+#pdf-ask[aria-expanded="true"], #pdf-ask-reading[aria-expanded="true"] { background: var(--pi-subtle); color: var(--pi-primary); }
+#pdf-ask-reading { display: none; }
+[data-view-mode="reading"] #pdf-ask-reading { display: inline-grid; place-items: center; }
+#pdf-chat[hidden], #pdf-chat [hidden] { display: none !important; }
+body:has(#pdf-chat:not([hidden])) { --question-width: clamp(336px,29vw,426px); }
+#pdf-chat {
+  position: fixed; inset: var(--pdf-toolbar-height) 0 0 auto; z-index: 25;
+  display: flex; flex-direction: column; width: min(100vw, var(--question-width));
+  border-left: 1px solid var(--pi-line); background: var(--pi-surface); color: var(--pi-text);
+  box-shadow: var(--pi-shadow);
+}
+body:has(#pdf-document-translation[data-view-mode="reading"]:not([hidden])) #pdf-chat { top: 0; }
+#pdf-chat > header {
+  display: flex; align-items: center; gap: 2px; padding: 10px 12px 10px 16px; border-bottom: 1px solid color-mix(in srgb, var(--pi-line) 75%, transparent);
+}
+#pdf-chat h2 { margin: 0 auto 0 2px; font-size: 14.5px; font-weight: 600; letter-spacing: -.01em; }
+#pdf-chat button { cursor: pointer; }
+#pdf-chat button:disabled { cursor: default; opacity: .45; }
+#pdf-chat :is(button,input,select,summary):focus-visible { outline: 2px solid var(--pi-focus); outline-offset: 1px; }
+#pdf-chat > header button, #pdf-chat-scopes button, #pdf-chat-drawer button {
+  background: transparent; color: var(--pi-muted); font: 500 12.5px/1.5 var(--pi-font); border: 0;
+  min-height: 30px; border-radius: 7px; padding: 5px 8px;
+}
+#pdf-chat > header button { display: grid; place-items: center; width: 30px; padding: 0; }
+#pdf-chat > header button[data-copied="true"] { color: var(--pi-success); }
+#pdf-chat-drawer button { color: var(--pi-text); }
+#pdf-chat > header button:hover:enabled, #pdf-chat-drawer button:hover:enabled {
+  background: var(--pi-hover); color: var(--pi-text);
+}
+#pdf-chat-drawer .pdf-chat-history-line button[aria-current="true"] {
+  background: transparent; color: var(--pi-text); font-weight: 600;
+  box-shadow: inset 2px 0 0 var(--pi-text); border-radius: 0 6px 6px 0; padding-left: 10px;
+}
+#pdf-chat-scopes button, .pdf-chat-history-line span, #pdf-chat-more, #pdf-chat-quote {
+  overflow: hidden; white-space: nowrap; text-overflow: ellipsis; min-width: 0;
+}
+#pdf-chat-notice { font-size:12px; margin:6px 18px 0; color:var(--pi-muted); }
+#pdf-chat-drawer { flex:1; min-height:0; overflow:auto; overscroll-behavior:contain; padding:8px 16px 20px; scrollbar-width:auto; }
+#pdf-chat-drawer::-webkit-scrollbar { width:6px; height:6px; }
+#pdf-chat-drawer::-webkit-scrollbar-track { background:transparent; }
+#pdf-chat-drawer::-webkit-scrollbar-thumb { border-radius:999px; background:color-mix(in srgb, var(--pi-muted) 28%, transparent); }
+#pdf-chat-drawer::-webkit-scrollbar-button { display:none; width:0; height:0; }
+#pdf-chat-drawer h3 { margin:16px 0 6px; font-size:13px; font-weight:600; color:var(--pi-text); }
+#pdf-chat-drawer p { color:var(--pi-muted); font-size:12px; line-height:1.65; margin:5px 0; overflow-wrap:anywhere; }
+#pdf-chat-drawer .primary { color:var(--pi-primary-text); background:var(--pi-primary); margin-block:6px; }
+#pdf-chat-drawer :is(input,select), #pdf-chat .pi-chat-memory {
+  font:400 12.5px/1.4 var(--pi-font); color:var(--pi-text); background:var(--pi-surface);
+  padding:6px 8px; border:1px solid var(--pi-line); border-radius:8px; min-width:0; flex:1;
+}
+#pdf-chat .pi-chat-memory { font-size:12px; color:var(--pi-muted); padding:4px 6px; flex:0 1 auto; max-width:126px; }
+#pdf-chat-drawer .pdf-chat-row, #pdf-chat-drawer .pdf-chat-history-line {
+  display:flex; gap:5px; align-items:center; margin:4px 0;
+}
+#pdf-chat-drawer .pdf-chat-history-line { border-bottom:1px solid color-mix(in srgb, var(--pi-line) 60%, transparent); padding:8px 0; }
+#pdf-chat-drawer .pdf-chat-history-line button { font-size:12px; padding:5px 6px; }
+#pdf-chat-drawer .pdf-chat-history-line button:first-child { flex:1; min-width:0; text-align:left; font-size:13px; }
+#pdf-chat-drawer .pdf-chat-history-line button:not(:first-child) {
+  color:var(--pi-muted); opacity:.58; transition:opacity 120ms ease, color 120ms ease, background-color 120ms ease;
+}
+#pdf-chat-drawer .pdf-chat-history-line:hover button:not(:first-child),
+#pdf-chat-drawer .pdf-chat-history-line:focus-within button:not(:first-child) { opacity:1; }
+#pdf-chat-drawer .pdf-chat-history-icon-btn {
+  display: inline-grid; place-items: center; width: 28px; height: 28px; min-height: 28px; padding: 0; border-radius: 6px;
+}
+#pdf-chat-drawer .pdf-chat-history-delete:hover:enabled {
+  color: var(--pi-danger, #c43d56); background: color-mix(in srgb, var(--pi-danger, #c43d56) 9%, transparent);
+}
+.pdf-chat-tool-svg {
+  width: 14.5px; height: 14.5px; flex: none;
+  fill: none; stroke: currentColor; stroke-width: 1.75;
+  stroke-linecap: round; stroke-linejoin: round;
+}
+.pdf-chat-history-line span { display:block; }
+.pdf-chat-history-line span+span { font-size:11.5px; color:var(--pi-muted); font-weight:400; margin-top:2px; }
+.pdf-chat-history-search-wrap { position: sticky; top: -8px; z-index: 2; padding: 8px 0 10px; background: var(--pi-surface); }
+.pdf-chat-history-search-icon {
+  position: absolute; left: 10px; top: 50%; width: 14px; height: 14px;
+  transform: translateY(calc(-50% - 1px));
+  fill: none; stroke: var(--pi-muted); stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round;
+  opacity: .75; pointer-events: none;
+}
+#pdf-chat-drawer .pdf-chat-history-search {
+  width: 100%; box-sizing: border-box; padding: 7px 10px 7px 31px;
+  border: 1px solid color-mix(in srgb, var(--pi-line) 90%, transparent);
+  border-radius: 9px; background: var(--pi-surface); color: var(--pi-text); font-size: 12.5px;
+  transition: border-color 130ms ease;
+}
+#pdf-chat-drawer .pdf-chat-history-search:focus {
+  outline: none; border-color: color-mix(in srgb, var(--pi-text) 32%, var(--pi-line));
+}
+.pdf-chat-history-empty { padding: 36px 12px; text-align: center; color: var(--pi-muted); font-size: 12.5px; }
+#pdf-chat-drawer .pdf-chat-chip { background:transparent; border:1px solid var(--pi-line); margin:2px; font-size:12px; }
+#pdf-chat-drawer .pdf-chat-candidate { text-align:left; display:block; width:100%; border-top:1px solid color-mix(in srgb, var(--pi-line) 70%, transparent); border-radius:0; padding:10px 4px; }
+.pdf-chat-candidate span { display:block; overflow-wrap:anywhere; }
+.pdf-chat-candidate span+span { font-size:12px; color:var(--pi-muted); margin-top:3px; }
+#pdf-chat .pi-chat-earlier { display: block; margin: 0 auto 12px; font-size: 12px; }
+.pdf-chat-memory-setting {
+  display: flex; align-items: center; justify-content: space-between; gap: 6px; font-size: 12.5px;
+  padding: 8px 0 12px; border-bottom: 1px solid color-mix(in srgb, var(--pi-line) 75%, transparent);
+}
+.pdf-chat-custom { border-top: 1px solid color-mix(in srgb, var(--pi-line) 75%, transparent); margin-top: 14px; }
+.pdf-chat-custom summary { font-size: 13px; font-weight: 600; cursor: pointer; padding-block: 12px; }
+#pdf-chat-drawer .pdf-chat-clear {
+  display: inline-flex; align-items: center; margin-top: 16px; padding: 6px 8px; margin-left: -8px;
+  color: var(--pi-muted); font-size: 12px;
+}
+#pdf-chat-drawer .pdf-chat-clear:hover:enabled { color: var(--pi-danger, #c43d56); background: color-mix(in srgb, var(--pi-danger, #c43d56) 8%, transparent); }
+#pdf-chat .pi-chat-log:has(.pi-chat-intro:not([hidden])) { display: flex; flex-direction: column; justify-content: center; }
+#pdf-chat .pi-chat-compose { margin: 0 14px 4px; }
+#pdf-chat .pi-chat-status { order: 1; text-align: left; font-size: 11.5px; margin: 2px 16px 10px; }
+#pdf-chat .pi-chat-preview { color: var(--pi-muted); border-top: 0; }
+#pdf-chat .pi-chat-preview summary:hover { color: var(--pi-text); }
+#pdf-chat .pi-chat-payload { color: var(--pi-text); }
+#pdf-chat-quote {
+  display: block; width: 100%; text-align: left; border-radius: 4px 8px 8px 4px; position: relative;
+  padding: 6px 26px 6px 10px; margin-bottom: 6px; background: color-mix(in srgb, var(--pi-subtle) 65%, transparent);
+  border-left: 2px solid var(--pi-text); color: var(--pi-text); font-size: 12px;
+}
+@media (prefers-reduced-motion: no-preference) {
+  @keyframes pi-pdf-chat-in {
+    from { opacity: 0; transform: translateX(14px); }
+    to { opacity: 1; transform: translateX(0); }
+  }
+  #pdf-chat:not([hidden]) {
+    animation: pi-pdf-chat-in 175ms cubic-bezier(.22, 1, .36, 1);
+  }
+}
+#pdf-chat-quote::after { position: absolute; right: 9px; content: '×'; font: 16px/18px var(--pi-font); color: var(--pi-muted); }
+#pdf-chat-more {
+  display: inline-flex; align-items: center; justify-content: center; gap: 5px;
+  min-width: 28px; height: 28px; max-width: 58%; padding: 0 6px;
+  background: transparent; color: var(--pi-muted); border-radius: 7px; font-size: 11.5px; font-weight: 500;
+}
+#pdf-chat-more:not([data-custom="true"]) { width: 28px; padding: 0; }
+#pdf-chat-more .pdf-chat-more-label:empty { display: none; }
+#pdf-chat-more:hover:enabled { background: var(--pi-subtle); color: var(--pi-text); }
+#pdf-chat-more[data-custom="true"] { color: var(--pi-text); background: var(--pi-subtle); font-weight: 550; }
+#pdf-chat .pi-chat-submit:not([data-action="setup"]) {
+  display: flex; align-items: center; justify-content: center; width: 30px; height: 30px; min-width: 30px;
+  border-radius: 50%; padding: 0; font-size: 0;
+}
+#pdf-chat .pi-chat-submit:not([data-action="setup"])::before { content: ''; background: currentColor; }
+#pdf-chat .pi-chat-submit[data-action="stop"]::before { width: 10px; height: 10px; border-radius: 2px; }
+#pdf-chat .pi-chat-submit[data-action="send"]::before {
+  width: 18px; height: 18px;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M12 20V4M5 11l7-7 7 7' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center/contain no-repeat;
+}
+#pdf-chat-scopes {
+  display: flex; align-items: center; gap: 14px; padding: 0 16px; margin: 0;
+  background: transparent; border-radius: 0; border-bottom: 1px solid color-mix(in srgb, var(--pi-line) 70%, transparent);
+}
+#pdf-chat-scopes button {
+  flex: 0 1 auto; min-height: 34px; padding: 6px 2px 7px; border-radius: 0;
+  color: var(--pi-muted); background: transparent; font-size: 12.5px; font-weight: 450;
+}
+#pdf-chat-scopes button:hover:enabled { color: var(--pi-text); background: transparent; }
+#pdf-chat-scopes button[aria-pressed="true"] {
+  color: var(--pi-text); background: transparent; box-shadow: inset 0 -1.5px var(--pi-text); font-weight: 600;
+}
+@media (min-width: 900px) {
+  body:has(#pdf-chat:not([hidden])) #document-stage {
+    margin-right: calc(var(--pdf-sidebar-right) + var(--pdf-document-sidebar-right) + var(--question-width));
+  }
+  body:has(#pdf-chat:not([hidden])) #pdf-document-translation { right: var(--question-width); }
+}
+@media (min-width: 900px) and (max-width: 1199px) {
+  body:has(#pdf-chat:not([hidden])) #pdf-document-translation[data-view-mode="compare"] {
+    width: min(var(--pdf-document-translation-panel-width), calc(100vw - var(--question-width) - 240px));
+  }
+}
+@media (max-width: 540px) {
+  #pdf-chat { width: 100vw; top: 0; z-index: 45; border: none; }
+}

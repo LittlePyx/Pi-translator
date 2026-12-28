@@ -1,6 +1,9 @@
 import type { PdfDocumentTranslationPageInput, PdfDocumentTranslationSourceRegion } from './document-translation';
 import type { SourceEquation } from '../translation/source-equations';
 
+// Whitespace around the label is typesetting. Never join separate digits.
+export const PDF_EQUATION_TAG = /\\tag\*?\s*\{\s*(\d{1,4}[a-z]?)\s*\}/giu;
+
 /** Read only isolated right-hand labels in locally owned mathematical lines.
  * Paragraph references such as “Eq. (3)” must never become new equation rows. */
 export function sourceEquationsForRegion(

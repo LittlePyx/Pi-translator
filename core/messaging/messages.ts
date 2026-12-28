@@ -208,6 +208,7 @@ export type RuntimeMessage =
   | {type:'PREVIEW_NOTE_SUMMARY';payload:{target:import('../content/note-summary').NoteSummaryTarget}}
   | {type:'PREVIEW_PASSAGE_EXPLANATION';payload:{input:PassageInput}}
   | {type:'GENERATE_PASSAGE_EXPLANATION';payload:{input:PassageInput;requestId:string;configuration:string}}
+  | {type:'PASSAGE_EXPLANATION_PROGRESS';payload:{requestId:string;points:string[]}}
   | {type:'CANCEL_PASSAGE_EXPLANATION';payload:{requestId:string}}
   | {type:'GENERATE_NOTE_SUMMARY';payload:{target:import('../content/note-summary').NoteSummaryTarget;requestId:string;configuration:string;selections:import('../content/note-summary').NoteSummarySelection[];purpose?:import('../settings/purpose-preferences').PurposeId}}
   | {type:'CANCEL_NOTE_SUMMARY';payload:{requestId:string}}
@@ -840,6 +841,10 @@ export function isRuntimeMessage(value: unknown): value is RuntimeMessage {
 
   const message = value as { type: unknown; payload?: unknown };
   const type = message.type;
+  if(type==='PASSAGE_EXPLANATION_PROGRESS'){
+    const p=record(message.payload);
+    return Boolean(p&&hasOnlyKeys(p,['requestId','points'])&&nonEmptyString(p.requestId,240)&&Array.isArray(p.points)&&p.points.length<=5&&p.points.every(item=>typeof item==='string'&&item.length<=1200));
+  }
   if(type==='PREVIEW_PASSAGE_EXPLANATION'||type==='GENERATE_PASSAGE_EXPLANATION'||type==='CANCEL_PASSAGE_EXPLANATION'){
     const p=record(message.payload);if(!p)return false;
     if(type==='CANCEL_PASSAGE_EXPLANATION')return hasOnlyKeys(p,['requestId'])&&nonEmptyString(p.requestId,240);

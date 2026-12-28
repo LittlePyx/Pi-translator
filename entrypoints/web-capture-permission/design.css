@@ -7,11 +7,15 @@ html, body { color: var(--pi-text); background: var(--pi-surface); }
 
 
 /* Extension-owned permission guidance; the native permission prompt is unchanged. */
-#grant{padding:16px;gap:12px;border-radius:var(--pi-radius-panel);box-shadow:var(--pi-shadow)}
-#grant .copy{min-width:0}#grant strong{font-size:14px;line-height:1.5}#grant small{font-size:12px;line-height:1.6}
+#grant{padding:9px 12px;gap:10px;border-radius:var(--pi-radius-panel);box-shadow:var(--pi-shadow)}
+#grant .copy{min-width:0;gap:1px}#grant strong{font-size:13px;line-height:1.35}#grant small{font-size:11.5px;line-height:1.4}
 #grant:focus-visible{outline:2px solid var(--pi-focus);outline-offset:-4px}
-html,body { height:auto; min-height:100%; overflow:auto; }
-#grant { height:auto; min-height:44px; padding:12px; gap:10px; }
+html,body { height:auto; min-height:100%; overflow:auto; scrollbar-width:auto; }
+html::-webkit-scrollbar,body::-webkit-scrollbar { width:6px; height:6px; }
+html::-webkit-scrollbar-track,body::-webkit-scrollbar-track { background:transparent; }
+html::-webkit-scrollbar-thumb,body::-webkit-scrollbar-thumb { border-radius:999px; background:color-mix(in srgb, var(--pi-muted) 28%, transparent); }
+html::-webkit-scrollbar-button,body::-webkit-scrollbar-button { display:none; width:0; height:0; }
+#grant { height:auto; min-height:44px; }
 #grant :is(strong,small) { white-space:normal; overflow:visible; overflow-wrap:anywhere; text-overflow:clip; }
 body:is([data-state="denied"],[data-state="error"]) #grant { color:var(--pi-text); border-color:var(--pi-line); background:var(--pi-surface); }
 body:is([data-state="denied"],[data-state="error"]) #grant small { color:var(--pi-muted); }

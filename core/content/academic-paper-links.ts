@@ -196,25 +196,32 @@ function ensureAcademicEntryStyles(doc: Document): void {
       box-sizing: border-box;
       display: inline-flex;
       align-items: center;
-      gap: 5px;
+      gap: 6px;
       margin: 0;
-      padding: 3px 9px;
-      border: 1px solid rgba(79, 70, 229, 0.28);
-      border-radius: 6px;
-      background: rgba(79, 70, 229, 0.06);
-      color: #4338ca;
-      font: 600 12px/1.45 Inter, "Segoe UI", system-ui, -apple-system, sans-serif;
+      padding: 3px 10px 3px 8px;
+      border: 1px solid rgba(29, 53, 115, 0.24);
+      border-radius: 7px;
+      background: rgba(29, 53, 115, 0.05);
+      color: #1d3573;
+      font: 550 12px/1.45 Inter, "Segoe UI", system-ui, -apple-system, sans-serif;
       text-decoration: none;
       cursor: pointer;
       vertical-align: middle;
       transition: background-color 120ms ease, border-color 120ms ease;
     }
+    [${ENTRY_ATTR}] .pi-academic-entry-logo {
+      display: block;
+      width: 14px;
+      height: 14px;
+      flex: none;
+      object-fit: contain;
+    }
     [${ENTRY_ATTR}]:hover {
-      background: rgba(79, 70, 229, 0.12);
-      border-color: rgba(79, 70, 229, 0.45);
+      background: rgba(29, 53, 115, 0.11);
+      border-color: rgba(29, 53, 115, 0.42);
     }
     [${ENTRY_ATTR}]:focus-visible {
-      outline: 2px solid #4f46e5;
+      outline: 2px solid #2563eb;
       outline-offset: 2px;
     }
     [${ENTRY_ATTR}]:not([${ENTRY_ATTR}="arxiv"]) {
@@ -226,12 +233,15 @@ function ensureAcademicEntryStyles(doc: Document): void {
     }
     @media (prefers-color-scheme: dark) {
       [${ENTRY_ATTR}] {
-        border-color: rgba(165, 180, 252, 0.32);
-        background: rgba(99, 102, 241, 0.14);
-        color: #c7d2fe;
+        border-color: rgba(255, 255, 255, 0.2);
+        background: rgba(255, 255, 255, 0.08);
+        color: #ededed;
+      }
+      [${ENTRY_ATTR}] .pi-academic-entry-logo {
+        filter: brightness(0) invert(0.92);
       }
       [${ENTRY_ATTR}]:hover {
-        background: rgba(99, 102, 241, 0.22);
+        background: rgba(255, 255, 255, 0.14);
       }
     }
   `;
@@ -271,11 +281,30 @@ export function enhanceAcademicPaperLinks(
   if (!platform) return { cleanup() {}, refreshLabels() {} };
 
   const openPdf = options.onOpenPdf ?? defaultOpenInPiReader;
+  const logoUrl =
+    typeof browser !== 'undefined' && typeof browser.runtime?.getURL === 'function'
+      ? browser.runtime.getURL('/brand/pi_logo.png')
+      : '';
   const applyButtonLabels = (button: HTMLButtonElement): void => {
-    const label = `π ${t('用 Pi 阅读')}`;
+    const labelText = t('用 Pi 阅读');
     const title = t('在 Pi PDF 阅读器中打开并支持双栏双语精读');
-    // Replacing an identical text node still triggers the forum's childList observer.
-    if (button.textContent !== label) button.textContent = label;
+    if (logoUrl) {
+      let img = button.querySelector?.<HTMLImageElement>('img.pi-academic-entry-logo') ?? null;
+      let span = button.querySelector?.<HTMLSpanElement>('span.pi-academic-entry-label') ?? null;
+      if (!img || !span) {
+        button.textContent = '';
+        img = doc.createElement('img');
+        img.setAttribute('class', 'pi-academic-entry-logo');
+        img.setAttribute('src', logoUrl);
+        img.setAttribute('alt', '');
+        span = doc.createElement('span');
+        span.setAttribute('class', 'pi-academic-entry-label');
+        button.append(img, span);
+      }
+      if (span.textContent !== labelText) span.textContent = labelText;
+    } else if (button.textContent !== labelText) {
+      button.textContent = labelText;
+    }
     if (button.title !== title) button.title = title;
     if (button.getAttribute('aria-label') !== title) button.setAttribute('aria-label', title);
   };

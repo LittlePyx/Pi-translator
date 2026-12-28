@@ -74,6 +74,9 @@ describe('PDF visual request ownership', () => {
     expect(pdfEquationCoverageIssues(['12'], String.raw`\[Q=FW\tag{12}\]\[Q=FW\tag{12}\]`).join()).toContain('重复');
     expect(pdfEquationCoverageIssues([], String.raw`\[Q=FW\tag{12}\]`).join()).toContain('区域之外');
     expect(pdfEquationCoverageIssues(undefined, String.raw`\[Q=FW\tag{12}\]`)).toEqual([]);
+    expect(pdfEquationCoverageIssues(['12a'], String.raw`\[Q=FW\tag { 12a }\]`)).toEqual([]);
+    expect(pdfEquationCoverageIssues(['12'], String.raw`\[Q=FW\tag{12}\]\[Q=FW\tag{ 12 }\]`).join()).toContain('重复');
+    expect(pdfEquationCoverageIssues(['12'], String.raw`\[Q=FW\tag{ 1 2 }\]`).join()).toContain('未对应');
   });
   it('remaps request-local IDs and keeps a single continuous block with independent references', () => {
     const doc = compactFormulaDocument(parseFormulaDocument({ formulas: [{ id: 'm1', latex: 'N', display: false }],

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { pdfBackgroundTextOutcome, pdfBackgroundVisualOutcome } from '../core/pdf/background-document-translation';
+import { pdfBackgroundTextOutcome, pdfBackgroundVisualOutcome, recordPdfProseRepairInterruption,
+  type PdfBackgroundTranslationOutcome } from '../core/pdf/background-document-translation';
 import { pdfTranslationProseIssues } from '../core/pdf/translation-completeness';
 import { combinePdfVisualOutcomes } from '../core/pdf/visual-unit-translation';
 import { compactFormulaDocument, parseFormulaDocument, recoverLegacyFormulaDocument } from '../core/translation/formula-document';
@@ -9,6 +10,37 @@ const source = 'The proposed model combines local observations with a global rep
 const block = { id: 'P1B1', text: source, visualPurpose: 'document' as const, containsFormula: false };
 
 describe('PDF translation prose completeness', () => {
+  it('retains a blocked text repair only for an isolated, usable source registry', () => {
+    const formulaDocument = parseFormulaDocument({ recognizedText: 'The loss {{m1}} is defined in [1].',
+      translation: '损失函数 {{m1}} 的定义见 [2]。', formulas: [{id:'m1',latex:'x^2',display:false}] })!;
+    const base: PdfBackgroundTranslationOutcome = {blockId:block.id, translatedText:formulaDocument.translationTemplate,
+      formulaDocument, visualProcessed:true, formulaReviewMessage:'脚注或引文标记未对应'};
+    const allowed = {...base};
+    const note = '任务请求上限不足，未发送正文修复。';
+    recordPdfProseRepairInterruption(allowed, {formulaDocument}, note);
+    expect(allowed.pendingFormulaRepair).toBe(formulaDocument);
+    expect(allowed.formulaReviewMessage).toContain(base.formulaReviewMessage);
+    expect(combinePdfVisualOutcomes(block.id, [allowed,base]).pendingFormulaRepair).toBeUndefined();
+    for (const extra of [{formulaReviewDraft:true as const},{visualFallbackMessage:'保留原文'}]) {
+      const outcome = {...base,...extra};
+      recordPdfProseRepairInterruption(outcome, {formulaDocument}, note);
+      expect(outcome.pendingFormulaRepair).toBeUndefined();
+    }
+    const uncertain = {...base};
+    recordPdfProseRepairInterruption(uncertain, {formulaDocument,uncertainSpans:['符号无法识别']}, note);
+    expect(uncertain.pendingFormulaRepair).toBeUndefined();
+    expect(uncertain.formulaReviewMessage).toContain(note);
+  });
+
+  it.each(['[1,2]', '[1,3]'])('keeps the equation intact and checks the actual citation numbers in %s', citation => {
+    const formulaDocument = parseFormulaDocument({ recognizedText: 'The loss {{m1}} is defined in [1, 2].',
+      translation: '损失函数 {{m1}} 的定义见 ' + citation + '。', formulas: [{ id: 'm1', latex: 'x^2', display: false }] });
+    const outcome = pdfBackgroundVisualOutcome({ ...block, text: 'The loss x² is defined in [1, 2].', containsFormula: true },
+      { formulaDocument }, 'zh-CN');
+    expect(outcome.formulaDocument?.formulas[0]?.latex).toBe('x^2');
+    expect(outcome.visualProcessed).toBe(citation === '[1,2]');
+    expect(outcome.formulaReviewMessage).toBe(citation === '[1,2]' ? undefined : '脚注或引文标记未对应：[1, 2]');
+  });
   it.each(['document', 'figure', 'table'] as const)('rejects source echo in %s independently of math metadata', visualPurpose => {
     const outcome = pdfBackgroundVisualOutcome({ ...block, visualPurpose }, {
       recognizedText: source, translatedText: source, formulaLatex: [],
@@ -71,6 +103,25 @@ describe('PDF translation prose completeness', () => {
 
   it('does not exempt prose surrounding a plain equation', () => {
     expect(pdfTranslationProseIssues('The energy is E=mc^2.', String.raw`\[E=mc^2\]`, 'zh-CN').join('；')).toContain('遗漏正文译文');
+  });
+
+  it('keeps a text batch draft but flags missing or duplicated citations and footnotes', () => {
+    const input = {id:'p2', text:'The previous method [22, 38] uses a different training protocol¹.'};
+    const draft = '先前的方法使用了不同的训练方案。';
+    const outcome = pdfBackgroundTextOutcome(input, draft, 'zh-CN');
+    expect(outcome.translatedText).toBe(draft);
+    expect(outcome.formulaReviewDraft).toBe(true);
+    expect(outcome.formulaReviewMessage).toContain('[22, 38]');
+    expect(outcome.formulaReviewMessage).toContain('¹');
+    const complete = '先前的方法 [22，38] 使用了不同的训练方案¹。';
+    expect(pdfBackgroundTextOutcome(input, complete, 'zh-CN').formulaReviewMessage).toBeUndefined();
+    expect(pdfBackgroundTextOutcome(input, complete + '[22,38]', 'zh-CN').formulaReviewMessage).toContain('[22, 38]');
+  });
+
+  it('does not reinterpret a restored visual exponent as a missing footnote', () => {
+    const input = {id:'p2', text:'We use the squared error x² to measure reconstruction quality.'};
+    const result = pdfBackgroundTextOutcome(input, '我们用平方误差 x^2 衡量重建质量。', 'zh-CN', 'restored-visual');
+    expect(result.formulaReviewMessage).toBeUndefined();
   });
 
   it('finds a copied English sentence after a translated introduction', () => {

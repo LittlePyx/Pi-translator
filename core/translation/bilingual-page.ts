@@ -32,14 +32,18 @@ export type BilingualPageAction =
   | 'display-source'
   | 'style-standard'
   | 'style-quote'
+  | 'style-accent'
+  | 'style-underline'
   | 'style-blur';
 
 export type BilingualPageDisplayMode = 'bilingual' | 'translation' | 'source';
-export type BilingualPageTranslationStyle = 'standard' | 'quote' | 'blur';
+export type BilingualPageTranslationStyle = 'standard' | 'quote' | 'accent' | 'underline' | 'blur';
 export const BILINGUAL_PAGE_STYLE_STORAGE_KEY = 'piBilingualPageStyle';
 
 export function normalizeBilingualPageStyle(value: unknown): BilingualPageTranslationStyle {
-  return value === 'quote' || value === 'blur' ? value : 'standard';
+  return value === 'quote' || value === 'accent' || value === 'underline' || value === 'blur'
+    ? value
+    : 'standard';
 }
 
 export interface BilingualPageState {

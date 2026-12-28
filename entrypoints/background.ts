@@ -3629,7 +3629,7 @@ async function repairPdfFormulaProse(request:RepairPdfFormulaProseRequest,tabId:
     const glossary=memory?mergeDocumentGlossaryWithScope(scheme,memory,request.targetLanguage).map(({source,target})=>({source,target})):scheme;
     const researchField=translationResearchField(settings.purposePreferences);
     current();const translated=await translator.translate(prepared.input,{model,targetLanguage:request.targetLanguage,sourceLanguage:request.sourceLanguage,style:request.style,glossary,...(researchField?{researchField}:{})},{apiBaseUrl:profile.apiBaseUrl,apiKey},controller.signal,{onPartialText:()=>undefined});current();
-    const document=finishPdfFormulaProseRepair(prepared.document,translated.alignedSegments,translated.warnings,request.targetLanguage);
+    const document=finishPdfFormulaProseRepair(prepared.document,translated.alignedSegments,translated.warnings,request.targetLanguage,prepared.retained);
     return{ok:true,data:{history:[],result:{requestId:request.requestId,originalText:formulaDocumentText(document,true),translatedText:formulaDocumentText(document),formulaDocument:document,formulaLatex:document.formulas.map(entry=>entry.latex),warnings:[],sourceKind:'image-region',targetLanguage:request.targetLanguage,style:request.style,completedAt:Date.now(),cached:false,latencyMs:Math.round(performance.now()-started),contextUsed:false,chunkCount:1,usageSource:{apiBaseUrl:profile.apiBaseUrl,model},...(reportedProviderUsage(controller.signal)?{usage:reportedProviderUsage(controller.signal)!}:{})}}};
   }catch(error){return errorResponse(toTranslationError(error))}
   finally{if(activeRequests.get(tabId)?.controller===controller)activeRequests.delete(tabId)}

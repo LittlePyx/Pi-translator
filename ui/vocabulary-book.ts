@@ -12,6 +12,19 @@ import {
   VOCABULARY_BOOK_STORAGE_KEY,
   type VocabularyEntry,
 } from '../core/dictionary/vocabulary-repository';
+import {
+  countDueReviews,
+  exportVocabularyObsidianFlashcards,
+  formatReviewIntervalDays,
+  isReviewDue,
+  loadVocabularyReviewMap,
+  removeVocabularyReviewRecord,
+  saveVocabularyReviewRecord,
+  scheduleSm2Review,
+  VOCABULARY_REVIEW_STORAGE_KEY,
+  type ReviewRating,
+  type VocabularyReviewMap,
+} from '../core/dictionary/spaced-repetition';
 import { localizeErrorMessage, msg, t } from '../core/i18n/ui-language';
 import { savedLookupReference } from '../core/dictionary/offline-lexicon';
 import { lookupSourceLabel } from './translation-timing';
@@ -82,7 +95,12 @@ export function bindVocabularyBookLibrary(openNote:(entry:VocabularyEntry,onClos
   const panel = document.querySelector<HTMLDetailsElement>('#vocabulary-book-library');
   const countBadge = document.querySelector<HTMLElement>('#vocabulary-book-count');
   const searchInput = document.querySelector<HTMLInputElement>('#vocabulary-book-search');
+  const reviewToggleBtn = document.querySelector<HTMLButtonElement>('#vocabulary-review-toggle');
+  const reviewSummaryEl = document.querySelector<HTMLElement>('#vocabulary-review-summary');
+  const reviewDueTextEl = document.querySelector<HTMLElement>('#vocabulary-review-due-text');
+  const reviewDueOnlyBtn = document.querySelector<HTMLButtonElement>('#vocabulary-review-due-only');
   const exportAnkiBtn = document.querySelector<HTMLButtonElement>('#export-vocabulary-anki');
+  const exportObsidianBtn = document.querySelector<HTMLButtonElement>('#export-vocabulary-obsidian');
   const exportMarkdownBtn = document.querySelector<HTMLButtonElement>('#export-vocabulary-markdown');
   const statusEl = document.querySelector<HTMLElement>('#vocabulary-book-status');
   const listEl = document.querySelector<HTMLElement>('#vocabulary-book-list');
@@ -92,6 +110,7 @@ export function bindVocabularyBookLibrary(openNote:(entry:VocabularyEntry,onClos
   }
 
   let allEntries: VocabularyEntry[] = [];
+  let reviewMap: VocabularyReviewMap = {};
   let revision=0;
   let readFailed=false;
   let limit=40;
@@ -104,17 +123,61 @@ export function bindVocabularyBookLibrary(openNote:(entry:VocabularyEntry,onClos
     statusEl.textContent=localizeErrorMessage(message);
   };
 
+  let reviewMode = false;
+  let dueOnly = false;
+
   const filteredEntries = (): VocabularyEntry[] => {
     const query = searchInput.value.trim().toLocaleLowerCase();
-    if (!query) return allEntries;
-    return allEntries.filter(entry => vocabularyRecords(entry).some(record => recordMatches(record,query)));
+    let list = query
+      ? allEntries.filter(entry => vocabularyRecords(entry).some(record => recordMatches(record,query)))
+      : allEntries;
+    if (reviewMode && dueOnly) {
+      const now = Date.now();
+      list = list.filter(entry => isReviewDue(reviewMap[entry.key], now));
+    }
+    return list;
   };
+
+  if (reviewToggleBtn) {
+    reviewToggleBtn.addEventListener('click', () => {
+      reviewMode = !reviewMode;
+      if (!reviewMode) dueOnly = false;
+      panel.dataset.reviewMode = reviewMode ? 'blur' : 'off';
+      reviewToggleBtn.setAttribute('aria-pressed', String(reviewMode));
+      reviewDueOnlyBtn?.setAttribute('aria-pressed', String(dueOnly));
+      renderList();
+    });
+  }
+  if (reviewDueOnlyBtn) {
+    reviewDueOnlyBtn.addEventListener('click', () => {
+      dueOnly = !dueOnly;
+      reviewDueOnlyBtn.setAttribute('aria-pressed', String(dueOnly));
+      renderList();
+    });
+  }
+  listEl.addEventListener('click', (event) => {
+    if (!reviewMode) return;
+    const meaning = (event.target as Element | null)?.closest<HTMLElement>('.vocabulary-book-meaning');
+    if (!meaning) return;
+    if (meaning.dataset.revealed === 'true') delete meaning.dataset.revealed;
+    else meaning.dataset.revealed = 'true';
+  });
 
   const renderList = (): void => {
     countBadge.hidden = allEntries.length === 0;
     countBadge.textContent = allEntries.length ? String(allEntries.length) : '';
     const visible = filteredEntries();
+    const now = Date.now();
+    const dueCount = countDueReviews(allEntries.map(item => item.key), reviewMap, now);
+    if (reviewToggleBtn) reviewToggleBtn.disabled = readFailed || allEntries.length === 0;
+    if (reviewSummaryEl && reviewDueTextEl) {
+      reviewSummaryEl.hidden = !reviewMode || readFailed || allEntries.length === 0;
+      reviewDueTextEl.textContent = dueCount > 0
+        ? msg`今日待复习 ${dueCount} / ${allEntries.length} 词（SM-2 遗忘曲线）`
+        : msg`全部 ${allEntries.length} 词已完成今日复习`;
+    }
     exportAnkiBtn.disabled = readFailed || visible.length === 0;
+    if (exportObsidianBtn) exportObsidianBtn.disabled = readFailed || visible.length === 0;
     exportMarkdownBtn.disabled = readFailed || visible.length === 0;
 
     listEl.replaceChildren();
@@ -219,6 +282,51 @@ export function bindVocabularyBookLibrary(openNote:(entry:VocabularyEntry,onClos
       meaning.textContent = entry.meaning;
       main.append(meaning);
 
+      if (reviewMode) {
+        const currentReview = reviewMap[entry.key];
+        const due = isReviewDue(currentReview, now);
+        const scheduleBadge = document.createElement('span');
+        scheduleBadge.className = `vocabulary-review-badge${due ? ' is-due' : ''}`;
+        if (due) {
+          scheduleBadge.textContent = t('待复习');
+        } else if (currentReview) {
+          const remainingMs = Math.max(0, currentReview.nextReviewAt - now);
+          if (remainingMs < 60 * 60 * 1000) {
+            const minsLeft = Math.max(1, Math.ceil(remainingMs / (60 * 1000)));
+            scheduleBadge.textContent = msg`${minsLeft} 分钟后重测`;
+          } else {
+            const daysLeft = Math.max(1, Math.ceil(remainingMs / (24 * 60 * 60 * 1000)));
+            scheduleBadge.textContent = msg`${formatReviewIntervalDays(daysLeft)}后复习`;
+          }
+        }
+        head.append(scheduleBadge);
+
+        const ratings = document.createElement('div');
+        ratings.className = 'vocabulary-review-ratings';
+        ratings.setAttribute('role', 'group');
+        ratings.setAttribute('aria-label', msg`标记“${entry.word}”的记忆程度`);
+        const choices: Array<{ rating: ReviewRating; label: string }> = [
+          { rating: 'again', label: t('忘记') },
+          { rating: 'hard', label: t('模糊') },
+          { rating: 'good', label: t('认识') },
+        ];
+        for (const choice of choices) {
+          const preview = scheduleSm2Review(currentReview, choice.rating, now);
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = `vocabulary-rate-btn rate-${choice.rating}`;
+          btn.textContent = `${choice.label} · ${formatReviewIntervalDays(preview.intervalDays)}`;
+          btn.addEventListener('click', () => {
+            const nextState = scheduleSm2Review(reviewMap[entry.key], choice.rating, Date.now());
+            reviewMap = { ...reviewMap, [entry.key]: nextState };
+            void saveVocabularyReviewRecord(entry.key, nextState).catch(() => undefined);
+            renderList();
+          });
+          ratings.append(btn);
+        }
+        main.append(ratings);
+      }
+
       if(entry.contextSentence) {
         const context=document.createElement('p');
         context.className='vocabulary-book-context';
@@ -292,16 +400,22 @@ export function bindVocabularyBookLibrary(openNote:(entry:VocabularyEntry,onClos
           return;
         }
         let receipt: string | undefined;
+        const previousReview = onlySource ? undefined : reviewMap[group.key];
         if (onlySource) {
           if (!entry.origin || !entry.sourceId) throw new Error(t('词条已在其他窗口更新，请重新核对。'));
           receipt = await removeVocabularySource(group.key,entry.sourceId,version);
         } else if (!await removeVocabularyEntry(group.key,version)) {
           await refresh();
           return;
+        } else if (previousReview) {
+          reviewMap = await removeVocabularyReviewRecord(group.key).catch(() => reviewMap);
         }
         selected.delete(group.key);
         showUndoNotice(onlySource ? t('已移除此处') : msg`已从生词本移除“${entry.word}”。`,async()=>{
           await restoreVocabularyEntry(group,receipt);
+          if (previousReview) {
+            reviewMap = await saveVocabularyReviewRecord(group.key, previousReview).catch(() => reviewMap);
+          }
           selected.set(group.key,sourceId(entry));
           await refresh();
           rowWithKey(group.key)?.querySelector('summary')?.focus({preventScroll:true});
@@ -337,9 +451,10 @@ export function bindVocabularyBookLibrary(openNote:(entry:VocabularyEntry,onClos
   const refresh = async (): Promise<void> => {
     const current=++revision;
     try{
-      const entries=await listVocabularyEntries();
+      const [entries, reviews]=await Promise.all([listVocabularyEntries(), loadVocabularyReviewMap()]);
       if(current!==revision)return;
       allEntries=entries;
+      reviewMap=reviews;
       if(readFailed){statusEl.hidden=true;statusEl.textContent=''}
       readFailed=false;
     }catch(error){
@@ -369,6 +484,18 @@ export function bindVocabularyBookLibrary(openNote:(entry:VocabularyEntry,onClos
     statusEl.textContent = msg`已导出 ${target.length} 条 Anki 生词卡片（.tsv）。`;
   });
 
+  exportObsidianBtn?.addEventListener('click', () => {
+    const target = filteredEntries();
+    if (!target.length) return;
+    downloadTextFile(
+      'pi-translator-obsidian-flashcards.md',
+      exportVocabularyObsidianFlashcards(target),
+      'text/markdown;charset=utf-8',
+    );
+    statusEl.hidden = false;
+    statusEl.textContent = msg`已导出 ${target.length} 条 Obsidian 闪卡（含 #flashcards 标签）。`;
+  });
+
   exportMarkdownBtn.addEventListener('click', () => {
     const target = filteredEntries();
     if (!target.length) return;
@@ -386,7 +513,7 @@ export function bindVocabularyBookLibrary(openNote:(entry:VocabularyEntry,onClos
   });
 
   browser.storage.onChanged.addListener((changes, area) => {
-    if (area === 'local' && VOCABULARY_BOOK_STORAGE_KEY in changes) {
+    if (area === 'local' && (VOCABULARY_BOOK_STORAGE_KEY in changes || VOCABULARY_REVIEW_STORAGE_KEY in changes)) {
       void refresh();
     }
   });

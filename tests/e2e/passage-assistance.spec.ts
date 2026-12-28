@@ -14,6 +14,117 @@ async function seed(){await worker().evaluate(async record=>{await(globalThis as
 async function open(page:Page){const id=JSON.stringify(['pdf',descriptor.documentKey,'zh-CN','auto','academic','auto']);await page.goto(`chrome-extension://${extensionId}/pdf.html?restore=${encodeURIComponent(id)}`);await page.locator('#file-input').setInputFiles({name:'passage.pdf',mimeType:'application/pdf',buffer});await expect(page.locator('#pdf-document-translation')).toHaveAttribute('data-phase','complete')}
 async function addPolicy(reader:Page){await reader.locator('#pdf-document-translation-copy-menu > summary').click();await reader.locator('#pdf-document-terms').click();if(await reader.locator('#pdf-terms-manage').getAttribute('open')===null)await reader.locator('#pdf-terms-manage > summary').click();await reader.locator('#pdf-term-source').fill('policy');await reader.locator('#pdf-term-target').fill('旧译法');await reader.locator('#pdf-terms-add button').click();await expect(reader.locator('#pdf-terms-status')).toContainText('已保存')}
 async function correctPolicy(reader:Page){const first=reader.locator('.pdf-document-translation-block').first();await first.hover();await first.locator('.pdf-paragraph-edit-action').click();await reader.locator('#pdf-paragraph-editor textarea').first().fill('策略改善结果。');await reader.locator('#pdf-paragraph-editor-save').click();await expect(reader.locator('#pdf-paragraph-editor')).not.toBeVisible()}
+test('continues a PDF explanation in a scoped chat and ignores a cancelled follow-up', async ({},info)=>{
+  const reader=await context.newPage(),requests:any[]=[];
+  const handler=async(route:Route)=>{
+    const data=JSON.parse(route.request().postDataJSON().messages[1].content);
+    requests.push(data);
+    if(requests.length===3)await new Promise(resolve=>setTimeout(resolve,1000));
+    const point={kind:'source',text:data.question?'这是可能性表述。':'这里表示可能改善。',sources:['s1']};
+    await route.fulfill({contentType:'application/json',body:JSON.stringify({choices:[{message:{content:JSON.stringify({points:[point]})}}]})}).catch(()=>undefined);
+  };
+  const endpoint='https://www.overleaf.com/pi-translator-e2e-api/**';
+  await context.route(endpoint,handler);
+  try {
+    await seed(); await open(reader);
+    await reader.locator('#pdf-ask-reading').click();
+    await reader.locator('#pdf-chat textarea:visible').fill('待发送的全文问题');
+    const first=reader.locator('.pdf-document-translation-block').first();
+    await first.hover();
+    await first.getByRole('button',{name:'解释本段',exact:true}).click();
+    const dialog=reader.getByRole('dialog',{name:'解释本段',exact:true});
+    await dialog.getByRole('button',{name:'生成解释'}).click();
+    await dialog.getByRole('button',{name:'追问本段'}).click();
+    const panel=reader.locator('#pdf-chat'),field=panel.locator('textarea:visible');
+    await expect(panel.locator('[data-scope=passage]')).toHaveAttribute('aria-pressed','true');
+    await expect(panel).toContainText('这里表示可能改善');
+    await field.fill('为什么用 may？');
+    await panel.locator('summary:visible').click();
+    await expect(panel.locator('.pi-chat-payload:visible')).toContainText('这里表示可能改善');
+    expect(requests).toHaveLength(1);
+    await field.press('Enter');
+    await expect(panel).toContainText('这是可能性表述');
+    expect(requests[1].history).toEqual([{question:'解释本段',answer:'这里表示可能改善。'}]);
+    expect(requests[1].passages[0].originalText).toBe(sources[0]);
+    await reader.screenshot({path:info.outputPath('follow-up.png')});
+    await panel.locator('#pdf-chat-more').click();
+    await panel.locator('[data-scope=paper]').click();
+    await expect(field).toHaveValue('');
+    await expect(panel.locator('.pi-chat-answer')).toHaveCount(2);
+    await panel.locator('#pdf-chat-history').click();
+    await panel.locator('.pdf-chat-history-line').filter({hasText:'0 轮'}).locator('button').first().click();
+    await expect(field).toHaveValue('待发送的全文问题');
+    await panel.locator('#pdf-chat-history').click();
+    await panel.locator('.pdf-chat-history-line').filter({hasText:'为什么用 may'}).locator('button').first().click();
+    await panel.locator('#pdf-chat-more').click();
+    await panel.locator('[data-scope=passage]').click();
+    await expect(field).toHaveValue('');
+    await field.fill('可以再解释一下吗？');
+    await panel.getByRole('button',{name:'发送',exact:true}).click();
+    await expect.poll(()=>requests.length).toBe(3);
+    await panel.getByRole('button',{name:'停止',exact:true}).click();
+    await expect(field).toHaveValue('可以再解释一下吗？');
+    await reader.waitForTimeout(1100);
+    await expect(panel.locator('.pi-chat-answer')).toHaveCount(2);
+    reader.once('dialog',dialog=>void dialog.accept());
+    await panel.locator('#pdf-chat-history').click();
+    await panel.getByRole('button',{name:'清空对话'}).click();
+    await expect(panel.locator('.pi-chat-answer')).toHaveCount(0);
+    await expect(first).toContainText('旧译法改善结果');
+  } finally {await context.unroute(endpoint,handler);await reader.close();}
+});
+
+test('continues an explanation inside the webpage without sending page or PDF context',async({},info)=>{
+  const endpoint='https://www.overleaf.com/pi-translator-e2e-api/**';
+  const requests:any[]=[];
+  const handler=async(route:Route)=>{
+    const data=JSON.parse(route.request().postDataJSON().messages[1].content);
+    requests.push(data);
+    const point={kind:'source',text:data.question?'后续回答。':'网页段落解释。',sources:['s1']};
+    await route.fulfill({contentType:'application/json',body:JSON.stringify({choices:[{message:{content:JSON.stringify({points:[point]})}}]})});
+  };
+  try {
+    await setStoredSidebarMode('floating');
+    await page.goto(OVERLEAF_FIXTURE_URL);
+    await selectSourceText();
+    const overlay=page.locator('#tex-selection-translator-root');
+    await overlay.locator('.trigger').click();
+    await expect(overlay.locator('.body')).toBeVisible();
+    await context.route(endpoint,handler);
+    await overlay.locator('details.more > summary').click();
+    await overlay.getByRole('button',{name:'解释本段',exact:true}).click();
+    const dialog=overlay.getByRole('dialog',{name:'解释本段'});
+    await dialog.getByRole('button',{name:'生成解释'}).click();
+    await dialog.getByRole('button',{name:'追问本段'}).click();
+    const chat=dialog.locator('.pi-reading-chat');
+    await expect(chat).toContainText('网页段落解释');
+    await expect(dialog.locator('.passage-angle-bar')).toBeHidden();
+    await expect(dialog.locator('.pi-task-footer')).toBeHidden();
+    await expect(chat.locator('.pi-chat-submit')).toBeDisabled();
+    await chat.locator('textarea').fill('为什么？');
+    await chat.getByRole('button',{name:'发送',exact:true}).click();
+    await expect(chat).toContainText('后续回答');
+    expect(requests).toHaveLength(2);
+    expect(requests[1].scope).toBe('passage');
+    expect(requests[1].history[0].answer).toEqual('网页段落解释。');
+    expect(requests[1].passages).toHaveLength(1);
+    expect(JSON.stringify(requests)).not.toContain(OVERLEAF_FIXTURE_URL);
+    await dialog.screenshot({path:info.outputPath('web-follow-up.png')});
+    await chat.locator('.pi-chat-refs button').first().click();
+    await expect(dialog.locator('.passage-preview').first()).toBeVisible();
+    await dialog.getByRole('button',{name:'← 返回解释'}).click();
+    await expect(dialog.locator('.passage-angle-bar')).toBeVisible();
+    await dialog.getByRole('button',{name:'追问本段'}).click();
+    await expect(chat).toContainText('后续回答');
+    expect(requests).toHaveLength(2);
+    await dialog.getByRole('button',{name:'关闭',exact:true}).click();
+  } finally {
+    await context.unroute(endpoint,handler);
+    await closeVisibleTranslationSurfaceForCleanup();
+    await clearBrowserSelection();
+  }
+});
+
 test('previews bounded context, generates once, locates evidence and reuses the explanation without rewriting work',async({},info)=>{
  const reader=await context.newPage();let attempts=0,mode='valid';const handler=async(route:Route)=>{const body=route.request().postDataJSON();if(!body?.messages?.[0]?.content?.startsWith('Explain the first passage'))return route.fallback();attempts++;expect(JSON.stringify(body)).not.toContain('passage.pdf');await route.fulfill({contentType:'application/json',body:JSON.stringify({choices:[{message:{content:JSON.stringify({points:[{kind:'source',text:'这里表示可能改善，不能理解为必然改善。',sources:[mode==='valid'?'s1':'s99']}]})},finish_reason:'stop'}]})})};
  await context.route('https://www.overleaf.com/pi-translator-e2e-api/**',handler);

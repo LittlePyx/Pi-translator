@@ -2,10 +2,12 @@ import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import type { PDFDocumentProxy } from 'pdfjs-dist';
 import { browser } from 'wxt/browser';
 import { translationErrorMessage } from '../../core/messaging/user-facing-error';
+import { MAX_DOCUMENT_TRANSLATION_BATCH_ITEMS, takeDocumentTranslationBatch } from '../../core/translation/document-batch';
 
 import {
   isPdfBackgroundDocumentMessage,
   pdfBackgroundVisualOutcome,
+  recordPdfProseRepairInterruption,
   pdfBackgroundTextOutcome,
   PDF_BACKGROUND_CACHE_NAME,
   type PdfBackgroundDocumentMessage,
@@ -199,7 +201,7 @@ async function processVisualBlock(
     code: response.error.code,
   });
   let result = response.data.result;
-  let repairNote:string|undefined,pendingFormulaRepair:typeof result.formulaDocument;
+  let repairNote:string|undefined;
   if (!result.cached) addPdfReportedTokens(job.requestUsage, result.usage, result.usageSource);
   if(job.phase==='running'&&preparePdfFormulaProseRepair(result.formulaDocument,job.settings.targetLanguage)){
     let authorized=true;try{consumePdfRequest(job.requestUsage,'text',job.settings.requestLimit??0)}catch{authorized=false;repairNote='任务请求上限不足，未发送正文修复。'}
@@ -207,13 +209,18 @@ async function processVisualBlock(
       job.activeRequestId=requestId;
       const repaired=await browser.runtime.sendMessage({type:'REPAIR_PDF_FORMULA_PROSE',payload:{sourceTabId:job.sourceTabId,requestId,pageUrl:job.settings.pageUrl,...(job.settings.documentId?{documentId:job.settings.documentId}:{}),...(job.settings.glossaryDocumentId?{glossaryDocumentId:job.settings.glossaryDocumentId}:{}),document:result.formulaDocument!,targetLanguage:job.settings.targetLanguage,sourceLanguage:job.settings.sourceLanguage,style:job.settings.style}}) as TranslateRuntimeResponse;
       if(job.activeRequestId===requestId)delete job.activeRequestId;
-      if(repaired.ok){result=repaired.data.result;addPdfReportedTokens(job.requestUsage,result.usage,result.usageSource)}else{if(repaired.error.code==='DOCUMENT_TERMS_READ_FAILED'){releasePdfRequest(job.requestUsage,'text');if(!result.uncertainSpans?.some(issue=>!issue.startsWith('公式 LaTeX 未通过自动校验：')))pendingFormulaRepair=result.formulaDocument}repairNote=`正文修复未完成：${translationErrorMessage(repaired.error.code,repaired.error.message)}`}
+      if(repaired.ok){
+        result=repaired.data.result;
+        addPdfReportedTokens(job.requestUsage,result.usage,result.usageSource);
+      }else{
+        if(repaired.error.code==='DOCUMENT_TERMS_READ_FAILED')releasePdfRequest(job.requestUsage,'text');
+        repairNote=`正文修复未完成：${translationErrorMessage(repaired.error.code,repaired.error.message)}`;
+      }
     }
   }
   const validationStartedAt = performance.now();
   const outcome = pdfBackgroundVisualOutcome(block, result, job.settings.targetLanguage);
-  if(pendingFormulaRepair&&outcome.formulaDocument&&!outcome.formulaReviewDraft&&!outcome.visualFallbackMessage)outcome.pendingFormulaRepair=pendingFormulaRepair;
-  if(repairNote)outcome.formulaReviewMessage=[outcome.formulaReviewMessage,repairNote].filter(Boolean).join('；').slice(0,1800);
+  if(repairNote)recordPdfProseRepairInterruption(outcome,result,repairNote);
   job.timing.validationMs += performance.now() - validationStartedAt;
   return outcome;
 }
@@ -315,9 +322,9 @@ function runJob(job: BackgroundJob): void {
         );
         const textBatch = useVision
           ? []
-          : pending.slice(0, 6).filter((candidate) => (
-              job.mode !== 'hybrid' || candidate.visualPurpose === 'document'
-            ));
+          : takeDocumentTranslationBatch(pending.slice(0, MAX_DOCUMENT_TRANSLATION_BATCH_ITEMS)
+              .filter(candidate => job.mode !== 'hybrid' || candidate.visualPurpose === 'document')
+              .map(value => ({ value, text: value.text }))).map(item => item.value);
         const outcomes = useVision
           ? [await processVisualBlock(job, block)]
           : await processTextBlocks(job, textBatch);

@@ -81,6 +81,8 @@ type PassageRegionBlock = Pick<PdfDocumentTranslationBlock, 'id' | 'pageNumber' 
 export interface PassageRegion extends PdfDocumentTranslationSourceRegion {
   /** The local label row, not the bounding box of a mathematical expression. */
   emphasis?: PdfDocumentTranslationSourceAnchor;
+  /** Exact printed number, only for an isolated row. Page-relative. */
+  printedLabel?: PdfDocumentTranslationSourceAnchor;
 }
 
 // Snap the small preview to the gap between lines in its own column. Leave
@@ -135,6 +137,9 @@ export function pdfPassageRegion(
     Math.round((item.top + item.height) / page.pageHeight * 100000) === Number(location[3]));
   if (page && labels?.length === 1) {
     const h = labels[0]!.height! / page.pageHeight;
+    if (labels[0]!.width && (equation.rowCount ?? 1) === 1) {
+      region.printedLabel = {leftRatio:x,topRatio:y-h,widthRatio:labels[0]!.width / page.pageWidth,heightRatio:h};
+    }
     const rowTop = Math.max(topRatio, y - h * 1.2);
     const rowBottom = Math.min(bottom, y + h * .5);
     region.emphasis = { ...sourceAnchor, topRatio:rowTop, heightRatio:rowBottom - rowTop };

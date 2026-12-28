@@ -1,5 +1,19 @@
 import {setCopyStateLabel} from '../../ui/copy-feedback';
 import {bindTheme} from '../../ui/theme';
+import {createCommandPalette, type CommandPaletteItem} from '../../ui/command-palette';
+import {
+  createBilingualStyleCommands,
+  createPaletteCommands,
+  createReadingPresetCommands,
+  createThemeCommands,
+} from '../../core/app/command-registry';
+import {
+  createProfileSwitchCommands,
+  summarizeSwitchableProfiles,
+  type SwitchableProfileSummary,
+} from '../../core/app/profile-switcher';
+import { activateApiProfile, getSettings as getSidepanelSettings } from '../../core/settings/repository';
+import { detectActiveReadingPreset } from '../../core/settings/reading-presets';
 import { t, msg, initializeUiLanguage, localizeUiDocument } from '../../core/i18n/ui-language';
 import { browserBrandCopy, browserExtensionDetailsUrl, currentBrowserBrand } from '../../core/platform/browser-brand';
 import {openPassageExplanation,resultPassageInput} from '../../ui/passage-explanation';
@@ -2897,6 +2911,7 @@ const panelMore = element<HTMLDetailsElement>('panel-more');
 bindAnchoredMenus('#panel-more, #bilingual-page-copy-menu', ':scope > div');
 panelMore.addEventListener('click', event => {
   if (!(event.target instanceof Element) || !event.target.closest('button')) return;
+  if (event.target.closest('.panel-palette-swatches')) return;
   panelMore.open = false;
   if (event.target.closest('#formula-view')) queueMicrotask(() => panelMore.querySelector('summary')?.focus({preventScroll:true}));
 });
@@ -3467,6 +3482,96 @@ void getSettings().then((settings) => {
 void loadActiveSession().catch(() => {
   render(undefined);
   setEmptyStatus(t('无法读取当前翻译会话，请重新加载扩展后重试。'), true);
+});
+
+let switchableSidepanelProfiles: SwitchableProfileSummary[] = [];
+const refreshSidepanelProfiles = () => {
+  void getSidepanelSettings().then((s) => {
+    switchableSidepanelProfiles = summarizeSwitchableProfiles(s);
+  }).catch(() => undefined);
+};
+refreshSidepanelProfiles();
+browser.storage.onChanged.addListener((_, area) => {
+  if (area === 'local') refreshSidepanelProfiles();
+});
+
+createCommandPalette({
+  followPageTheme: false,
+  contextLabel: t('Pi 侧栏'),
+  placeholder: t('搜索侧栏操作、双语样式或切换色板…'),
+  getItems: (): CommandPaletteItem[] => {
+    const items: CommandPaletteItem[] = [];
+    if (!bilingualPageControl.hidden) {
+      items.push({
+        id: 'sp-bilingual-primary',
+        label: `${t('网页全文翻译')}：${bilingualPagePrimary.textContent?.trim() || t('开始')}`,
+        group: t('快捷操作'),
+        icon: 'translate',
+        keywords: ['bilingual', 'page', 'translate', '全文', '双语'],
+        run: () => bilingualPagePrimary.click(),
+      });
+      if (bilingualPageState.phase !== 'idle' && bilingualPageState.phase !== 'preview') {
+        items.push(
+          ...createBilingualStyleCommands(
+            'sp',
+            normalizeBilingualPageStyle(bilingualPageState.translationStyle),
+            (style) => void updateBilingualPage(`style-${style}` as BilingualPageAction),
+          ),
+        );
+      }
+    }
+    const regionBtn = document.getElementById('start-web-region') as HTMLButtonElement | null;
+    if (regionBtn && !regionBtn.hidden) {
+      items.push({
+        id: 'sp-web-region',
+        label: t('框选当前网页'),
+        group: t('快捷操作'),
+        icon: 'region',
+        keywords: ['region', 'box', 'ocr', '框选'],
+        run: () => regionBtn.click(),
+      });
+    }
+    const openPdfBtn = document.getElementById('open-pi-reader') as HTMLButtonElement | null;
+    if (openPdfBtn && !openPdfBtn.hidden) {
+      items.push({
+        id: 'sp-open-pdf',
+        label: t('用 Pi PDF 阅读器打开'),
+        group: t('快捷操作'),
+        icon: 'file',
+        keywords: ['pdf', 'reader'],
+        run: () => openPdfBtn.click(),
+      });
+    }
+    items.push(
+      {
+        id: 'sp-settings',
+        label: t('打开完整设置'),
+        group: t('工具与设置'),
+        icon: 'settings',
+        keywords: ['settings', 'options', '设置'],
+        run: () => element<HTMLButtonElement>('open-settings').click(),
+      },
+      ...createReadingPresetCommands(
+        'sp',
+        detectActiveReadingPreset({
+          bilingualPageStyle: normalizeBilingualPageStyle(bilingualPageState.translationStyle),
+        }),
+        (preset) => {
+          if (bilingualPageState.phase !== 'idle' && bilingualPageState.phase !== 'preview') {
+            void updateBilingualPage(`style-${preset.bilingualPageStyle}` as BilingualPageAction);
+          }
+        },
+      ),
+      ...createProfileSwitchCommands('sp', switchableSidepanelProfiles, (profileId) => {
+        void activateApiProfile(profileId).then((updated) => {
+          switchableSidepanelProfiles = summarizeSwitchableProfiles(updated);
+        }).catch(() => undefined);
+      }),
+      ...createPaletteCommands('sp', (palette) => browser.storage.local.set({ piPalettePreference: palette })),
+      ...createThemeCommands('sp', (theme) => browser.storage.local.set({ piThemePreference: theme })),
+    );
+    return items;
+  },
 });
 
 }

@@ -13,6 +13,22 @@ const makeDoc = () => parseFormulaDocument({ formulas: sources.map((source, i) =
 })), recognizedText: '{{m1}} {{m2}} {{m3}} {{m4}}', translation: '得到以下线性系统和优化更新：{{m1}} {{m2}} {{m3}} {{m4}}' });
 
 describe('PDF source-owned equation numbers', () => {
+  it.each([String.raw`x_1=y\tag{ 1 }`,String.raw`x_1=y\tag* { 1 }`])('binds a padded numeric tag once: %s', latex => {
+    const formulaDocument = parseFormulaDocument({ recognizedText: '{{m1}}', translation: '{{m1}}',
+      formulas: [{ id: 'm1', latex, display: true }] });
+    const outcome = pdfBackgroundVisualOutcome({ id: 'P2B1', text: 'x_1=y (1)', visualPurpose: 'document',
+      containsFormula: true, sourceEquations: [sources[0]!], equationNumbers: ['1'] }, { formulaDocument }, 'zh-CN');
+    expect(outcome.formulaReviewMessage).toBeUndefined();
+    expect(outcome.formulaDocument?.formulas[0]).toMatchObject({ latex: 'x_1=y', equationNumber: '1', sourceEquationId: sources[0]!.id });
+    expect(outcome.translatedText.match(/\\tag/gu)).toHaveLength(1);
+  });
+  it.each([' 2 ', ' 1 2 ', '1b'])('does not append a trusted row number to a conflicting tag %s', label => {
+    const doc = makeDoc();
+    doc.formulas[0]!.latex = String.raw`x_1=y\tag{${label}}`;
+    const bound = bindPdfEquationNumbers(doc, sources);
+    expect(bound.formulas[0]!.equationNumber).toBeUndefined();
+    expect(bound.issues.join()).toContain('行绑定冲突');
+  });
   const combinedRows = () => parseFormulaDocument({ formulas: [{ id: 'm1', display: true,
     sourceEquationId: sources[2]!.id, latex: String.raw`\left\{\begin{aligned}x_3&=y\\x_4&=y\end{aligned}\right.` }],
     recognizedText: '{{m1}}', translation: '更新：{{m1}}' });

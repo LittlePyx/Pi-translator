@@ -60,6 +60,12 @@ import {
 } from '../../core/platform/browser-brand';
 import { API_PRESETS } from '../../core/settings/api-presets';
 import {
+  READING_SCENE_PRESETS,
+  detectActiveReadingPreset,
+  type ReadingScenePresetId,
+} from '../../core/settings/reading-presets';
+import { bindLocalModelDetector } from './local-model-detect';
+import {
   exportSettingsConfiguration,
   importSettingsConfiguration,
   importConfigurationReadingPreferences,
@@ -92,6 +98,10 @@ import {
   getRetainedPdfDocumentTranslationStorageSummary,
   PDF_DOCUMENT_TRANSLATION_RETAINED_STORAGE_KEY,
 } from '../../core/pdf/document-translation-session';
+import {
+  BILINGUAL_PAGE_STYLE_STORAGE_KEY,
+  normalizeBilingualPageStyle,
+} from '../../core/translation/bilingual-page';
 import {
   clearRetainedBilingualPageSession,
   getRetainedBilingualPageStorageSummary,
@@ -2110,8 +2120,69 @@ async function applyRequestedSettingsFocus():Promise<void>{
     queueMicrotask(()=>{target.scrollIntoView({block:'center'});target.focus()});
   }
 }
+bindLocalModelDetector({
+  button: document.getElementById('detect-local-models') as HTMLButtonElement | null,
+  status: document.getElementById('local-model-detect-status'),
+  apiPreset,
+  apiBaseUrl,
+  apiKeyInput,
+  modelInput,
+  modelList,
+});
+const readingSceneTabs = document.getElementById('reading-scene-presets-tabs');
+const readingSceneHint = document.getElementById('reading-scene-preset-hint');
+const renderReadingScenePresets = (activeId: ReadingScenePresetId | undefined) => {
+  if (!readingSceneTabs) return;
+  readingSceneTabs.replaceChildren();
+  const activePreset = READING_SCENE_PRESETS.find((p) => p.id === activeId);
+  if (readingSceneHint) {
+    readingSceneHint.textContent = activePreset
+      ? t(activePreset.hint)
+      : t('一键套用翻译风格、双语排版与公式渲染组合（也可按 Alt+K 随时切换）。');
+  }
+  for (const preset of READING_SCENE_PRESETS) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'reading-scene-tab';
+    btn.textContent = t(preset.label);
+    btn.title = t(preset.hint);
+    btn.setAttribute('aria-pressed', String(preset.id === activeId));
+    btn.addEventListener('click', () => {
+      styleSelect.value = preset.style;
+      autoRenderLatex.checked = preset.autoRenderLatex;
+      void Promise.all([
+        mutateSettings((current) => {
+          const nextSettings = {
+            ...current,
+            style: preset.style,
+            autoRenderLatex: preset.autoRenderLatex,
+          };
+          return { nextSettings, value: nextSettings };
+        }),
+        browser.storage.local.set({ [BILINGUAL_PAGE_STYLE_STORAGE_KEY]: preset.bilingualPageStyle }),
+      ])
+        .then(([result]) => {
+          loadedSettingsBaseline = result.value;
+          renderReadingScenePresets(preset.id);
+          setStatus(msg`已切换阅读场景：${t(preset.label)}`);
+        })
+        .catch(() => setStatus(t('切换场景失败，请重试。'), true));
+    });
+    readingSceneTabs.append(btn);
+  }
+};
 void load()
   .then(async()=>{
+    const storedStyle = await browser.storage.local
+      .get(BILINGUAL_PAGE_STYLE_STORAGE_KEY)
+      .then((raw) => normalizeBilingualPageStyle(raw[BILINGUAL_PAGE_STYLE_STORAGE_KEY]))
+      .catch(() => 'standard' as const);
+    renderReadingScenePresets(
+      detectActiveReadingPreset({
+        style: loadedSettingsBaseline?.style,
+        bilingualPageStyle: storedStyle,
+      }),
+    );
     if(requestedSection==='cost'&&!onboardingDialog.open){const cost=element<HTMLDetailsElement>('settings-cost');cost.scrollIntoView({block:'start'});cost.querySelector<HTMLElement>('summary')?.focus({preventScroll:true})}
     await claimRequestedSettingsRecovery();
     await applyRequestedSettingsFocus();

@@ -1,5 +1,6 @@
 import { t, msg } from '../core/i18n/ui-language';
 import type { PassageInput } from '../core/content/passage-explanation';
+import type { ChatReference } from '../core/pdf/reading-conversations';
 
 export interface PassageReturn {
   kind: 'passage';
@@ -29,6 +30,7 @@ export interface PassagePlan {
   choices: PassageChoice[];
   resolve: PassageResolver;
   refresh: () => Promise<PassageResolver>;
+  references?(selection:readonly string[],input:PassageInput):ChatReference[][];
   locate: (id: string | undefined, reference: number, back: PassageReturn) => void;
 }
 
