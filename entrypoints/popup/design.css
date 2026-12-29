@@ -348,6 +348,14 @@ header strong { display:block; overflow:hidden; text-overflow:ellipsis; white-sp
   color: var(--pi-text);
   background: var(--pi-subtle);
 }
+@media (max-width: 260px) {
+  .popup-secondary-grid {
+    grid-template-columns: 1fr;
+  }
+  .popup-secondary-grid > button {
+    white-space: normal;
+  }
+}
 .popup-footer {
   align-items: center;
   gap: 8px;

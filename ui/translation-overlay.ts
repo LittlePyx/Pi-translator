@@ -2140,6 +2140,8 @@ export class TranslationOverlay {
       // Page CSS zoom and transformed ancestors can change the scale and
       // origin for fixed positioning. Hit-test in viewport coordinates.
       element.style.visibility = 'hidden';
+      const prevAnimation = element.style.animation;
+      element.style.animation = 'none';
       try {
         this.applyPosition(element, {left:0, top:0});
         const origin = element.getBoundingClientRect();
@@ -2153,6 +2155,7 @@ export class TranslationOverlay {
           top: (next.top - origin.top) * element.offsetHeight / origin.height,
         });
       } finally {
+        element.style.animation = prevAnimation;
         element.style.visibility = '';
       }
     }

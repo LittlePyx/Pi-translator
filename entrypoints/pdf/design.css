@@ -1272,23 +1272,24 @@ html[data-pdf-night-filter="true"] .pdf-portal-image {
 .pdf-link-peek-pin:hover {
   background: var(--pi-subtle);
 }
-/* PDFMathTranslate-inspired ultra-slim per-page minimap with generous 12px hit zone & zero jitter */
+/* PDFMathTranslate-inspired ultra-slim per-page minimap flush inside toolbar bottom edge (zero overhang) */
 .pdf-page-minimap {
   position: absolute;
   left: 0;
   right: 0;
-  bottom: -10px;
+  bottom: 0;
   z-index: 6;
   display: flex;
-  align-items: flex-start;
+  align-items: flex-end;
   gap: 2px;
-  height: 12px;
-  padding: 2px 2px 6px;
+  height: 5px;
+  padding: 1px 2px 0;
   background: transparent;
-  transition: background-color 130ms ease;
+  transition: height 130ms ease, background-color 130ms ease;
 }
 .pdf-page-minimap[hidden] { display: none; }
 .pdf-page-minimap:hover {
+  height: 10px;
   background: color-mix(in srgb, var(--pi-surface) 92%, transparent);
 }
 .pdf-minimap-tick {

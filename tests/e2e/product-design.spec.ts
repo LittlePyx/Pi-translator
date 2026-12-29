@@ -107,8 +107,8 @@ test('captures the quick popup and the in-page translation reading surface',asyn
     await expect(popup.locator('#popup-service-details')).not.toHaveAttribute('open');
     await expect(popup.locator('#feature-guide')).toBeHidden();
     await expect(popup.locator('#api-profile-field')).toBeHidden();await expect(popup.locator('#site-control')).toBeHidden();
-    await expect(popup.locator('#open-web-region')).toBeHidden();await expect(popup.locator('#open-library')).toBeVisible();
-    expect(await popup.locator('main').evaluate(element=>element.getBoundingClientRect().height)).toBeLessThan(320);
+    await expect(popup.locator('#open-web-region')).toBeVisible();await expect(popup.locator('#open-library')).toBeVisible();
+    expect(await popup.locator('main').evaluate(element=>element.getBoundingClientRect().height)).toBeLessThan(350);
     await popup.locator('main').screenshot({path:testInfo.outputPath('popup-light.png')});await popup.emulateMedia({colorScheme:'dark'});await popup.locator('main').screenshot({path:testInfo.outputPath('popup-dark.png')});
     await popup.locator('#popup-more-actions > summary').click();await expect(popup.locator('#api-profile-field')).toBeHidden();await popup.locator('main').screenshot({path:testInfo.outputPath('popup-more-dark.png')});await popup.emulateMedia({colorScheme:'light'});await popup.locator('main').screenshot({path:testInfo.outputPath('popup-more-light.png')});await popup.emulateMedia({colorScheme:'dark'});
     await popup.locator('#popup-service-details > summary').click();await expect(popup.locator('#text-api-status')).toBeVisible();

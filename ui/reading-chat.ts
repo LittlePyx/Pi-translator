@@ -267,6 +267,8 @@ export function createReadingChat(options: ChatOptions) {
   let slashDismissedForValue = '';
   const scopeLabel = archive?.tools.querySelector<HTMLSpanElement>('.pdf-chat-more-label');
   const initialScopeText = scopeLabel?.textContent ?? archive?.tools.textContent ?? '';
+  const initialScopeCustom = archive?.tools.dataset.custom ?? 'false';
+  let implicitScopeApplied = false;
   const current = () => !disposed && !paused && options.current();
   const outdated = () => t('内容已变化，请重新打开对话。');
   const idle = () => t(archive?.persistent?'Enter 发送 · / 指令 · 本机保存':'Enter 发送 · / 指令');
@@ -435,13 +437,18 @@ export function createReadingChat(options: ChatOptions) {
         if (implicitPage) {
           scopeLabel.textContent = snapshot!.context.label;
           archive.tools.dataset.custom = 'true';
-        } else if (archive.tools.dataset.custom !== 'true') {
+          implicitScopeApplied = true;
+        } else if (implicitScopeApplied) {
           scopeLabel.textContent = initialScopeText;
+          archive.tools.dataset.custom = initialScopeCustom;
+          implicitScopeApplied = false;
         }
       } else if (implicitPage) {
         archive.tools.textContent = snapshot!.context.label;
-      } else if (initialScopeText) {
+        implicitScopeApplied = true;
+      } else if (implicitScopeApplied) {
         archive.tools.textContent = initialScopeText;
+        implicitScopeApplied = false;
       }
     }
     intro.hidden = !!log.querySelector('.pi-chat-turn') || !!job || !!queued || !!field.value.trim();

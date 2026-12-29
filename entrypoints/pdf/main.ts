@@ -358,6 +358,8 @@ function element<T extends HTMLElement>(id: string): T {
 }
 
 const fileInput = element<HTMLInputElement>('file-input');
+let loadedPassageExplanation: typeof import('../../ui/passage-explanation') | undefined;
+let loadedShortcutsHelp: ReturnType<typeof import('./pdf-shortcuts-help').bindPdfShortcutsHelp> | undefined;
 const toolbar = element<HTMLElement>('pdf-toolbar');
 const readerMenu = element<HTMLDetailsElement>('pdf-reader-menu');
 // Reuse the same controls and listeners at both widths; never duplicate IDs or state.
@@ -10099,8 +10101,6 @@ if (isPlainEmptyLaunchpad) {
 chooseFile.disabled=emptyOpen.disabled=false;
 if(fileInput.files?.length)openSelectedLocalPdf();
 
-let loadedPassageExplanation: typeof import('../../ui/passage-explanation') | undefined;
-let loadedShortcutsHelp: ReturnType<typeof import('./pdf-shortcuts-help').bindPdfShortcutsHelp> | undefined;
 const pdfShortcutsHelp = {
   open() {
     if (loadedShortcutsHelp) { loadedShortcutsHelp.open(); return; }

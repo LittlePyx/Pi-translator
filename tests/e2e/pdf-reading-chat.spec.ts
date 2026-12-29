@@ -70,7 +70,7 @@ test('simplifies asking about a selection and cancels pending sends on edit or s
     expect(requests[0].scope).toBe('selection');
     expect(requests[0].passages.map((p:any)=>p.originalText)).toEqual(['Selection']);
     await panel.locator('#pdf-chat-quote').click();
-    await expect(panel.locator('#pdf-chat-more')).toHaveText('全文');
+    await expect(panel.locator('[data-scope="paper"]')).toHaveAttribute('aria-pressed', 'true');
     await field.fill('这页讲什么？');
     await field.press('Enter');
     await expect(panel.locator('.pi-chat-answer')).toHaveCount(2);
@@ -390,9 +390,9 @@ test('locates two local equations on separate pages with no translation request'
     await reader.setViewportSize({width:1340,height:850});
     const panel=await open(reader,process.env.PI_FLOW_REGRESSION_SOURCE!);
     await expect(panel.locator('textarea')).toBeFocused();
-    await expect(panel.locator('#pdf-chat-scopes')).toBeHidden();
+    await expect(panel.locator('#pdf-chat-scopes')).toBeVisible();
     await expect(panel.locator('.pi-chat-memory')).toHaveCount(0);
-    await expect(panel.locator('#pdf-chat-more')).toHaveText('全文');
+    await expect(panel.locator('[data-scope="paper"]')).toHaveAttribute('aria-pressed', 'true');
     await expect(reader.locator('.textLayer span').first()).toBeVisible();
     await panel.locator('#pdf-chat-close').click();
     await expect(panel).toBeHidden();

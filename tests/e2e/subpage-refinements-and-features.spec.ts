@@ -136,7 +136,8 @@ test('popup quick lookup box provides 0ms offline preview, bidirectional AI tran
 
     const vocabBtn = resultCard.locator('.pi-quick-lookup-vocab');
     await vocabBtn.click();
-    await expect(vocabBtn).toContainText('已收藏');
+    await expect(vocabBtn).toHaveAttribute('aria-pressed', 'true');
+    await expect(vocabBtn).toHaveClass(/active/);
 
     await lookupInput.fill('研究特征值与收敛速度');
     await lookupInput.press('Enter');

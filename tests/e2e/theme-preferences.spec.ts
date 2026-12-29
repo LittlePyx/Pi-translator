@@ -1,5 +1,12 @@
+import type { Page } from '@playwright/test';
 import {test,expect,context,page,extensionId,installEdgeExtensionHooks,selectElementText,ARTICLE_FIXTURE_URL,OVERLEAF_FIXTURE_URL,textRequests,visionRequests} from './support/edge-extension-fixture';
 installEdgeExtensionHooks();
+async function choosePopupTheme(popup:Page,mode:'auto'|'light'|'dark'):Promise<void>{
+ const menu=popup.locator('#popup-palette-menu');
+ if(await menu.getAttribute('open')===null)await menu.locator(':scope > summary').click();
+ await menu.locator(`[data-theme-segment="${mode}"]`).click();
+ if(await menu.getAttribute('open')!==null)await menu.locator(':scope > summary').click();
+}
 test('synchronizes appearance across open surfaces while preserving API drafts and webpage theme',async({},info)=>{
  const worker=context.serviceWorkers()[0]!;
  const before=await worker.evaluate(()=> (globalThis as any).chrome.storage.local.get(null));
@@ -15,7 +22,7 @@ test('synchronizes appearance across open surfaces while preserving API drafts a
   const surfaces=[options,popup,reader,side];
   for(const surface of surfaces)await surface.emulateMedia({colorScheme:'light'});
   for(const mode of ['dark','light'] as const){
-   await popup.locator('[data-theme-choice]').selectOption(mode);
+   await choosePopupTheme(popup,mode);
    for(const surface of surfaces){
     await expect(surface.locator('html')).toHaveAttribute('data-pi-theme',mode);
     await expect.poll(()=>surface.evaluate(()=>getComputedStyle(document.documentElement).getPropertyValue('--pi-surface').trim())).toBe(mode==='dark'?'#222222':'#ffffff');
@@ -30,7 +37,7 @@ test('synchronizes appearance across open surfaces while preserving API drafts a
   await expect(overlay).toHaveAttribute('data-pi-theme','light');
   await popup.reload();
   await expect(popup.locator('[data-theme-choice]')).toHaveValue('light');
-  await popup.locator('[data-theme-choice]').selectOption('auto');
+  await choosePopupTheme(popup,'auto');
   await reader.emulateMedia({colorScheme:'dark'});
   await expect(reader.locator('html')).toHaveAttribute('data-pi-theme','dark');
   await reader.emulateMedia({colorScheme:'light'});
@@ -49,7 +56,7 @@ test('synchronizes appearance across open surfaces while preserving API drafts a
   await expect(control.locator('output')).toContainText('已完成');
   await expect(control).toHaveAttribute('data-pi-theme','dark');
   const completedCalls=textRequests.length+visionRequests.length;
-  await popup.locator('[data-theme-choice]').selectOption('light');
+  await choosePopupTheme(popup,'light');
   await expect(control).toHaveAttribute('data-pi-theme','light');
   const after=await worker.evaluate(()=> (globalThis as any).chrome.storage.local.get(null));
   expect(after.extensionSettings).toEqual(before.extensionSettings);
@@ -76,8 +83,8 @@ test('applies all reading palettes in both modes with readable text and no setti
   await selectElementText('#source');
   for(const palette of ['neutral','blue','graphite','paper','sage','teal','violet','rose']){
    await options.locator('[data-palette-choice="'+palette+'"]').click();
-   for(const mode of ['light','dark']){
-    await popup.locator('[data-theme-choice]').selectOption(mode);
+   for(const mode of ['light','dark'] as const){
+    await choosePopupTheme(popup,mode);
     await expect(page.locator('#tex-selection-translator-root')).toHaveAttribute('data-pi-palette',palette);
     for(const surface of [options,popup]){
      await expect(surface.locator('html')).toHaveAttribute('data-pi-palette',palette);

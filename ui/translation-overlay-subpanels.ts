@@ -268,7 +268,8 @@ export function buildOverleafWritingBar(options: {
   writingBar.setAttribute('role', 'group');
   writingBar.setAttribute('aria-label', t('学术写作快捷润色（锁定 LaTeX）'));
   for (const preset of OVERLEAF_WRITING_ACTIONS) {
-    const btn = createButton(t(preset.shortLabel), 'overleaf-writing-action', t(preset.menuLabel));
+    const btn = createButton(t(preset.shortLabel), 'overleaf-writing-action');
+    btn.title = t(preset.menuLabel);
     btn.addEventListener('click', () => {
       onAdjust(buildOverleafAdjustmentPayload(preset, result.targetLanguage));
     });

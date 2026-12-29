@@ -297,12 +297,16 @@ export function openPassageExplanation(baseInput: PassageInput, options: {
     }
   }
   const cancel = () => {
+    const wasBusy = busy;
     epoch++;
     if (requestId) {
       void send({ type:'CANCEL_PASSAGE_EXPLANATION', payload:{ requestId } }).catch(() => undefined);
       requestId = undefined;
     }
     busy = loading = false;
+    if (wasBusy && !(inlineChat && result.contains(inlineChat.root))) {
+      renderPoints();
+    }
   };
   function changed(changes: Record<string, unknown>, area: string) {
     if (!(area === 'local' && (changes.extensionSettings || changes.documentTranslationMemoryV1) ||

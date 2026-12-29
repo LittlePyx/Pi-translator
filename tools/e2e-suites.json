@@ -73,7 +73,10 @@
     "tests/e2e/reading-assistance-followup.spec.ts",
     "tests/e2e/reading-navigation.spec.ts",
     "tests/e2e/note-workflow-ai.spec.ts",
-    "tests/e2e/reading-hints.spec.ts"
+    "tests/e2e/reading-hints.spec.ts",
+    "tests/e2e/pdf-hybrid.spec.ts",
+    "tests/e2e/pdf-reading-chat.spec.ts",
+    "tests/e2e/selection-trigger-position.spec.ts"
   ],
   "optIn": [
     {

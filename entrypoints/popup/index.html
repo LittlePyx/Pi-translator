@@ -59,10 +59,6 @@
           <option value="es">Español</option>
         </select>
       </label>
-      <label id="api-profile-field" class="popup-profile-row" hidden>
-        <span data-i18n-parts="[[0,&quot;模型&quot;]]">模型</span>
-        <select id="api-profile" aria-label="切换模型配置" data-i18n-aria-label="切换模型配置"></select>
-      </label>
       </div>
       <section id="quick-lookup-host" class="quick-lookup-host" aria-label="快速查词与互译" data-i18n-aria-label="快速查词与互译"></section>
       <section id="bilingual-language-confirmation" class="bilingual-language-confirmation" role="alert" hidden>
@@ -109,6 +105,10 @@
       </section>
       <details id="popup-service-details" class="service-details">
         <summary><span class="service-title" data-i18n-parts="[[0,&quot;接口与快捷键&quot;]]">接口与快捷键</span><span data-i18n-parts="[[0,&quot;检查中&quot;]]" id="popup-service-state">检查中</span></summary>
+        <label id="api-profile-field" class="popup-profile-row" hidden>
+          <span data-i18n-parts="[[0,&quot;翻译接口&quot;]]">翻译接口</span>
+          <select id="api-profile" aria-label="切换模型配置" data-i18n-aria-label="切换模型配置"></select>
+        </label>
         <section data-i18n-aria-label="API 能力状态" class="capability-status" aria-label="API 能力状态">
           <button id="text-api-status" class="capability-item" type="button">
             <span class="capability-dot" aria-hidden="true"></span>
