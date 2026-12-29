@@ -726,7 +726,7 @@ test('explains the original prose of a locked equation without exposing its draf
     expect(await action.evaluate(el => {
       const a = el.getBoundingClientRect();
       const b = el.closest('[data-translation-block]')!.getBoundingClientRect();
-      return a.right <= b.right + 4 && a.bottom <= b.top + 24;
+      return a.right <= b.right + 4 && a.top >= b.top - 4 && a.bottom <= b.top + 36;
     })).toBe(true);
     await action.click();
     const dialog = reader.locator('.pi-passage-explanation[open]');
