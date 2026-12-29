@@ -646,6 +646,7 @@ export async function selectElementText(selector: string): Promise<void> {
   await page.evaluate((targetSelector) => {
     const target = document.querySelector(targetSelector);
     if (!target) throw new Error(`Missing selection target: ${targetSelector}`);
+    target.scrollIntoView({ block: 'nearest' });
     const range = document.createRange();
     range.selectNodeContents(target);
     const selection = window.getSelection();

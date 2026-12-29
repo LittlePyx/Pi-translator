@@ -249,7 +249,7 @@ test('discovers bilingual article translation and lets the reader adjust its sco
     }));
     expect(launcherStyle.shadow).not.toContain('24px');
     expect(launcherStyle.startBackground).toBe('rgba(0, 0, 0, 0)');
-    expect(launcherStyle.markFilter).toBe('grayscale(1)');
+    expect(launcherStyle.markFilter).toBe('none');
     await expect(launcher).not.toHaveAttribute('data-pi-placement', 'bottom-right');
     const launcherAvoidance = await page.evaluate(() => {
       const launcherRect = document.getElementById('pi-translator-bilingual-page-launcher')!

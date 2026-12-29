@@ -1481,14 +1481,20 @@ export function createBilingualPageTranslator(
 
   function placeControl(): void {
     if (!controlHost?.isConnected) return;
-    const rect = controlHost.getBoundingClientRect();
     const obstacles = piOverlayObstacles();
     // Prefer free space beside the selection card/sidebar. On narrow screens
     // the control remains above it so confirmation and cancel stay reachable.
+    const bar = controlHost.shadowRoot?.querySelector<HTMLElement>('.bar');
     const preview = controlHost.shadowRoot?.querySelector<HTMLElement>('.paragraph-check:not([hidden])');
     const sidebar = document.getElementById('tex-selection-translator-root')?.dataset.piView === 'sidebar';
-    const available = innerWidth - 40 - (sidebar ? obstacles[0]?.width ?? 0 : 0);
-    if (preview) preview.style.maxWidth = available >= 220 ? `${Math.floor(available)}px` : '';
+    const sidebarObstacle = sidebar ? obstacles[0] : undefined;
+    const available = sidebarObstacle
+      ? Math.min(innerWidth - 40 - sidebarObstacle.width, sidebarObstacle.left - 26)
+      : innerWidth - 40;
+    const maxFit = available >= 220 ? `${Math.floor(available)}px` : '';
+    if (preview) preview.style.maxWidth = maxFit;
+    if (bar) bar.style.maxWidth = sidebar && maxFit ? maxFit : '';
+    const rect = controlHost.getBoundingClientRect();
     const width = Math.max(rect.width, preview?.offsetWidth ?? 0);
     const height = rect.height + (preview ? preview.offsetHeight + 8 : 0);
     const right = new DOMRect(innerWidth - 16 - width, rect.bottom - height, width, height);

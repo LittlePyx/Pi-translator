@@ -924,6 +924,7 @@ for(const failure of ['concurrent correction','term settings change','unrelated 
       // The original crop finishes separately from the local repair result.
       // Neither showing it nor hiding it should displace a pending decision.
       const source = block.locator('.pdf-formula-review-details:not(.pdf-pending-repair)');
+      if (await source.getAttribute('open') === null) await source.locator('summary').click();
       await expect(source.locator('img')).toBeVisible();
       const top = await summary.evaluate(el => el.getBoundingClientRect().top);
       await source.locator('summary').click();

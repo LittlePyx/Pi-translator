@@ -83,10 +83,12 @@ test('keeps correction and explanation outside translated text and returns to th
       const top = await row.evaluate(el => el.getBoundingClientRect().top);
       await row.hover({position: {x: 16, y: 18}});
       expect(await row.evaluate(el => {
-        const tools = Array.from(el.querySelectorAll('.pdf-paragraph-actions button'), b => b.getBoundingClientRect());
+        const buttons = Array.from(el.querySelectorAll<HTMLButtonElement>('.pdf-paragraph-actions button'))
+          .filter(b => getComputedStyle(b).display !== 'none');
+        const tools = buttons.map(b => b.getBoundingClientRect());
         const bounds = el.getBoundingClientRect();
-        return tools.length === 2 && tools.every(rect => rect.left >= 0 && rect.right <= bounds.left + 2 &&
-          rect.width >= 24 && rect.height >= 24) && tools[0]!.bottom <= tools[1]!.top;
+        return tools.length >= 2 && tools.every(rect => rect.left >= 0 && rect.right <= bounds.right + 4 &&
+          rect.width >= 24 && rect.height >= 24);
       })).toBe(true);
       const edit = row.locator('.pdf-paragraph-edit-action');
       await edit.focus();

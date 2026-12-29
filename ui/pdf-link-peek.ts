@@ -365,7 +365,7 @@ export function createPdfLinkPeekController(options: PdfLinkPeekOptions): PdfLin
         }
       });
     }
-    head.append(label, ...(pinBtn ? [pinBtn] : []), expand, jump);
+    head.append(label, expand, jump, ...(pinBtn ? [pinBtn] : []));
     card.append(head, body);
     card.addEventListener('pointerenter', clearTimers);
     card.addEventListener('pointerleave', scheduleDismiss);

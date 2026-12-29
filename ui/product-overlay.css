@@ -523,8 +523,8 @@ button, .icon, .source-location, .history-search-field, .recognized-editor, .min
 }
 @media (prefers-reduced-motion: no-preference) {
   @keyframes pi-trigger-pop {
-    from { opacity: 0; transform: translateY(3px) scale(.92); }
-    to { opacity: 1; transform: translateY(0) scale(1); }
+    from { opacity: 0; }
+    to { opacity: 1; }
   }
   @keyframes pi-card-pop {
     from { opacity: 0; }
@@ -686,6 +686,9 @@ button, .icon, .source-location, .history-search-field, .recognized-editor, .min
 .result-surface .lexical-primary {
   display: grid;
   gap: 6px;
+}
+.result-surface .lexical-primary[hidden] {
+  display: none;
 }
 .result-surface .lexical-meaning {
   font-size: 16px;

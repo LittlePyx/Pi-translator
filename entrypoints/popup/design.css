@@ -326,6 +326,9 @@ header strong { display:block; overflow:hidden; text-overflow:ellipsis; white-sp
 .popup-secondary-grid:not(:has(> button:not([hidden]))) {
   display: none;
 }
+.popup-secondary-grid > button[hidden] {
+  display: none;
+}
 .popup-secondary-grid > button {
   display: flex;
   align-items: center;
@@ -352,7 +355,10 @@ header strong { display:block; overflow:hidden; text-overflow:ellipsis; white-sp
   .popup-secondary-grid {
     grid-template-columns: 1fr;
   }
-  .popup-secondary-grid > button {
+  .popup-secondary-grid > button[hidden] {
+  display: none;
+}
+.popup-secondary-grid > button {
     white-space: normal;
   }
 }

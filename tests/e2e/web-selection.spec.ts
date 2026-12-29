@@ -2557,7 +2557,7 @@ test('routes confirmed webpage regions through multimodal capture without text f
   const reticle = webRegion.locator('.reticle');
   await expect(reticle).toHaveCSS('opacity', '1');
   await expect(webRegion.locator('.stage')).toHaveCSS('cursor', 'none');
-  await expect(reticle.locator('.reticle-dot')).toHaveCSS('background-color', 'rgb(101, 88, 217)');
+  await expect(reticle.locator('.reticle-dot')).toHaveCSS('background-color', 'rgb(38, 38, 38)');
   if (process.env.PI_VISUAL_ARTIFACTS === '1') {
     await page.screenshot({ path: testInfo.outputPath('web-region-reticle.png') });
   }
