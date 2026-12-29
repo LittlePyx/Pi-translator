@@ -34,7 +34,7 @@ async function checkPaperView(reader:Page,screenshot:(name:string)=>string){
   await reader.setViewportSize({width:1100,height:900});await reader.emulateMedia({colorScheme:'light'});
 }
 async function exportHtml(reader:Page,file:string){
-  const menu=reader.locator('#pdf-document-translation-copy-menu');if(await menu.getAttribute('open')===null)await menu.locator(':scope > summary').click();
+  await reader.locator('#pdf-document-translation-export-open').click();
   const pending=reader.waitForEvent('download');await reader.locator('#pdf-document-translation-download-html').click();await(await pending).saveAs(file);
   const html=await readFile(file,'utf8');expect(html).toContain('data-paper-role="title"');expect(html).toContain('data-paper-role="authors"');expect(html).toContain('data-paper-role="publication"');
   return html;
@@ -81,7 +81,7 @@ test('reuses real saved paper translations with display-only roles and keeps all
     await expect(reader.locator('.pdf-document-translation-block')).toHaveCount(101);await expect(reader.locator('.pi-equation-tag')).toHaveCount(20);
     await checkPaperView(reader,n=>info.outputPath(`actual-${n}`));
     const html=await exportHtml(reader,info.outputPath('actual-bilingual.html'));expect(html).toContain('2015');
-    const menu=reader.locator('#pdf-document-translation-copy-menu');if(await menu.getAttribute('open')===null)await menu.locator(':scope > summary').click();const pending=context.waitForEvent('page');await reader.locator('#pdf-document-translation-print-layout').click();preview=await pending;await expect(preview.locator('body')).toHaveAttribute('data-pi-layout-ready','true',{timeout:90000});
+    await reader.locator('#pdf-document-translation-export-open').click();const pending=context.waitForEvent('page');await reader.locator('#pdf-document-translation-print-layout').click();preview=await pending;await expect(preview.locator('body')).toHaveAttribute('data-pi-layout-ready','true',{timeout:90000});
     await expect(preview.locator('[data-paper-role="title"] h1')).toHaveCount(1);await expect(preview.locator('[data-paper-role="publication"]')).toContainText('2015');await expect(preview.locator('.pi-equation-tag')).toHaveCount(20);
     const overflow=await preview.locator('[data-layout-translation-page]').evaluateAll(nodes=>nodes.filter(n=>n.scrollWidth>n.clientWidth+1||n.scrollHeight>n.clientHeight+1).length);expect(overflow).toBe(0);
     await preview.locator('[data-layout-translation-page]').first().screenshot({path:info.outputPath('actual-print-first.png')});

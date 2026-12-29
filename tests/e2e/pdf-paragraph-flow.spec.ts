@@ -22,8 +22,7 @@ async function restore(reader: Page, record: any, file: string | {name: string; 
 }
 
 async function exportLayout(reader: Page): Promise<Page> {
-  const menu = reader.locator('#pdf-document-translation-copy-menu');
-  if (await menu.getAttribute('open') === null) await menu.locator(':scope > summary').click();
+  await reader.locator('#pdf-document-translation-export-open').click();
   const popup = context.waitForEvent('page');
   await reader.locator('#pdf-document-translation-print-layout').click();
   const preview = await popup;
@@ -335,8 +334,7 @@ test('keeps a section hierarchy with its following paragraph through correction 
     await reader.screenshot({path: info.outputPath('heading-reading-narrow.png')});
     await reader.setViewportSize({width: 1200, height: 900});
     for (const [action, name] of [['pdf-document-translation-download-translation', 'translation.md'], ['pdf-document-translation-download-html', 'bilingual.html']]) {
-      const menu = reader.locator('#pdf-document-translation-copy-menu');
-      if (await menu.getAttribute('open') === null) await menu.locator(':scope > summary').click();
+      await reader.locator('#pdf-document-translation-export-open').click();
       const pending = reader.waitForEvent('download'); await reader.locator(`#${action}`).click();
       await (await pending).saveAs(info.outputPath(name!));
       const text = await readFile(info.outputPath(name!), 'utf8');

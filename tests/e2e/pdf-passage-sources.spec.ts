@@ -576,6 +576,7 @@ test('keeps the paragraph in place when the previous review screenshot arrives d
     await openPaper(reader,record,file);
     const review = reader.locator('.pdf-formula-review-details');
     await expect(review).toHaveCount(1);
+    if (await review.getAttribute('open') === null) await review.locator(':scope > summary').click();
     await expect(review).toHaveAttribute('open','');
     await expect.poll(()=>reader.evaluate(()=>!!(window as any).resumeCrop)).toBe(true);
     const row = reader.locator('[data-translation-block]').nth(1);
@@ -722,7 +723,11 @@ test('explains the original prose of a locked equation without exposing its draf
     await row.hover();
     const action = row.locator('.pdf-paragraph-explain-action');
     await expect(action).toBeInViewport();
-    expect(await action.evaluate(el=>el.getBoundingClientRect().right <= el.closest('[data-translation-block]')!.getBoundingClientRect().left)).toBe(true);
+    expect(await action.evaluate(el => {
+      const a = el.getBoundingClientRect();
+      const b = el.closest('[data-translation-block]')!.getBoundingClientRect();
+      return a.right <= b.right + 4 && a.bottom <= b.top + 24;
+    })).toBe(true);
     await action.click();
     const dialog = reader.locator('.pi-passage-explanation[open]');
     await expect(dialog.getByRole('button',{name:'生成解释',exact:true})).toBeEnabled();

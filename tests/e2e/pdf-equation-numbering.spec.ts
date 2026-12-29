@@ -108,7 +108,7 @@ for (const textOnly of [true, false]) {
         await expect(details).not.toHaveAttribute('open');
         await reader.setViewportSize({width:1280,height:720});
       }
-      await reader.locator('#pdf-document-translation-copy-menu > summary').click();
+      await reader.locator('#pdf-document-translation-export-open').click();
       const downloading = reader.waitForEvent('download');
       await reader.locator('#pdf-document-translation-download-bilingual').click();
       const markdown = await readFile((await (await downloading).path())!, 'utf8');
@@ -237,7 +237,7 @@ test(`binds real HATNet source labels with tag-free simulated replies, conflict=
     const beforeLocal = requests;
     if (!conflict) {
       for (const format of ['translation', 'bilingual', 'html']) {
-        await reader.locator('#pdf-document-translation-copy-menu > summary').click();
+        await reader.locator('#pdf-document-translation-export-open').click();
         const downloading = reader.waitForEvent('download');
         await reader.locator(`#pdf-document-translation-download-${format}`).click();
         const download = await downloading;
@@ -246,7 +246,7 @@ test(`binds real HATNet source labels with tag-free simulated replies, conflict=
         if (format !== 'html') expect(text.match(/\\tag\{15\}/gu)).toHaveLength(1);
         await writeFile(testInfo.outputPath(`numbered-export.${format === 'html' ? 'html' : `${format}.md`}`), text);
       }
-      await reader.locator('#pdf-document-translation-copy-menu > summary').click();
+      await reader.locator('#pdf-document-translation-export-open').click();
       const opened = context.waitForEvent('page');
       await reader.locator('#pdf-document-translation-print-layout').click();
       const preview = await opened;

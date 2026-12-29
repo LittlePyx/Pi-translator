@@ -287,17 +287,18 @@ test('previews and batch-translates a complete PDF in the reader panel', async (
       });
     });
     const copyMenu = panel.locator('#pdf-document-translation-copy-menu');
+    const exportOpen = panel.locator('#pdf-document-translation-export-open');
     await expect(copyMenu).toBeVisible();
-    await copyMenu.locator(':scope > summary').click();
-    await panel.locator('#pdf-document-translation-copy-translation').click();
+    await exportOpen.click();
+    await pdfPage.locator('#pdf-document-translation-copy-translation').click();
     await expect(panel.locator('#pdf-document-translation-copy-feedback')).toContainText('2 段译文');
     const pureTranslation = await pdfPage.evaluate(() => (
       globalThis as typeof globalThis & { __piCopiedText?: string }
     ).__piCopiedText ?? '');
     expect(pureTranslation).toContain('批量生成的学术译文');
     expect(pureTranslation).not.toContain('The first PDF page explains');
-    await copyMenu.locator(':scope > summary').click();
-    await panel.locator('#pdf-document-translation-copy-bilingual').click();
+    await exportOpen.click();
+    await pdfPage.locator('#pdf-document-translation-copy-bilingual').click();
     await expect(panel.locator('#pdf-document-translation-copy-feedback'))
       .toContainText('双语 Markdown');
     const bilingualMarkdown = await pdfPage.evaluate(() => (
@@ -306,9 +307,9 @@ test('previews and batch-translates a complete PDF in the reader panel', async (
     expect(bilingualMarkdown).toContain('## 第 1 页');
     expect(bilingualMarkdown).toContain('The first PDF page explains');
     expect(bilingualMarkdown).toContain('> ');
-    await copyMenu.locator(':scope > summary').click();
+    await exportOpen.click();
     const markdownDownloadPromise = pdfPage.waitForEvent('download');
-    await panel.locator('#pdf-document-translation-download-translation').click();
+    await pdfPage.locator('#pdf-document-translation-download-translation').click();
     const markdownDownload = await markdownDownloadPromise;
     expect(markdownDownload.suggestedFilename()).toBe('pi-translator-pdf-translation.md');
     const markdownDownloadPath = await markdownDownload.path();
@@ -320,9 +321,9 @@ test('previews and batch-translates a complete PDF in the reader panel', async (
     expect(downloadedMarkdown).not.toContain('full-document-translation.pdf');
     await expect(panel.locator('#pdf-document-translation-copy-feedback'))
       .toContainText('已下载纯译文 Markdown');
-    await copyMenu.locator(':scope > summary').click();
+    await exportOpen.click();
     const htmlDownloadPromise = pdfPage.waitForEvent('download');
-    await panel.locator('#pdf-document-translation-download-html').click();
+    await pdfPage.locator('#pdf-document-translation-download-html').click();
     const htmlDownload = await htmlDownloadPromise;
     expect(htmlDownload.suggestedFilename()).toBe('pi-translator-pdf-bilingual.html');
     const htmlDownloadPath = await htmlDownload.path();
@@ -344,9 +345,9 @@ test('previews and batch-translates a complete PDF in the reader panel', async (
     }
     await expect(panel.locator('#pdf-document-translation-copy-feedback'))
       .toContainText('带原页图的可打印 HTML');
-    await copyMenu.locator(':scope > summary').click();
+    await exportOpen.click();
     const layoutPreviewPromise = context.waitForEvent('page');
-    await panel.locator('#pdf-document-translation-print-layout').click();
+    await pdfPage.locator('#pdf-document-translation-print-layout').click();
     const layoutPreview = await layoutPreviewPromise;
     await expect(layoutPreview.locator('body')).toHaveAttribute('data-pi-layout-ready', 'true', {
       timeout: 20_000,
@@ -649,9 +650,9 @@ test('uses one authorized vision model for every block in a PDF containing formu
       text: textRequests.length,
       vision: visionRequests.length,
     };
-    await panel.locator('#pdf-document-translation-copy-menu > summary').click();
+    await panel.locator('#pdf-document-translation-export-open').click();
     const htmlDownloadPromise = pdfPage.waitForEvent('download');
-    await panel.locator('#pdf-document-translation-download-html').click();
+    await pdfPage.locator('#pdf-document-translation-download-html').click();
     const htmlDownload = await htmlDownloadPromise;
     const htmlDownloadPath = await htmlDownload.path();
     expect(htmlDownloadPath).toBeTruthy();
@@ -676,9 +677,9 @@ test('uses one authorized vision model for every block in a PDF containing formu
     await exportPreview.close();
     expect(textRequests).toHaveLength(requestsBeforeLayoutExport.text);
     expect(visionRequests).toHaveLength(requestsBeforeLayoutExport.vision);
-    await panel.locator('#pdf-document-translation-copy-menu > summary').click();
+    await panel.locator('#pdf-document-translation-export-open').click();
     const layoutPreviewPromise = context.waitForEvent('page');
-    await panel.locator('#pdf-document-translation-print-layout').click();
+    await pdfPage.locator('#pdf-document-translation-print-layout').click();
     const layoutPreview = await layoutPreviewPromise;
     await expect(layoutPreview.locator('body')).toHaveAttribute('data-pi-layout-ready', 'true', {
       timeout: 20_000,
@@ -744,7 +745,7 @@ test('paginates dense source-page translations without covering or clipping the 
     await expect(pdfPage.locator('#pdf-document-translation-status')).toContainText('已完成');
     const translatedBlocks = pdfPage.locator('[data-translation-block]');
     expect(await translatedBlocks.count()).toBeGreaterThan(1);
-    await pdfPage.locator('#pdf-document-translation-copy-menu > summary').click();
+    await pdfPage.locator('#pdf-document-translation-export-open').click();
     const previewPromise = context.waitForEvent('page');
     await pdfPage.locator('#pdf-document-translation-print-layout').click();
     const preview = await previewPromise;
@@ -775,7 +776,7 @@ test('exports an oversized paragraph completely while keeping formula nodes inta
     await reader.goto(`chrome-extension://${extensionId}/pdf.html`);await reader.locator('#file-input').setInputFiles({name:'演示文本-长段落.pdf',mimeType:'application/pdf',buffer:createTextPdf('Energy E = mc^2 is invariant.')});await reader.locator('#translate-document').click();await expect(reader.locator('#pdf-document-translation')).not.toHaveAttribute('data-phase',/idle|preparing/u);await reader.locator('#pdf-document-translation-primary').click();await expect(reader.locator('#pdf-document-translation')).toHaveAttribute('data-phase','complete');
     await reader.locator('#pdf-document-translation-view-reading').click();const block=reader.locator('[data-translation-block]').first();await block.hover();await block.locator('.pdf-paragraph-edit-action').click();
     const text=reader.locator('#pdf-paragraph-editor textarea').first();const original=await text.inputValue();const repeated='演示文本：这是用于验证单个长段落分页的完整句子。'.repeat(100);await text.fill(repeated+original+'长段落末尾核验标记');await reader.locator('#pdf-paragraph-editor-save').click();await expect(reader.locator('#pdf-paragraph-editor')).not.toBeVisible();
-    const mathBefore=await block.locator('math').count(),requestsBefore=textRequests.length+visionRequests.length;expect(mathBefore).toBeGreaterThan(0);await reader.locator('#pdf-document-translation-copy-menu > summary').click();const opening=context.waitForEvent('page');await reader.locator('#pdf-document-translation-print-layout').click();const preview=await opening;
+    const mathBefore=await block.locator('math').count(),requestsBefore=textRequests.length+visionRequests.length;expect(mathBefore).toBeGreaterThan(0);await reader.locator('#pdf-document-translation-export-open').click();const opening=context.waitForEvent('page');await reader.locator('#pdf-document-translation-print-layout').click();const preview=await opening;
     try{
       await expect(preview.locator('body')).toHaveAttribute('data-pi-layout-ready','true',{timeout:20000});const pages=preview.locator('.pdf-layout-continuation');expect(await pages.count()).toBeGreaterThan(1);
       const joined=(await pages.allTextContents()).join('');expect(joined.split('演示文本：').length-1).toBe(100);expect(joined).toContain('长段落末尾核验标记');expect(await preview.locator('math').count()).toBe(mathBefore);
@@ -809,8 +810,8 @@ test('keeps the previous formula registry on failed paragraph retry and stores i
     const rejected=await worker.evaluate(async key=>(await(globalThis as any).chrome.storage.session.get('pdfDocumentTranslationSessionsV1')).pdfDocumentTranslationSessionsV1.find((r:any)=>r.documentKey===key).blocks[0],initial.documentKey);
     expect(rejected.formulaDocument).toEqual(old.formulaDocument);expect(rejected.translatedText).toBe(old.translatedText);expect(rejected.revisions.some((r:any)=>r.reason==='unaccepted'&&r.translatedText.includes('错误新增'))).toBe(true);
     expect(repairs).toBe(0);
-    const exportMenu=reader.locator('#pdf-document-translation-copy-menu');if(await exportMenu.getAttribute('open')===null)await exportMenu.locator(':scope > summary').click();const downloading=reader.waitForEvent('download');await reader.locator('#pdf-document-translation-download-html').click();const downloaded=await downloading;const htmlPath=info.outputPath('retained-old-translation.html');await downloaded.saveAs(htmlPath);const html=await readFile(htmlPath,'utf8');expect(html).toContain('<math');expect(html).toContain('重译尚未完成');expect(html).toContain('演示：旧译文');
-    if(await exportMenu.getAttribute('open')===null)await exportMenu.locator(':scope > summary').click();const printing=context.waitForEvent('page');await reader.locator('#pdf-document-translation-print-layout').click();const preview=await printing;await expect(preview.locator('body')).toHaveAttribute('data-pi-layout-ready','true');await expect(preview.locator('body')).toContainText('演示：旧译文');await expect(preview.locator('body')).toContainText('重译尚未完成');await expect(preview.locator('math')).toHaveCount(1);await preview.close();
+    await reader.locator('#pdf-document-translation-export-open').click();const downloading=reader.waitForEvent('download');await reader.locator('#pdf-document-translation-download-html').click();const downloaded=await downloading;const htmlPath=info.outputPath('retained-old-translation.html');await downloaded.saveAs(htmlPath);const html=await readFile(htmlPath,'utf8');expect(html).toContain('<math');expect(html).toContain('重译尚未完成');expect(html).toContain('演示：旧译文');
+    await reader.locator('#pdf-document-translation-export-open').click();const printing=context.waitForEvent('page');await reader.locator('#pdf-document-translation-print-layout').click();const preview=await printing;await expect(preview.locator('body')).toHaveAttribute('data-pi-layout-ready','true');await expect(preview.locator('body')).toContainText('演示：旧译文');await expect(preview.locator('body')).toContainText('重译尚未完成');await expect(preview.locator('math')).toHaveCount(1);await preview.close();
     await block.getByRole('button',{name:'重试本段',exact:true}).click();await expect.poll(()=>requests).toBe(3);await expect(reader.locator('#pdf-document-translation')).toHaveAttribute('data-phase','running');release?.();await expect(block).toHaveAttribute('data-status','done');await expect(block).toContainText('新译文');
     await expect(reader.locator('#pdf-document-translation')).toHaveAttribute('data-phase','complete');
     await expect.poll(()=>worker.evaluate(async key=>(await(globalThis as any).chrome.storage.session.get('pdfDocumentTranslationSessionsV1')).pdfDocumentTranslationSessionsV1.find((r:any)=>r.documentKey===key)?.blocks[0]?.translatedText.includes('新译文'),initial.documentKey)).toBe(true);
@@ -1078,14 +1079,13 @@ test('translates a captioned paper table as one visual object beside ordinary te
     const highlightBounds = await highlight.boundingBox();
     expect(highlightBounds?.width).toBeGreaterThan(350);
     expect(highlightBounds?.height).toBeGreaterThan(100);
-    const menu = panel.locator('#pdf-document-translation-copy-menu');
-    if(await menu.getAttribute('open')===null)await menu.locator(':scope > summary').click();
+    await panel.locator('#pdf-document-translation-export-open').click();
     const downloading=pdfPage.waitForEvent('download');
-    await panel.locator('#pdf-document-translation-download-html').click();
+    await pdfPage.locator('#pdf-document-translation-download-html').click();
     const htmlPath=info.outputPath('structured-table.html');await(await downloading).saveAs(htmlPath);
     const html=await readFile(htmlPath,'utf8');expect(html).toContain('<table');expect(html).toContain('<th scope="col">');
-    if(await menu.getAttribute('open')===null)await menu.locator(':scope > summary').click();
-    const printing=context.waitForEvent('page');await panel.locator('#pdf-document-translation-print-layout').click();const preview=await printing;
+    await panel.locator('#pdf-document-translation-export-open').click();
+    const printing=context.waitForEvent('page');await pdfPage.locator('#pdf-document-translation-print-layout').click();const preview=await printing;
     await expect(preview.locator('body')).toHaveAttribute('data-pi-layout-ready','true');
     await expect(preview.locator('table tbody tr')).toHaveCount(2);await expect(preview.locator('table thead')).toContainText('PSNR');
     expect(textRequests).toHaveLength(textRequestStart+1);expect(visionRequests).toHaveLength(visionRequestStart+1);
@@ -1155,10 +1155,9 @@ test('translates a formula-bearing full-width figure caption above two columns',
     const textRequestsBeforeExport = textRequests.length;
     const visionRequestsBeforeExport = visionRequests.length;
     const panel = pdfPage.locator('#pdf-document-translation');
-    const copyMenu = panel.locator('#pdf-document-translation-copy-menu');
-    await copyMenu.locator(':scope > summary').click();
+    await panel.locator('#pdf-document-translation-export-open').click();
     const downloadPromise = pdfPage.waitForEvent('download');
-    await panel.locator('#pdf-document-translation-download-bilingual').click();
+    await pdfPage.locator('#pdf-document-translation-download-bilingual').click();
     const download = await downloadPromise;
     expect(download.suggestedFilename()).toBe('pi-translator-pdf-bilingual.md');
     const downloadPath = await download.path();
@@ -1938,8 +1937,7 @@ test('limits PDF document translation by pages and recognized back matter', asyn
         },
       });
     });
-    const scopedCopyMenu = pdfPage.locator('#pdf-document-translation-copy-menu');
-    await scopedCopyMenu.locator(':scope > summary').click();
+    await pdfPage.locator('#pdf-document-translation-export-open').click();
     await pdfPage.locator('#pdf-document-translation-copy-bilingual').click();
     await expect(pdfPage.locator('#pdf-document-translation-copy-feedback'))
       .toContainText('1 段 · 1 页');

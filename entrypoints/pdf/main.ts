@@ -3309,7 +3309,7 @@ function renderPdfFormulaReview(
     addFormulaSourceImage(content, pdf, pdfDocumentTranslationSourceRegions(block),
       pdfDocumentTranslationPageInputs, msg`原 PDF 第 ${block.pageNumber} 页原式`, current,
       () => { details.append(raw); });
-  } else if (block.formulaDocument && !block.formulaReviewDraft) {
+  } else if (block.formulaDocument && (!block.formulaReviewDraft || block.manualCorrection)) {
     void renderFormulaDocument(content, block.formulaDocument, pdfDocumentTranslationSettings.autoRenderLatex,
       openSource);
     if (pdf) {

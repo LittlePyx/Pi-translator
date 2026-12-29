@@ -527,16 +527,16 @@ button, .icon, .source-location, .history-search-field, .recognized-editor, .min
     to { opacity: 1; transform: translateY(0) scale(1); }
   }
   @keyframes pi-card-pop {
-    from { opacity: 0; transform: translateY(6px) scale(.984); }
-    to { opacity: 1; transform: translateY(0) scale(1); }
+    from { opacity: 0; }
+    to { opacity: 1; }
   }
   @keyframes pi-sidebar-right-in {
-    from { opacity: 0; transform: translateX(14px); }
-    to { opacity: 1; transform: translateX(0); }
+    from { opacity: 0; }
+    to { opacity: 1; }
   }
   @keyframes pi-sidebar-left-in {
-    from { opacity: 0; transform: translateX(-14px); }
-    to { opacity: 1; transform: translateX(0); }
+    from { opacity: 0; }
+    to { opacity: 1; }
   }
   @keyframes pi-toast-in {
     from { opacity: 0; transform: translate(-50%, 8px) scale(.96); }

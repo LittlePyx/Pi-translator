@@ -189,7 +189,7 @@ test(`keeps sentence-initial registry references intact with a ${variant} citati
       await expect(notice).toHaveText('脚注或引文待核对');
       await expect(block).toContainText('脚注或引文标记未对应：[1, 2]');
       await expect(block).not.toContainText('公式跨越');
-      await reader.locator('#pdf-document-translation-copy-menu > summary').click();
+      await reader.locator('#pdf-document-translation-export-open').click();
       const downloading = reader.waitForEvent('download');
       await reader.locator('#pdf-document-translation-download-translation').click();
       const content = await readFile((await (await downloading).path())!, 'utf8');
@@ -278,7 +278,7 @@ test(`retains ${draft ? 'draft' : 'prose'} with local formula review, exports it
     await expandSourceReview(block);
     await reader.screenshot({ path: testInfo.outputPath('formula-review-expanded.png') });
     for (const format of ['translation', 'bilingual', 'html']) {
-      await reader.locator('#pdf-document-translation-copy-menu > summary').click();
+      await reader.locator('#pdf-document-translation-export-open').click();
       const downloading = reader.waitForEvent('download');
       await reader.locator(`#pdf-document-translation-download-${format}`).click();
       const downloaded = await downloading;
@@ -292,7 +292,7 @@ test(`retains ${draft ? 'draft' : 'prose'} with local formula review, exports it
       if (format === 'bilingual') expect(content).toMatch(/!\[原 PDF 第 1 页含公式原文截图\]\(data:image\//u);
     }
     if (draft) {
-      await reader.locator('#pdf-document-translation-copy-menu > summary').click();
+      await reader.locator('#pdf-document-translation-export-open').click();
       const opened = context.waitForEvent('page');
       await reader.locator('#pdf-document-translation-print-layout').click();
       const preview = await opened;
@@ -376,7 +376,7 @@ test(`renders ten registry formulas with review=${review}, survives restore and 
     }
     await reader.screenshot({ path: testInfo.outputPath(`registry-${review}-wide.png`) });
     for (const format of ['translation', 'bilingual', 'html']) {
-      await reader.locator('#pdf-document-translation-copy-menu > summary').click();
+      await reader.locator('#pdf-document-translation-export-open').click();
       const downloading = reader.waitForEvent('download');
       await reader.locator(`#pdf-document-translation-download-${format}`).click();
       const content = await readFile((await (await downloading).path())!, 'utf8');
@@ -387,7 +387,7 @@ test(`renders ten registry formulas with review=${review}, survives restore and 
       else expect(content).toContain('\\tag{16}');
       if (review) expect(content).toContain('公式待核对');
     }
-    await reader.locator('#pdf-document-translation-copy-menu > summary').click();
+    await reader.locator('#pdf-document-translation-export-open').click();
     const opened = context.waitForEvent('page');
     await reader.locator('#pdf-document-translation-print-layout').click();
     const preview = await opened;
@@ -680,7 +680,7 @@ test('keeps dense HATNet math continuous across pages, resumes units, renders re
     await expect(reader.locator('#pdf-document-translation')).toHaveAttribute('data-view-mode', 'compare');
     expect(observed.map(region => region.pageNumber)).toEqual(pdfDocumentTranslationSourceRegions(dense).map(region => region.pageNumber));
     const beforeExport = requested.length;
-    await reader.locator('#pdf-document-translation-copy-menu > summary').click();
+    await reader.locator('#pdf-document-translation-export-open').click();
     const downloading = reader.waitForEvent('download');
     await reader.locator('#pdf-document-translation-download-html').click();
     const download = await downloading;

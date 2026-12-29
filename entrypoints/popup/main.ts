@@ -868,10 +868,10 @@ function updateQuickActions(): void {
     translatePage.classList.remove('primary-action','secondary-action');
     openSidebar.classList.remove('primary-action','secondary-action');
     openPdf.classList.remove('primary-action','secondary-action');
-    // Keep first-time setup calm: only show 2 quiet secondary tools instead of a 4-button wall.
+    // Keep first-time setup calm: only show the primary setup action inside quickActions.
     translatePage.hidden = true;
     openSidebar.hidden = true;
-    secondaryActions.append(openPdf);
+    secondaryActions.append(translatePage, openSidebar, openPdf);
     quickActions.prepend(apiSetupAction);
     quickActions.dataset.primary='setup';
   }else{

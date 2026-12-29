@@ -48,7 +48,7 @@ for (const scenario of ['echo', 'short', 'mixed', 'truncated'] as const) {
         await reader.locator('#translate-document').click();
         await expect(block).toHaveCount(1);
         await expect(block).toContainText(scenario === 'echo' ? '与原文相同' : scenario === 'short' ? '正文译文较短' : '局部漏译');
-        await reader.locator('#pdf-document-translation-copy-menu > summary').click();
+        await reader.locator('#pdf-document-translation-export-open').click();
         const downloaded = reader.waitForEvent('download');
         await reader.locator('#pdf-document-translation-download-translation').click();
         const download = await downloaded;

@@ -189,7 +189,7 @@ test(`tries one PDF paragraph, pauses at the request limit and reuses it when co
     await expect(reader.locator('#pdf-document-request-limit')).toBeHidden();
     await expect(reader.locator('#pdf-document-trial')).toBeHidden();
     await expect(reader.locator('#pdf-document-translation-primary')).toHaveText('暂停');
-    await expect(reader.locator('.pdf-document-translation-actions > button:visible')).toHaveText(['暂停','停止']);
+    await expect(reader.locator('.pdf-document-translation-actions > button:visible')).toHaveText(['暂停','停止','导出']);
     await expect(reader.locator('#pdf-document-translation-clear')).toBeHidden();
     await expect(reader.locator('#pdf-document-translation-copy-translation')).toBeHidden();
     await reader.locator('#pdf-document-translation-view-reading').click();
@@ -207,7 +207,7 @@ test(`tries one PDF paragraph, pauses at the request limit and reuses it when co
     await expect(more).toHaveText('更多');
     await more.focus();await more.press('Enter');
     await expect(reader.locator('#pdf-document-translation-clear')).toBeVisible();
-    await expect(reader.locator('#pdf-document-translation-copy-translation')).toBeVisible();
+    await expect(reader.locator('#pdf-document-translation-show-settings')).toBeVisible();
     const menuBox=await menu.locator(':scope > div').boundingBox();
     expect(menuBox!.x).toBeGreaterThanOrEqual(0);
     expect(menuBox!.x+menuBox!.width).toBeLessThanOrEqual(width);
@@ -224,8 +224,8 @@ test(`tries one PDF paragraph, pauses at the request limit and reuses it when co
       await reader.screenshot({path:testInfo.outputPath('translation-more-short.png')});
       await reader.setViewportSize({width,height:1000});
     }
-    await reader.locator('#pdf-document-translation-copy-translation').focus();
-    await reader.locator('#pdf-document-translation-copy-translation').press('Escape');
+    await reader.locator('#pdf-document-translation-show-settings').focus();
+    await reader.locator('#pdf-document-translation-show-settings').press('Escape');
     await expect(menu).not.toHaveAttribute('open');await expect(more).toBeFocused();
     await reader.mouse.move(0,0);
     await expect(reader.locator('#pdf-document-translation-primary')).toBeEnabled();
@@ -237,7 +237,7 @@ test(`tries one PDF paragraph, pauses at the request limit and reuses it when co
     await expect(menu).not.toHaveAttribute('open');
     await reader.emulateMedia({colorScheme:'light'});
     await reader.evaluate(()=>Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:async(value:string)=>{(globalThis as any).__piCopiedText=value}}}));
-    await more.click();await reader.locator('#pdf-document-translation-copy-translation').click();
+    await reader.locator('#pdf-document-translation-export-open').click();await reader.locator('#pdf-document-translation-copy-translation').click();
     await expect(reader.locator('#pdf-document-translation-copy-feedback')).toContainText('已复制 1 段译文');
     expect(await reader.evaluate(()=>(globalThis as any).__piCopiedText)).toContain('第一段介绍了用于图像重建的实验方法');
     await expect(menu).not.toHaveAttribute('open');
@@ -268,7 +268,7 @@ test(`tries one PDF paragraph, pauses at the request limit and reuses it when co
     await expect(reader.locator('#pdf-document-translation-progress')).toBeHidden();
     await expect(reader.locator('#pdf-document-review')).toBeHidden();
     await expect(reader.locator('#pdf-document-trial')).toBeHidden();
-    await expect(reader.locator('.pdf-document-translation-actions > button:visible')).toHaveCount(0);
+    await expect(reader.locator('.pdf-document-translation-actions > button:visible')).toHaveText(['导出']);
     await captureState('complete');
     await reader.screenshot({path:testInfo.outputPath('trial-budget-complete.png')});
   } finally {

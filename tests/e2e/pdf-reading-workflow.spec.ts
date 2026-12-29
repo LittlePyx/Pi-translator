@@ -239,7 +239,7 @@ test('partially restores changed segmentation and keeps old corrections accessib
     expect(stored.documentSignatures).toEqual(current);expect(stored.blocks[0].formulaDocument.formulas).toEqual(formulaDocument.formulas);expect(stored.blocks[0].reviewConfirmation).toBe('review-ab12');
     const session=await worker.evaluate(async()=>(await(globalThis as any).chrome.storage.session.get('pdfDocumentTranslationSessionsV1')).pdfDocumentTranslationSessionsV1[0]);
     expect(session.archivedBlocks).toEqual(stored.archivedBlocks);
-    await reader.setViewportSize({width:300,height:420});await reader.locator('#pdf-document-translation-copy-menu > summary').click();
+    await reader.setViewportSize({width:300,height:420});await reader.locator('#pdf-document-translation-export-open').click();
     const archive=reader.locator('#pdf-document-translation-download-archive');await archive.scrollIntoViewIfNeeded();
     expect(await archive.evaluate(button=>{const r=button.getBoundingClientRect();return r.left>=0&&r.right<=innerWidth&&r.top>=0&&r.bottom<=innerHeight&&button.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2))})).toBe(true);
     await reader.screenshot({path:info.outputPath('archive-menu-narrow.png')});const pending=reader.waitForEvent('download');await archive.click();await(await pending).saveAs(info.outputPath('old-segments.md'));

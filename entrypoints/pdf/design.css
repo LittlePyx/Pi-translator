@@ -1272,8 +1272,8 @@ html[data-pdf-night-filter="true"] .pdf-portal-image {
 .pdf-link-peek-pin:hover {
   background: var(--pi-subtle);
 }
-/* PDFMathTranslate-inspired ultra-slim per-page minimap flush inside toolbar bottom edge (zero overhang) */
-.pdf-page-minimap {
+/* PDFMathTranslate-inspired ultra-slim per-page minimap flush inside toolbar bottom edge (zero toolbar overlap) */
+.toolbar .pdf-page-minimap {
   position: absolute;
   left: 0;
   right: 0;
@@ -1282,19 +1282,21 @@ html[data-pdf-night-filter="true"] .pdf-portal-image {
   display: flex;
   align-items: flex-end;
   gap: 2px;
-  height: 5px;
-  padding: 1px 2px 0;
+  height: 4px;
+  padding: 0 2px;
+  overflow: hidden;
   background: transparent;
   transition: height 130ms ease, background-color 130ms ease;
 }
-.pdf-page-minimap[hidden] { display: none; }
-.pdf-page-minimap:hover {
-  height: 10px;
+.toolbar .pdf-page-minimap[hidden] { display: none; }
+.toolbar .pdf-page-minimap:hover {
+  height: 8px;
   background: color-mix(in srgb, var(--pi-surface) 92%, transparent);
 }
-.pdf-minimap-tick {
+.toolbar .pdf-minimap-tick {
   flex: 1 1 0;
   min-width: 3px;
+  min-height: 0;
   height: 3px;
   padding: 0;
   border: 0;
@@ -1303,7 +1305,7 @@ html[data-pdf-night-filter="true"] .pdf-portal-image {
   cursor: pointer;
   transition: height 120ms ease, opacity 120ms ease, background-color 120ms ease;
 }
-.pdf-page-minimap:hover .pdf-minimap-tick {
+.toolbar .pdf-page-minimap:hover .pdf-minimap-tick {
   height: 6px;
 }
 .pdf-minimap-tick[data-status="translated"] {
@@ -1586,7 +1588,7 @@ html[data-pi-theme="dark"] .pdf-search-result-excerpt mark {
 }
 .notice {
   border: 1px solid var(--pi-line);
-  border-left: 2.5px solid var(--pi-text);
+  border-left: 3px solid var(--pi-text);
   color: var(--pi-text);
   background: var(--pi-surface);
   box-shadow: var(--pi-shadow);
